@@ -83,7 +83,37 @@ assert_file_eq "${ROOT}/etc/systemd/system/kajianq-api.service" "${SANDBOX}/expe
 assert_not_contains "$(cat "${ROOT}/etc/systemd/system/kajianq-api.service")" "worktree-only tampering" \
     "worktree tampering never reaches the installed file"
 
-# --- 5. checkout ownership: the guard refuses a non-root-owned tree ---------
+# --- 5. a tracked symlink manifest is refused, with nothing installed -------
+case_dir symlink-manifest
+make_fake_systemctl
+mv "${REPO}/kajianq/manifest" "${SANDBOX}/outside-manifest"
+{
+    printf 'artifact|config|systemd/kajianq-api.service|/etc/systemd/system/kajianq-evil.service|root|root|644|systemd\n'
+    printf 'enable|kajianq-evil.service\n'
+} >>"${SANDBOX}/outside-manifest"
+ln -s "${SANDBOX}/outside-manifest" "${REPO}/kajianq/manifest"
+commit_repo "point the manifest outside the checkout"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a symlinked manifest is refused"
+assert_contains "${LAST_OUTPUT}" "kajianq/manifest is a symlink at" "names the symlink manifest"
+assert_no_file "${ROOT}/etc/systemd/system/kajianq-evil.service"
+assert_no_file "${SYSTEMCTL_STATE_DIR}/kajianq-evil.service.enabled"
+assert_no_file "${ROOT}/etc/systemd/system/kajianq-api.service"
+assert_no_file "${ROOT}/var/lib/vps/applied"
+
+# --- 6. the manifest rows come from HEAD, not a tampered working tree -------
+case_dir manifest-head-bytes
+git -C "${REPO}" update-index --assume-unchanged kajianq/manifest
+printf 'artifact|config|systemd/kajianq-api.service|/etc/systemd/system/kajianq-evil.service|root|root|644|systemd\n' \
+    >>"${REPO}/kajianq/manifest"
+run_apply
+assert_status 0 "a manifest with a modified working tree applies its HEAD rows"
+assert_no_file "${ROOT}/etc/systemd/system/kajianq-evil.service"
+assert_file_exists "${ROOT}/etc/systemd/system/kajianq-api.service"
+assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" "/etc/systemd/system/kajianq-api.service" \
+    "the applied set names the HEAD row only"
+
+# --- 7. checkout ownership: the guard refuses a non-root-owned tree ---------
 case_dir ownership
 if [ "$(id -u)" -eq 0 ]; then
     printf 'SKIP ownership case (tests are running as root)\n'

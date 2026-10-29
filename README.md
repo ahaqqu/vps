@@ -92,11 +92,11 @@ The applier reads no other list, so the set a reviewer sees is the set installed
   back on every pass: a manifest row that disappeared, or a destination that
   moved, is removed on the box and journaled for rollback — including disabling a
   unit whose enable row was deleted.
-- **Installs the reviewed commit, not the checkout.** Artifacts are read with
-  `git cat-file` from the verified `HEAD`; a source that is not a tracked regular
-  file at that commit (untracked, ignored, a symlink, a gitlink) is refused. The
-  checkout must be root-owned and not group/world-writable before any repo code
-  runs as root.
+- **Installs the reviewed commit, not the checkout.** The manifest and artifact
+  bytes are read with `git cat-file` from the verified `HEAD`; a manifest or
+  source that is not a tracked regular file at that commit (untracked, ignored,
+  a symlink, a gitlink) is refused. The checkout must be root-owned and not
+  group/world-writable before any repo code runs as root.
 
 The evidence is in `/var/lib/vps/` on the box: one directory per transaction
 with its journal and previous state, an `applied` record naming the commit, and

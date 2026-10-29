@@ -9,9 +9,10 @@
 # convention — and bin/plan shows a reviewer the same table the applier reads.
 #
 # Every input here is read from a verified commit, never from the working tree:
-# manifests are enumerated with `git ls-tree`, source bytes with `git cat-file`,
-# and a symlink or gitlink blob is refused. A file that is not tracked at that
-# commit cannot be installed, however it appears in the checkout.
+# manifests are enumerated with `git ls-tree`, their bytes and every source's
+# bytes are read with `git cat-file`, and a symlink or gitlink blob is refused
+# for either. A file that is not tracked at that commit cannot be parsed or
+# installed, however it appears in the checkout.
 
 # shellcheck shell=bash
 
@@ -212,11 +213,11 @@ derive_validator() {
 #   - a destination that is a glob must carry its literal directory prefix;
 #   - the row's validator is the one its destination requires.
 parse_manifests() {
-    local repo="$1" rev="$2" manifest manifest_path dir project first_line name
+    local repo="$1" rev="$2" manifest dir project first_line name
     local line kind src dst owner group mode validator required
     local -A seen_project=() seen_dest=() tracked=()
     local -a f
-    local worktree_manifest rel
+    local worktree_manifest rel content
 
     for worktree_manifest in "${repo}"/*/manifest; do
         [ -e "${worktree_manifest}" ] || continue
@@ -233,7 +234,17 @@ parse_manifests() {
     done
 
     for manifest in $(manifest_files "${repo}" "${rev}"); do
-        manifest_path="${repo}/${manifest}"
+        # The rows that decide what root installs come from the commit too. A
+        # symlink here is followed by an ordinary read, so it could point at a
+        # file outside the checkout that root never reviewed.
+        case "$(git_blob_mode "${repo}" "${rev}" "${manifest}")" in
+            100644 | 100755) ;;
+            120000) die "${manifest} is a symlink at ${rev}; the applier reads only a committed regular manifest" ;;
+            160000) die "${manifest} is a gitlink at ${rev}; the applier reads only a committed regular manifest" ;;
+            "" | *) die "${manifest} is not a tracked regular file at ${rev}" ;;
+        esac
+        content="$(git -C "${repo}" cat-file blob "${rev}:${manifest}")" ||
+            die "${manifest}: cannot read the committed manifest at ${rev}"
         dir="${manifest%/*}"
         name="${dir}"
         valid_name "${name}" || die "${manifest}: directory name ${name} is not a project name"
@@ -364,7 +375,7 @@ parse_manifests() {
                     die "${manifest}: unknown directive ${f[0]}"
                     ;;
             esac
-        done <"${manifest_path}"
+        done <<<"${content}"
         [ -n "${project}" ] || die "${manifest}: no project directive"
         case "$(git_blob_mode "${repo}" "${rev}" "${dir}/README.md")" in
             100644 | 100755) ;;
