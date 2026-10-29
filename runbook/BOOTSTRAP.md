@@ -24,10 +24,18 @@ Those keep their current path until the phase-2 switchover.
   ```
 
   If that fails with an upgrade message, protection is not available on this
-  repository's current plan (private repository). The repository then has one
-  writer — you — and the rule is: never push to `main` directly, always merge a
-  reviewed pull request. Record the gap; enable protection as soon as the plan
-  allows it. `README.md` § Security boundary states the same.
+  repository's current plan (private repository). Choose one of:
+  1. make the repository public (free protection; the configuration becomes
+     public);
+  2. upgrade to GitHub Pro (protection, repository stays private);
+  3. accept the gap: one writer — you — and the rule is never to push to `main`
+     directly, always merge a reviewed pull request.
+
+  Option 3 is explicit, not a default: `bin/bootstrap` refuses to arm the timer
+  without protection unless you pass `--accept-unprotected`, which prints what
+  you are accepting and records it in `/var/lib/vps/protection`. `vps-apply
+  --status` then prints `branch protection: accepted-unprotected` and `NO
+  enforced review`. `README.md` § Security boundary states the same.
 
 ## 1. Create the read-only deploy key (as root, on the box)
 
@@ -69,6 +77,10 @@ sudo GIT_SSH_COMMAND='ssh -i /etc/vps/deploy.key -o IdentitiesOnly=yes \
   git clone git@github.com:ahaqqu/vps.git /var/lib/vps/repo
 sudo git -C /var/lib/vps/repo status --short   # must print nothing
 sudo git -C /var/lib/vps/repo log --oneline -1
+sudo find /var/lib/vps/repo -xdev \( ! -user root -o -perm /022 \) -print
+# expect: no output. The wrapper runs repo code as root, so it refuses a
+# checkout any other account can write; fix with:
+#   sudo chown -R root:root /var/lib/vps/repo && sudo chmod -R go-w /var/lib/vps/repo
 ```
 
 ## 4. Confirm the root-only env files
@@ -86,19 +98,22 @@ application's files and are not read by the applier.
 
 ## 5. Bootstrap
 
-Preview first, then run it:
+Preview first, then run it. Add `--accept-unprotected` only if step 0 chose
+option 3:
 
 ```sh
 sudo /var/lib/vps/repo/bin/bootstrap --dry-run
 sudo /var/lib/vps/repo/bin/bootstrap
 ```
 
-What it does, in order: verifies the checkout is the protected branch, clean and
-equal to `origin/main`; installs `/usr/local/sbin/vps-apply` and the applier
-unit; runs the **first apply through systemd** (so the unit, its protections and
-its environment are proven, not just the script); verifies the result; then
-installs and arms the timer. The timer is installed only after the first apply
-succeeds.
+What it does, in order: probes branch protection and records the decision (or
+refuses with the three options); verifies the checkout is the protected branch,
+root-owned, clean and equal to `origin/main`; installs `/usr/local/sbin/vps-apply`
+and the applier unit; runs the **first apply through systemd** (so the unit, its
+protections and its environment are proven, not just the script); verifies the
+result. The vps manifest's `enable_now` row enables the timer on that first
+apply, and bootstrap confirms it. The timer is never armed before the first
+apply succeeds.
 
 On a box that already runs KajianQ's `provision/vps/apply.sh` files, expect
 `vps: no changes to apply` and `last_pass` — the migration is byte-identical on
@@ -161,7 +176,8 @@ within 15 minutes of a merge. Still outside the applier until phase 2:
 - service accounts, `/srv` trees, the deploy identity's key and the one-time
   `restic init` (KajianQ's setup path);
 - application deploys and secrets (`/etc/kajianq/*.env`, `/etc/vps/deploy.key`);
-- enabling branch protection (step 0).
+- enabling branch protection (step 0) — until then the recorded decision lives
+  in `/var/lib/vps/protection` and `vps-apply --status` keeps printing the gap.
 
 ## 9. Troubleshooting
 
@@ -176,3 +192,5 @@ within 15 minutes of a merge. Still outside the applier until phase 2:
 | install failed, `rollback complete` | the box is back to its previous files | fix the cause; the transaction is in `/var/lib/vps/transactions/` |
 | `rollback FAILED` | do not apply again | inspect `/var/lib/vps/transactions/<id>/journal`, restore by hand, then re-run the bootstrap verification |
 | `another apply is running` | a previous run is still going | `systemctl status vps-apply.service`; the lock is released when it exits |
+| `is not root-owned` / `is writable by a non-root` | the checkout's ownership drifted (clone was made by another account) | `sudo chown -R root:root /var/lib/vps/repo && sudo chmod -R go-w /var/lib/vps/repo` |
+| `refusing to arm vps-apply.timer` | no branch-protection decision was recorded | choose an option in step 0; re-run bootstrap with `--accept-unprotected` for option 3 |

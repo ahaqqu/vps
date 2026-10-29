@@ -31,7 +31,7 @@ step between an approved change and the live host, and there is no second writer
 | `bin/bootstrap` | The one-time sudo step that installs the applier and arms the timer |
 | `bin/plan` | Renders a checkout with example values and prints a plan/diff — what CI posts on a pull request |
 | `bin/check-secrets` | Fails when a secret-shaped file or value is committed |
-| `systemd/` | The applier's unit and timer templates |
+| `vps/` | The applier's own wrapper, unit and timer, declared in `vps/manifest` so a PR edit to them applies like any other change |
 | `tests/` | The applier's fixture-driven test suite, plus the container gates for `nginx -t`, the grant and logrotate |
 | `runbook/BOOTSTRAP.md` | The owner's one-time runbook, including the rollback drill |
 | `CODEOWNERS` | Review routing — see "Security boundary" below |
@@ -61,23 +61,38 @@ The applier reads no other list, so the set a reviewer sees is the set installed
   one is refused, never merged. A dirty tree is refused before any write.
 - **Renders from root-only env files.** Placeholders are substituted from files
   such as `/etc/kajianq/proxy.env` (root-owned, mode 0600). A token with no value
-  is a refusal, never an installed config with `__TOKEN__` in it. Values never
-  reach the journal — only file paths and actions are logged.
+  is a refusal, never an installed config with `__TOKEN__` in it. The journal
+  records paths, actions and pre-states, never a rendered value; the values are
+  also replaced with `<redacted>` in any validator output the applier prints.
 - **Validates before installing.** Every candidate is rendered and validated
   first: `nginx -t` on the rendered site, `systemd-analyze verify` on the units
   (parse warnings promoted to failures), `logrotate --debug`, `visudo -cf`,
   `bash -n` plus shellcheck. A single failure refuses the whole transaction,
   including the artifacts that passed.
 - **Installs atomically and rolls back.** Changed files are journaled with their
-  previous bytes before replacement, every write is a same-directory temp file
-  plus a rename, and any failure during install or the service reload restores
-  everything and records the transaction as rolled back. A transaction left
-  `applying` by a crash is rolled back by the next pass before it applies
-  anything.
+  previous bytes before replacement, and the journal and previous bytes are
+  fsynced before the rename and the directory after it, so a power loss cannot
+  leave a renamed file behind an unflushed record. Every write is a
+  same-directory temp file plus a rename, and any failure during install or the
+  service reload restores everything — including files a merged removal took
+  away and the enabled/active state of the units the pass changed — and records
+  the transaction as rolled back. A transaction left `applying` by a crash is
+  recovered before anything else: the next pass rolls it back before applying,
+  and `--rollback` refuses rather than roll back an older transaction over a
+  newer unrecovered one.
 - **Restarts nothing unchanged.** A timer pass over an unchanged tree writes no
-  file, creates no transaction and reloads no service. Only a changed path
-  triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald
-  restart its config needs.
+  file except `last_pass`, creates no transaction and reloads no service. Only a
+  changed path triggers `daemon-reload`, `nginx -t && reload`, or the one
+  Postgres/journald restart its config needs.
+- **Converges additions and removals.** The applied set (`applied.tsv`) is read
+  back on every pass: a manifest row that disappeared, or a destination that
+  moved, is removed on the box and journaled for rollback — including disabling a
+  unit whose enable row was deleted.
+- **Installs the reviewed commit, not the checkout.** Artifacts are read with
+  `git cat-file` from the verified `HEAD`; a source that is not a tracked regular
+  file at that commit (untracked, ignored, a symlink, a gitlink) is refused. The
+  checkout must be root-owned and not group/world-writable before any repo code
+  runs as root.
 
 The evidence is in `/var/lib/vps/` on the box: one directory per transaction
 with its journal and previous state, an `applied` record naming the commit, and
@@ -94,14 +109,22 @@ rollback bound accidents, not a malicious merge.
   to the KajianQ maintainer, shared files and the applier to the host owner).
   One maintainer holds every route today.
 - The repository is private, and the deploy key on the box is **read-only**.
-- **Branch protection is required and is not currently available**: GitHub
+- **Branch protection is a recorded decision, not an assumption**: GitHub
   refuses protection/rulesets for a private repository on the account's current
-  plan (`Upgrade to GitHub Pro`). Until that changes (upgrade, or make the
-  repository public), the protection claim in the decision record is not
-  machine-enforced: only the owner can push, and the owner must never push to
-  `main` directly. The applier still refuses a checkout that is not on `main`,
-  but it cannot prove a commit was reviewed. This is a known, reported gap —
-  enable protection before adding a second writer.
+  plan (`Upgrade to GitHub Pro`). The applier and `bin/bootstrap` probe the
+  repository and refuse to arm the timer unless the probe answers `enforced`,
+  or the operator explicitly passed `--accept-unprotected`. Accepting records
+  `state=accepted-unprotected` in `/var/lib/vps/protection`, prints what it
+  means, and `--status` repeats it. Three ways forward, for the owner to decide:
+  1. make the repository public — free protection, at the cost of publishing the
+     host's configuration;
+  2. pay for GitHub Pro (or move to an org plan with protection) — protection
+     with the repository still private;
+  3. keep the current plan and accept that merge rights equal root on the box,
+     with one writer and the documented rule never to push to `main` directly.
+  Until one is chosen, the box stays unarmed: `bin/bootstrap` without a flag
+  exits non-zero after printing the three options. The protection claim in the
+  decision record is not machine-enforced while option 3 is in force.
 
 ## Secrets
 
