@@ -32,7 +32,7 @@ step between an approved change and the live host, and there is no second writer
 | `bin/plan` | Renders a checkout with example values and prints a plan/diff — what CI posts on a pull request |
 | `bin/check-secrets` | Fails when a secret-shaped file or value is committed |
 | `systemd/` | The applier's unit and timer templates |
-| `tests/` | The applier's fixture-driven test suite and the nginx container gate |
+| `tests/` | The applier's fixture-driven test suite, plus the container gates for `nginx -t`, the grant and logrotate |
 | `runbook/BOOTSTRAP.md` | The owner's one-time runbook, including the rollback drill |
 | `CODEOWNERS` | Review routing — see "Security boundary" below |
 
@@ -126,7 +126,7 @@ credentialed database URLs, JWTs and secret-shaped filenames.
 | --- | --- |
 | `shellcheck` | every shell script in the repository parses and passes lint |
 | `applier-tests` | the guard, render, validation, transaction, rollback, recovery, secret and plan invariants on a fixture tree |
-| `config` | the real units pass `systemd-analyze`, the real grant passes `visudo -cf`, the real logrotate files parse, the rendered site passes `nginx -t` in a container (with a failing negative control), and no secret is committed |
+| `config` | every unit parses under a real `systemd-analyze` in an isolated root, the grant and logrotate files pass the box's own `visudo`/`logrotate` in a Debian 12 container (each with a failing negative control), the rendered site passes `nginx -t`, and no secret is committed |
 | `plan` (pull requests) | the rendered diff and artifact add/remove summary posted on the PR |
 
 ## Bootstrap and rollback
