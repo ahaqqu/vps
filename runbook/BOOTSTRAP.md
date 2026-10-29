@@ -39,45 +39,6 @@ Those are the owner's separate steps, listed in § 0b and `docs/DEPLOY.md`
   --status` then prints `branch protection: accepted-unprotected` and `NO
   enforced review`. `README.md` § Security boundary states the same.
 
-## 0b. The owner's one-time host setup (before the first apply)
-
-These are the actions no manifest can express (see `docs/DEPLOY.md` § Not
-expressible as a file). Do them in this order; the first apply refuses to
-render a project whose env file is missing or loose.
-
-```sh
-cd /var/lib/vps/repo
-
-# 1. the one service account this phase needs and the box does not have yet
-id -u rumaq-scraper >/dev/null 2>&1 ||
-  sudo useradd --system --home-dir /var/lib/rumaq-scraper \
-    --shell /usr/sbin/nologin rumaq-scraper
-
-# 2. root-only env files, filled in from the repository templates
-sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-scraper
-sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
-sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
-sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
-sudo install -o root -g root -m 0600 rumaq/env/render.env.example    /etc/rumaq-scraper/render.env
-sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
-         /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
-# Every file is 0600 root:root; the applier refuses a group/other-readable
-# env file, a missing render variable, or a value still containing CHANGE_ME.
-
-# 3. retire the packaged logrotate stanzas (rename, never delete: dpkg must
-#    not prompt on a future nginx/postgresql upgrade)
-sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled
-sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
-```
-
-Do **not** enable `rumaq-scraper.timer` yet; make sure it is off if the old
-RumaQ apply had armed it. The timer being disabled is the go-live switch
-(`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota on every run.
-
-```sh
-sudo systemctl disable --now rumaq-scraper.timer
-```
-
 ## 1. Create the read-only deploy key (as root, on the box)
 
 ```sh
@@ -132,18 +93,62 @@ wrapper, never `/var/lib/vps/repo/bin/apply`. `bin/bootstrap` is the one-time
 exception: it runs before the wrapper exists, which is why the `find` above
 must print nothing.
 
+## 3b. The owner's one-time host setup (before the first apply)
+
+These are the actions no manifest can express (see `docs/DEPLOY.md` § Not
+expressible as a file). Do them in this order; the first apply refuses to
+render a project whose env file is missing or loose.
+
+```sh
+cd /var/lib/vps/repo
+
+# 1. the one service account this phase needs and the box does not have yet
+id -u rumaq-scraper >/dev/null 2>&1 ||
+  sudo useradd --system --home-dir /var/lib/rumaq-scraper \
+    --shell /usr/sbin/nologin rumaq-scraper
+
+# 2. root-only env files, filled in from the repository templates
+sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-scraper
+sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
+sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
+sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
+sudo install -o root -g root -m 0600 rumaq/env/render.env.example    /etc/rumaq-scraper/render.env
+sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
+         /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
+# Every file is 0600 root:root; the applier refuses a group/other-readable
+# env file, a missing render variable, or a value still containing CHANGE_ME.
+
+# 3. retire the packaged logrotate stanzas (rename, never delete: dpkg must
+#    not prompt on a future nginx/postgresql upgrade)
+sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled
+sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
+```
+
+Do **not** enable `rumaq-scraper.timer` yet; make sure it is off if the old
+RumaQ apply had armed it. The timer being disabled is the go-live switch
+(`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota on every run.
+
+```sh
+sudo systemctl disable --now rumaq-scraper.timer
+```
+
 ## 4. Confirm the root-only env files
 
 ```sh
-sudo stat -c '%U:%G %a %n' /etc/kajianq/proxy.env
-# expect: root:root 600 /etc/kajianq/proxy.env
+sudo stat -c '%U:%G %a %n' \
+  /etc/kajianq/proxy.env /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
+  /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
+# expect: root:root 600 for every line
 sudo grep -c '^KAJIANQ_' /etc/kajianq/proxy.env   # expect 4
+id rumaq-scraper                                  # the service account exists
 ```
 
 `/etc/kajianq/proxy.env` must define `KAJIANQ_DOMAIN`, `KAJIANQ_TLS_CERT`,
-`KAJIANQ_TLS_KEY` and `KAJIANQ_API_UPSTREAM`. The applier refuses a file that is
-not root-owned or readable by group/other. `api.env` and `backup.env` are the
-application's files and are not read by the applier.
+`KAJIANQ_TLS_KEY` and `KAJIANQ_API_UPSTREAM`; the homepage/gunbatte/rumaq files
+must define every `requires` variable in their manifests. The applier refuses a
+file that is missing, not root-owned, readable by group/other, or still carrying
+`CHANGE_ME`. `api.env` and `backup.env` are the application's files and are not
+read by the applier; `render.env` is read only by the root repair helper.
 
 ## 5. Bootstrap
 
