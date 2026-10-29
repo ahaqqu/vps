@@ -204,6 +204,7 @@ clone_other() {
 run_apply() {
     LAST_STATUS=0
     (cd "${REPO}" && "${REPO}/bin/apply" --repo "${REPO}" --root "${ROOT}" "$@") >"${LOG}" 2>&1 || LAST_STATUS=$?
+    # shellcheck disable=SC2034  # read by the sourcing test file
     LAST_OUTPUT="$(cat "${LOG}")"
 }
 
@@ -213,5 +214,6 @@ run_tool() {
     local tool="$1"
     shift
     "${tool}" "$@" >"${LOG}" 2>&1 || LAST_STATUS=$?
+    # shellcheck disable=SC2034  # read by the sourcing test file
     LAST_OUTPUT="$(cat "${LOG}")"
 }

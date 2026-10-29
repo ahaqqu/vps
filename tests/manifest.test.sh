@@ -9,6 +9,7 @@
 # a relative destination, a missing source, a source-less project (no README),
 # and a link with a real mode. Every one must refuse before anything is written.
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

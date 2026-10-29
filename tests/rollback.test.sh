@@ -10,6 +10,7 @@
 # even when the checkout is dirty or on another branch, because an operator
 # rolling back must not need to repair git first).
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

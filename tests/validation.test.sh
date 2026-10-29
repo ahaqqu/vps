@@ -9,6 +9,7 @@
 # substitutes, and a shell syntax error in a shipped root script, must be
 # refused rather than installed and discovered later.
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

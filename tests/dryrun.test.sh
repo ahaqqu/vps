@@ -8,6 +8,7 @@
 # service, and `--check` must still fail on an invalid config. `--status` must
 # be readable before and after an apply.
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

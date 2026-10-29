@@ -9,6 +9,7 @@
 # box can read. The positive control is a checkout that is merely behind: it
 # must fast-forward and apply, or the guard would be "refuse everything".
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

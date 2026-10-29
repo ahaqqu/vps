@@ -8,6 +8,7 @@
 # a service). The trap: an idempotency bug that re-stamps mtimes, because the
 # deployed project reads a unit's mtime as "this definition changed".
 
+# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

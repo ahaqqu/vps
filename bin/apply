@@ -180,7 +180,9 @@ stage_artifacts() {
             log "skip: ${ART_DST[i]} — no matching directory under ${TARGET_ROOT}"
             continue
         fi
-        staged="${STAGE_DIR}/${i}"
+        # The staged name keeps the destination's basename: `systemd-analyze
+        # verify` resolves a unit by suffix and rejects a file it cannot name.
+        staged="${STAGE_DIR}/${i}-$(basename "${ART_DST[i]}")"
         case "${kind}" in
             render) render_file "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" "${project}" ;;
             config | sudoers) cp -- "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" ;;
@@ -211,20 +213,27 @@ EOF
 }
 
 validate_systemd() {
-    local staged="$1" label="$2" output
+    local staged="$1" label="$2" output status=0 residual
     command -v systemd-analyze >/dev/null 2>&1 ||
         die "${label}: systemd-analyze is not installed, so the unit cannot be validated"
-    if ! output="$(systemd-analyze verify "${staged}" 2>&1)"; then
-        die "${label}: systemd-analyze verify failed: ${output}"
-    fi
+    output="$(systemd-analyze verify "${staged}" 2>&1)" || status=$?
     # systemd-analyze reports a malformed directive as a warning and exits 0 in
-    # some versions, so the parse errors are promoted to failures here. Missing
-    # executables and unknown unit dependencies are deliberately tolerated: an
-    # artifact this transaction has not installed yet is legitimately absent,
-    # and the units only start after the whole transaction is in place.
+    # some versions, so parse errors are promoted to failures here rather than
+    # trusting the exit code.
     if printf '%s' "${output}" |
         grep -qiE 'failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'; then
         die "${label}: systemd-analyze reported a defect: ${output}"
+    fi
+    # A candidate is validated BEFORE its transaction is installed, so the
+    # dependency and executable it names may legitimately not exist yet
+    # (`postgresql.service` on a fresh box, the backup marker installed later in
+    # the same transaction). Those are the only failures tolerated; anything
+    # else that made the tool exit nonzero is a real error.
+    residual="$(printf '%s\n' "${output}" |
+        grep -viE 'Command .* is not executable|Failed to create .*: Unit .* not found\.?|Unit .* not found\.?' |
+        grep -v '^$' || true)"
+    if [ "${status}" -ne 0 ] && [ -n "${residual}" ]; then
+        die "${label}: systemd-analyze verify failed: ${residual}"
     fi
 }
 
