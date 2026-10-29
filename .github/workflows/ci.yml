@@ -55,13 +55,8 @@ jobs:
           }
       - name: systemd units parse (and no warning is a parse error)
         run: bash tests/verify-units.sh
-      - name: sudoers grant parses under the box's sudo (Debian 12)
-        run: bash tests/sudoers-container.sh
-      - name: logrotate files parse
-        run: |
-          for conf in kajianq/logrotate/*; do
-            logrotate --debug "$conf"
-          done
+      - name: grant and logrotate files parse under the box's tools (Debian 12)
+        run: bash tests/config-container.sh
       - name: nginx site renders and `nginx -t` accepts it (container)
         run: bash tests/nginx-container.sh
       - name: no secret-shaped file or value is committed

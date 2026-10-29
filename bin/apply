@@ -252,6 +252,13 @@ validate_logrotate() {
     if ! output="$(logrotate --debug "${staged}" 2>&1)"; then
         die "${label}: logrotate --debug failed: ${output}"
     fi
+    # logrotate exits 0 after ignoring a config it will not read (a file owned
+    # by a non-root user is the common case), so a bare exit status is not a
+    # verdict. The staged copy is root-owned, and a future change that moves
+    # staging somewhere else must fail here rather than pass vacuously.
+    if printf '%s' "${output}" | grep -qE 'Ignoring |^error:'; then
+        die "${label}: logrotate did not read the config: ${output}"
+    fi
 }
 
 validate_sudoers() {
