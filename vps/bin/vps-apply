@@ -1,0 +1,38 @@
+#!/bin/sh
+# bin/vps-apply — the installed entry point the systemd timer runs.
+#
+# bin/bootstrap installs this file as /usr/local/sbin/vps-apply. It is a
+# separate, tiny file so the unit's ExecStart never points into a checkout a
+# future change could move or replace, and so the fixed checkout location is
+# stated in exactly one place.
+#
+# The repository path is fixed: the runbook clones to /var/lib/vps/repo and
+# bin/bootstrap refuses to install from anywhere else.
+#
+# The wrapper executes the checkout's code as root, so it refuses a checkout
+# owned by, or writable by, anyone but root — that checkout would otherwise be
+# a root escalation. The applier re-checks recursively; this check runs before
+# anything in the checkout is executed.
+
+set -eu
+
+repo=/var/lib/vps/repo
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "vps-apply: must run as root" >&2
+    exit 1
+fi
+
+for path in "$repo" "$repo/.git" "$repo/bin" "$repo/bin/apply" "$repo/bin/lib.sh"; do
+    [ -e "$path" ] || continue
+    owner=$(stat -c '%U' "$path")
+    mode=$(stat -c '%a' "$path")
+    if [ "$owner" != root ] || [ $((0$mode & 022)) -ne 0 ]; then
+        echo "vps-apply: refusing: $path is owned by $owner with mode $mode;" >&2
+        echo "vps-apply: the checkout runs as root and must be root-owned, group/other read-only." >&2
+        echo "vps-apply: fix: sudo chown -R root:root $repo && sudo chmod -R go-w $repo" >&2
+        exit 1
+    fi
+done
+
+exec "$repo/bin/apply" --repo "$repo" "$@"

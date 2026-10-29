@@ -1,0 +1,54 @@
+# provision/vps/systemd/kajianq-backup.service — the daily encrypted backup
+# (ADR-0043 decision 4, #180). Installed by provision/vps/apply.sh.
+#
+# ExecStart names a DEPLOYED artifact (api/backup.js, bundled by
+# provision/vps/deploy/deploy.sh), not a path in the repository checkout. It
+# used to take its script path from a placeholder substituted at apply time,
+# which made this the only production unit executing code the deploy never
+# updated — and that produced two separate failures (#181): the placeholder went
+# unsubstituted in ExecStart for a while, and once fixed, the script's provenance
+# step aborted every run because the unit's WorkingDirectory is not a git
+# repository. Shipping a static artifact removes both classes.
+#
+# The unit runs as root because the restic repository key and the Postgres
+# dump both require it (the key file is root-only by policy). It is oneshot
+# and scheduled by kajianq-backup.timer; the retention window (30-day rolling)
+# is enforced by the script's `restic forget --prune` step on every run, not
+# by the schedule.
+#
+# Credentials arrive through EnvironmentFile, never this unit's text — the
+# same rule kajianq-api.service follows. The file is optional so the start
+# marker below still runs when the file is the thing that is missing; the job
+# itself refuses a run without its configuration and records the failure.
+
+[Unit]
+Description=KajianQ encrypted Postgres backup
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+# Optional on purpose: systemd loads this file before the first ExecStartPre, and
+# a missing required EnvironmentFile fails the unit without spawning anything at
+# all — the pending marker below would never be written for exactly the failure
+# it exists to make visible. With the file absent the job still starts and
+# refuses the run itself, recording status=1 where the deploy can read it.
+EnvironmentFile=-/etc/kajianq/backup.env
+WorkingDirectory=/srv/kajianq
+# Runs before the job body and before anything in it can fail: the marker it
+# writes is the durable evidence of a run whose ExecStart never ran (a moved
+# bun, an absent bundle, a broken ExecStart). The deploy's provenance preflight
+# refuses status=pending.
+ExecStartPre=/usr/local/sbin/kajianq-backup-pending
+ExecStart=/usr/bin/bun run /srv/kajianq/api/backup.js
+
+# A hung run must not hold the last successful record forever. The unit marks
+# the run pending before the job body and the job marks it running before the
+# dump, so a run stopped by this bound leaves a marker the deploy's provenance
+# preflight refuses until a later run completes. Type=oneshot has no default
+# start timeout.
+TimeoutStartSec=2h
+
+# The dump is plaintext while it exists; a private tmp isolates it from other
+# processes for the run's duration, and the script removes it in a finally.
+PrivateTmp=yes

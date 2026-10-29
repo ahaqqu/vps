@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# tests/lib.sh — shared harness for the applier's tests. Sourced by every
+# *.test.sh; never run directly.
+#
+# The tests drive bin/apply against a throwaway fixture root and a throwaway
+# git checkout with a local bare origin. The host's own nginx, systemd-analyze,
+# logrotate, visudo, shellcheck, postgres, pg_lsclusters and pg_config are
+# replaced by stubs on PATH, so the tests assert what the applier does with a
+# validator's verdict without depending on the tools being installed. CI runs
+# the real tools against the real configs in a second job.
+#
+# Assertions never abort the file: every failed expectation is reported and the
+# file's exit status is nonzero at the end, so one run shows the whole picture.
+
+# shellcheck shell=bash
+
+REPO_UNDER_TEST="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FAILS=0
+CHECKS=0
+
+ok() {
+    CHECKS=$((CHECKS + 1))
+}
+
+bad() {
+    CHECKS=$((CHECKS + 1))
+    FAILS=$((FAILS + 1))
+    printf 'FAIL: %s\n' "$*" >&2
+}
+
+assert_eq() {
+    local actual="$1" expected="$2" what="${3:-value}"
+    if [ "${actual}" = "${expected}" ]; then ok; else bad "${what}: expected [${expected}], got [${actual}]"; fi
+}
+
+assert_ne() {
+    local actual="$1" unexpected="$2" what="${3:-value}"
+    if [ "${actual}" != "${unexpected}" ]; then ok; else bad "${what}: did not expect [${unexpected}]"; fi
+}
+
+assert_contains() {
+    local haystack="$1" needle="$2" what="${3:-output}"
+    case "${haystack}" in
+        *"${needle}"*) ok ;;
+        *) bad "${what}: missing [${needle}] in output:\n${haystack}" ;;
+    esac
+}
+
+assert_not_contains() {
+    local haystack="$1" needle="$2" what="${3:-output}"
+    case "${haystack}" in
+        *"${needle}"*) bad "${what}: unexpectedly found [${needle}]" ;;
+        *) ok ;;
+    esac
+}
+
+assert_file_eq() {
+    local actual="$1" expected="$2" what="${3:-file}"
+    if cmp -s "${actual}" "${expected}"; then ok; else bad "${what}: ${actual} differs from ${expected}"; fi
+}
+
+assert_file_exists() {
+    if [ -f "$1" ]; then ok; else bad "missing file: $1"; fi
+}
+
+assert_no_file() {
+    if [ -e "$1" ]; then bad "unexpected path exists: $1"; else ok; fi
+}
+
+assert_status() {
+    local expected="$1" what="$2"
+    if [ "${LAST_STATUS}" -eq "${expected}" ]; then ok; else bad "${what}: expected exit ${expected}, got ${LAST_STATUS} (log: ${LOG})"; fi
+}
+
+assert_link_to() {
+    local path="$1" target="$2"
+    if [ -L "${path}" ] && [ "$(readlink "${path}")" = "${target}" ]; then
+        ok
+    else
+        bad "${path}: expected symlink to ${target}, got [$(readlink "${path}" 2>/dev/null || echo missing)]"
+    fi
+}
+
+finish() {
+    if [ "${FAILS}" -ne 0 ]; then
+        printf 'FAILED %s (%d/%d checks failed)\n' "$(basename "$0")" "${FAILS}" "${CHECKS}"
+        exit 1
+    fi
+    printf 'OK %s (%d checks)\n' "$(basename "$0")" "${CHECKS}"
+}
+
+new_sandbox() {
+    SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/vps-test.XXXXXX")"
+    # shellcheck disable=SC2064
+    trap "rm -rf '${SANDBOX}'" EXIT
+    STUB_LOG="${SANDBOX}/stub.log"
+    LOG="${SANDBOX}/apply.log"
+    export STUB_LOG
+}
+
+# make_stubs — a PATH directory whose tools record their invocation and fail on
+# demand. STUB_FAIL_<TOOL>=1 makes that tool exit 1; everything else succeeds,
+# so a test can isolate exactly one validator. `postgres --describe-config`
+# prints the parameter list the shipped posture uses: a test that adds a key the
+# list does not carry proves the validator refuses an unknown setting.
+make_stubs() {
+    STUB_DIR="${SANDBOX}/stubs"
+    mkdir -p "${STUB_DIR}"
+    cat >"${STUB_DIR}/stub" <<'STUB'
+#!/bin/sh
+name=$(basename "$0")
+echo "${name} $*" >>"${STUB_LOG:-/dev/null}"
+case "${name}" in
+    nginx)
+        if [ "${STUB_ECHO_INCLUDED:-0}" = "1" ]; then
+            inc=$(sed -n 's/^[[:space:]]*include[[:space:]]*//p' "$2" 2>/dev/null | head -1)
+            [ -n "$inc" ] && cat "$inc"
+        fi
+        key=STUB_FAIL_NGINX
+        ;;
+    systemd-analyze) key=STUB_FAIL_SYSTEMD ;;
+    logrotate) key=STUB_FAIL_LOGROTATE ;;
+    visudo) key=STUB_FAIL_VISUDO ;;
+    shellcheck) key=STUB_FAIL_SHELLCHECK ;;
+    postgres)
+        if [ "${STUB_FAIL_POSTGRES:-0}" = "1" ]; then
+            echo "postgres: injected failure" >&2
+            exit 1
+        fi
+        if [ "${1:-}" = "--describe-config" ]; then
+            printf '%s\n' \
+                listen_addresses log_destination logging_collector log_directory \
+                log_filename log_rotation_age log_rotation_size log_truncate_on_rotation \
+                log_line_prefix log_connections log_disconnections log_statement \
+                log_min_duration_statement shared_buffers max_connections
+            exit 0
+        fi
+        exit 0
+        ;;
+    pg_lsclusters) printf '%s\n' "${PG_LSCLUSTERS_OUTPUT:-}" ; exit 0 ;;
+    pg_config)
+        case "${1:-}" in
+            --version) printf '%s\n' "${PG_CONFIG_VERSION_OUTPUT:-}" ;;
+            *) exit 0 ;;
+        esac
+        ;;
+    gh)
+        case "${STUB_GH_PROTECTION:-}" in
+            enforced)
+                echo '{"required_status_checks":{}}'
+                exit 0
+                ;;
+            absent)
+                echo "gh: Not Found (HTTP 404)" >&2
+                exit 1
+                ;;
+            *)
+                echo "gh: HTTP 403: Resource not accessible by integration" >&2
+                exit 1
+                ;;
+        esac
+        ;;
+    *) key=STUB_FAIL_NONE ;;
+esac
+eval "fail=\${${key}:-0}"
+if [ "${fail}" = "1" ]; then
+    echo "${name}: injected failure" >&2
+    exit 1
+fi
+exit 0
+STUB
+    chmod +x "${STUB_DIR}/stub"
+    local tool
+    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters pg_config gh; do
+        ln -sf stub "${STUB_DIR}/${tool}"
+    done
+    export PATH="${STUB_DIR}:${PATH}"
+}
+
+# make_fake_systemctl — a systemctl that tracks enable/active state in a
+# directory, so the applier's service actions are exercised rather than logged.
+# SYSTEMCTL_FAIL_MATCH fails any invocation whose argument line contains it.
+make_fake_systemctl() {
+    SYSTEMCTL_STATE_DIR="${SANDBOX}/systemctl-state"
+    mkdir -p "${SYSTEMCTL_STATE_DIR}"
+    cat >"${STUB_DIR}/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >>"${STUB_LOG:-/dev/null}"
+state="${SYSTEMCTL_STATE_DIR:?}"
+mkdir -p "$state"
+if [ -n "${SYSTEMCTL_FAIL_MATCH:-}" ]; then
+    case "$*" in
+        *"${SYSTEMCTL_FAIL_MATCH}"*)
+            echo "systemctl: injected failure: $*" >&2
+            exit 1
+            ;;
+    esac
+fi
+cmd="$1"
+shift
+case "$cmd" in
+    is-enabled)
+        if [ -f "$state/$1.enabled" ]; then echo enabled; exit 0; else echo disabled; exit 1; fi
+        ;;
+    is-active)
+        if [ -f "$state/$1.active" ]; then echo active; exit 0; else echo inactive; exit 1; fi
+        ;;
+    enable)
+        if [ "${1:-}" = "--now" ]; then
+            shift
+            set_now=1
+        else
+            set_now=0
+        fi
+        unit="$1"
+        # Live systemctl refuses to enable a unit whose file is not installed.
+        # A fixture that sets this catches a rollback re-enabling before the
+        # removal restored the unit file.
+        if [ "${SYSTEMCTL_REQUIRE_UNIT_FILE:-0}" = "1" ] && [ ! -f "${SYSTEMCTL_UNIT_DIR:-}/$unit" ]; then
+            echo "systemctl: unit file $unit not found" >&2
+            exit 1
+        fi
+        : >"$state/$unit.enabled"
+        if [ "$set_now" = "1" ]; then : >"$state/$unit.active"; fi
+        exit 0
+        ;;
+    disable) rm -f "$state/$1.enabled"; exit 0 ;;
+    start) : >"$state/$1.active"; exit 0 ;;
+    stop) rm -f "$state/$1.active"; exit 0 ;;
+    daemon-reload | reload | restart) exit 0 ;;
+    reset-failed) exit 0 ;;
+    show) echo "${SYSTEMCTL_RESULT:-success}"; exit 0 ;;
+    *) exit 0 ;;
+esac
+STUB
+    chmod +x "${STUB_DIR}/systemctl"
+    export SYSTEMCTL_STATE_DIR
+    export VPS_SYSTEMCTL="${STUB_DIR}/systemctl"
+}
+
+# make_root — the fixture tree the applier installs into. It mirrors the
+# directories the real destinations need, plus dummy certificate files the
+# render can name.
+make_root() {
+    ROOT="${SANDBOX}/root"
+    mkdir -p \
+        "${ROOT}/etc/nginx/sites-available" \
+        "${ROOT}/etc/nginx/sites-enabled" \
+        "${ROOT}/etc/systemd/system" \
+        "${ROOT}/etc/systemd/journald.conf.d" \
+        "${ROOT}/etc/logrotate.d" \
+        "${ROOT}/etc/sudoers.d" \
+        "${ROOT}/etc/postgresql/16/main/conf.d" \
+        "${ROOT}/usr/local/sbin" \
+        "${ROOT}/var/lib/vps" \
+        "${ROOT}/etc/kajianq" \
+        "${ROOT}/certs"
+    printf 'fixture certificate\n' >"${ROOT}/certs/fullchain.pem"
+    printf 'fixture key\n' >"${ROOT}/certs/privkey.pem"
+    # A bootstrapped box records the branch-protection decision before the first
+    # apply, because the vps manifest arms vps-apply.timer. Tests that do not
+    # exercise C1 start from that state.
+    printf 'state=enforced\nsource=fixture\n' >"${ROOT}/var/lib/vps/protection"
+    chmod 600 "${ROOT}/var/lib/vps/protection"
+}
+
+# make_env — the root-only render env file the applier sources. Mode 0600 with
+# values that identify the fixture, so a test can prove a value never reached
+# the log.
+make_env() {
+    cat >"${ROOT}/etc/kajianq/proxy.env" <<EOF
+KAJIANQ_DOMAIN=fixture-secret-host.example.org
+KAJIANQ_TLS_CERT=${ROOT}/certs/fullchain.pem
+KAJIANQ_TLS_KEY=${ROOT}/certs/privkey.pem
+KAJIANQ_API_UPSTREAM=http://127.0.0.1:8787
+EOF
+    chmod 600 "${ROOT}/etc/kajianq/proxy.env"
+}
+
+# make_repo — a working copy of this repository with a local bare origin, on
+# main and clean. Every test that runs a guarded mode starts here.
+make_repo() {
+    REPO="${SANDBOX}/repo"
+    ORIGIN="${SANDBOX}/origin.git"
+    mkdir -p "${REPO}"
+    cp -a "${REPO_UNDER_TEST}/bin" "${REPO_UNDER_TEST}/kajianq" \
+        "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/vps" "${REPO}/"
+    git -C "${REPO}" init -q -b main
+    git -C "${REPO}" add -A
+    git -C "${REPO}" -c user.name=test -c user.email=test@example.org commit -qm "fixture: initial"
+    git init -q --bare "${ORIGIN}"
+    # A bare repository's HEAD defaults to master; point it at the branch the
+    # fixture pushes so a clone of it is not empty.
+    git -C "${ORIGIN}" symbolic-ref HEAD refs/heads/main
+    git -C "${REPO}" remote add origin "${ORIGIN}"
+    git -C "${REPO}" push -q origin main
+}
+
+# commit_repo <message> — commit everything currently staged/unstaged and push
+# it to the fixture origin, the way a merged change would arrive.
+commit_repo() {
+    git -C "${REPO}" add -A
+    git -C "${REPO}" -c user.name=test -c user.email=test@example.org commit -qm "${1:-fixture: change}"
+    git -C "${REPO}" push -q origin main
+}
+
+# clone_other — a second checkout of the fixture origin, for pushing a commit
+# the applier's checkout has not seen.
+clone_other() {
+    OTHER="${SANDBOX}/other"
+    git clone -q "${ORIGIN}" "${OTHER}"
+}
+
+# run_apply [args...] — run the applier from the fixture checkout into the
+# fixture root, capture combined output in $LOG and the status in $LAST_STATUS.
+run_apply() {
+    LAST_STATUS=0
+    (cd "${REPO}" && "${REPO}/bin/apply" --repo "${REPO}" --root "${ROOT}" "$@") >"${LOG}" 2>&1 || LAST_STATUS=$?
+    # shellcheck disable=SC2034  # read by the sourcing test file
+    LAST_OUTPUT="$(cat "${LOG}")"
+}
+
+# run_tool <path> [args...] — run a repo script directly (secrets, plan).
+run_tool() {
+    LAST_STATUS=0
+    local tool="$1"
+    shift
+    "${tool}" "$@" >"${LOG}" 2>&1 || LAST_STATUS=$?
+    # shellcheck disable=SC2034  # read by the sourcing test file
+    LAST_OUTPUT="$(cat "${LOG}")"
+}

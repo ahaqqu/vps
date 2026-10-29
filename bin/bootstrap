@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# bin/bootstrap — the one-time sudo step that installs the applier and its timer.
+#
+# Run it once, as root, from the canonical checkout after the deploy key, the
+# pinned host key and the root-only env files are in place. It does five things
+# and then gets out of the way:
+#
+#   1. verifies the checkout is the protected branch, clean, root-owned and
+#      identical to origin after a fetch (the same guard bin/apply uses);
+#   2. records the branch-protection decision: `enforced` when the repository
+#      answers with protection, or `accepted-unprotected` only when
+#      --accept-unprotected is passed and the printed risk is accepted. Without
+#      either, it refuses to arm the timer;
+#   3. installs /usr/local/sbin/vps-apply and the applier unit, then runs the
+#      FIRST apply through systemd — so the first write proves the unit works,
+#      not only the script. That apply also installs/arms the timer (the vps
+#      manifest owns it);
+#   4. verifies the result (unit result, applied state, nginx config);
+#   5. confirms the timer is armed, which is what removes every future sudo.
+#
+# The timer is enabled by the vps manifest on a successful apply, so a box whose
+# first config failed does not get an automated retry loop over a broken
+# transaction, and a later PR edit to the timer is applied like any other file.
+#
+# Usage: bin/bootstrap [--root <fixture-dir>] [--accept-unprotected] [--dry-run]
+#
+# See runbook/BOOTSTRAP.md — it is written to be followed literally, once.
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CANONICAL_REPO="/var/lib/vps/repo"
+CANONICAL_KEY="/etc/vps/deploy.key"
+CANONICAL_KNOWN_HOSTS="/var/lib/vps/known_hosts"
+TARGET_ROOT="/"
+DRY_RUN=0
+ACCEPT_UNPROTECTED=0
+
+# shellcheck source=bin/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
+usage() {
+    sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --root)
+            TARGET_ROOT="${2:?--root needs a directory}"
+            shift 2
+            ;;
+        --accept-unprotected)
+            ACCEPT_UNPROTECTED=1
+            shift
+            ;;
+        --help | -h)
+            usage 0
+            ;;
+        *)
+            printf 'vps: unknown argument: %s\n' "$1" >&2
+            usage 2
+            ;;
+    esac
+done
+
+[ -d "${TARGET_ROOT}" ] || die "${TARGET_ROOT} is not a directory"
+TARGET_ROOT="$(cd "${TARGET_ROOT}" && pwd)"
+FIXTURE=1
+if [ "${TARGET_ROOT}" = "/" ]; then
+    FIXTURE=0
+fi
+STATE_DIR="${TARGET_ROOT}/${VPS_STATE_DIR_NAME}"
+
+step() {
+    if [ "${DRY_RUN}" -eq 1 ]; then
+        log "would: $*"
+    else
+        log "$*"
+        "$@"
+    fi
+}
+
+# install_owned <mode> <source> <destination> — the box's files are root-owned;
+# a fixture tree is owned by the test user, so ownership is not applied there.
+install_owned() {
+    local mode="$1" src="$2" dst="$3"
+    if [ "${FIXTURE}" -eq 1 ]; then
+        step install -m "${mode}" "${src}" "${dst}"
+    else
+        step install -o root -g root -m "${mode}" "${src}" "${dst}"
+    fi
+}
+
+if [ "${FIXTURE}" -eq 0 ]; then
+    require_root
+    [ "${REPO}" = "${CANONICAL_REPO}" ] || die "run the bootstrap from ${CANONICAL_REPO}; the installed
+vps-apply wrapper and the unit name that one path only. Clone there first:
+  git clone <remote> ${CANONICAL_REPO}"
+
+    [ -f "${CANONICAL_KEY}" ] ||
+        die "deploy key ${CANONICAL_KEY} is missing — create it and add it to the repository as a read-only deploy key (runbook step 1)"
+    [ -f "${CANONICAL_KNOWN_HOSTS}" ] ||
+        die "${CANONICAL_KNOWN_HOSTS} is missing — pin the forge's host key there first (runbook step 2)"
+fi
+
+# The first apply is proof the unit works, so it must be the last thing checked
+# before the timer is armed. The guard also fast-forwards a checkout that is
+# behind, which keeps the bootstrap's own source and the applied commit aligned.
+verify_checkout "${REPO}" "${FIXTURE}" ""
+log "bootstrap commit ${CHECKOUT_COMMIT:0:12}"
+
+# --- the branch-protection decision -----------------------------------------
+# The timer makes a merge deploy as root. Arming it without an enforced review
+# gate is a decision, not a default: ask the repository, or make the operator
+# read what the accepted risk means. Recorded in var/lib/vps/protection so the
+# applier (which cannot be passed a flag by the timer) can refuse to re-arm it
+# when no decision exists.
+PROTECTION_STATE="$(protection_state)"
+case "${PROTECTION_STATE}" in
+    enforced)
+        if [ "${DRY_RUN}" -eq 1 ]; then
+            log "would record branch protection: enforced"
+        else
+            write_protection_state "${STATE_DIR}" enforced "gh api"
+            log "branch protection: enforced"
+        fi
+        ;;
+    *)
+        if [ "${ACCEPT_UNPROTECTED}" -eq 1 ]; then
+            if [ "${DRY_RUN}" -eq 1 ]; then
+                log "would record branch protection: accepted-unprotected"
+            else
+                write_protection_state "${STATE_DIR}" accepted-unprotected "bootstrap --accept-unprotected"
+                log "branch protection: ${PROTECTION_STATE} — accepted on the record by --accept-unprotected"
+            fi
+            explain_unprotected
+        else
+            cat >&2 <<EOF
+vps: refusing to arm vps-apply.timer: branch protection is ${PROTECTION_STATE}.
+vps:   Merge rights to this repository equal root on this box: the timer applies
+vps:   the protected branch on its next tick, so a direct push or a red-CI merge
+vps:   would be deployed without an enforced review. CODEOWNERS is inert without
+vps:   protection, and the applier cannot prove a commit was reviewed.
+vps:   Choose one and state it explicitly:
+vps:     (1) enable branch protection/rulesets (GitHub Pro, ~\$4/month) and re-run
+vps:         with GH_TOKEN set so this probe can verify it;
+vps:     (2) make the repository public — protection is free there, but host
+vps:         topology and paths become public (no secrets are committed);
+vps:     (3) accept the risk with one writer who never pushes to main directly:
+vps:         re-run with --accept-unprotected after reading what that accepts.
+vps:   The owner decides; nothing is armed until then.
+EOF
+            exit 1
+        fi
+        ;;
+esac
+
+step install -d -m 0755 "${STATE_DIR}"
+if [ "${FIXTURE}" -eq 1 ]; then
+    step install -d -m 0755 "${TARGET_ROOT}/usr/local/sbin" "${TARGET_ROOT}/etc/systemd/system"
+fi
+install_owned 0755 "${REPO}/vps/bin/vps-apply" "${TARGET_ROOT}/usr/local/sbin/vps-apply"
+install_owned 0644 "${REPO}/vps/systemd/vps-apply.service" "${TARGET_ROOT}/etc/systemd/system/vps-apply.service"
+if [ "${FIXTURE}" -eq 1 ]; then
+    log "fixture: would run: systemctl daemon-reload"
+else
+    step systemctl daemon-reload
+fi
+
+if [ "${DRY_RUN}" -eq 1 ]; then
+    log "would: systemctl start vps-apply.service  (the first apply; it installs and arms the timer)"
+    exit 0
+fi
+
+log "running the first apply through systemd"
+if [ "${FIXTURE}" -eq 1 ]; then
+    log "fixture: would run: systemctl start vps-apply.service"
+    "${REPO}/bin/apply" --repo "${REPO}" --root "${TARGET_ROOT}"
+else
+    if ! systemctl start vps-apply.service; then
+        printf 'vps: ERROR: the first apply failed. The journal holds the validation or install error:\n' >&2
+        printf '  journalctl -u vps-apply.service -n 100 --no-pager\n' >&2
+        printf '  %s/bin/apply --status\n' "${REPO}" >&2
+        printf 'vps: the timer is not armed. Fix the config, merge it, and re-run this bootstrap.\n' >&2
+        exit 1
+    fi
+    result="$(systemctl show -p Result --value vps-apply.service)"
+    [ "${result}" = "success" ] ||
+        die "the first apply unit reports Result=${result}; not arming the timer"
+fi
+
+if [ "${FIXTURE}" -eq 1 ]; then
+    "${REPO}/bin/apply" --repo "${REPO}" --root "${TARGET_ROOT}" --status
+else
+    "${REPO}/bin/apply" --status
+    nginx -t || die "nginx -t fails after the first apply; not arming the timer"
+fi
+
+# The vps manifest enabled the timer on the successful apply above; this is the
+# idempotent confirmation the runbook tells the operator to look for.
+if [ "${FIXTURE}" -eq 1 ]; then
+    log "fixture: would run: systemctl enable --now vps-apply.timer"
+else
+    step systemctl enable --now vps-apply.timer
+    systemctl list-timers vps-apply.timer --no-pager
+fi
+
+cat <<EOF
+
+vps: bootstrap complete — the timer now applies the protected branch every 15 minutes.
+vps: branch-protection decision: $(read_protection_state "${STATE_DIR}")
+
+vps: rollback drill (run it once now, then again after a real change):
+  systemctl stop vps-apply.timer
+  /usr/local/sbin/vps-apply --rollback
+  journalctl -u vps-apply.service -n 20 --no-pager
+  nginx -t && systemctl is-active nginx
+  /usr/local/sbin/vps-apply
+  systemctl start vps-apply.timer
+
+vps: what was NOT installed: the service account, /srv trees and the sudoers
+vps: grant come from the project's own provisioning (KajianQ's provision/vps/)
+vps: until the phase-2 switchover. The applier owns the files its manifests
+vps: declare and nothing else.
+EOF

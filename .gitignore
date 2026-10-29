@@ -1,0 +1,3 @@
+# Agent worktrees live inside the checkout during a run and are never part of a
+# commit (the manager's `.worktrees/<slug>` convention).
+.worktrees/
