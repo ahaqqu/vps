@@ -13,11 +13,13 @@
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEFECT='failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'
+# One definition of the defect patterns, shared with the applier's validator.
+# shellcheck source=bin/lib.sh
+. "${REPO}/bin/lib.sh"
 failed=0
 checked=0
 
-for unit in "${REPO}"/kajianq/systemd/* "${REPO}"/systemd/*; do
+for unit in "${REPO}"/kajianq/systemd/* "${REPO}"/vps/systemd/*; do
     [ -f "${unit}" ] || continue
     name="$(basename "${unit}")"
     root="$(mktemp -d "${TMPDIR:-/tmp}/vps-unit.XXXXXX")"
@@ -26,7 +28,7 @@ for unit in "${REPO}"/kajianq/systemd/* "${REPO}"/systemd/*; do
     out="$(systemd-analyze verify --root="${root}" "${name}" 2>&1 || true)"
     rm -rf "${root}"
     checked=$((checked + 1))
-    if printf '%s' "${out}" | grep -qiE "${DEFECT}"; then
+    if printf '%s' "${out}" | grep -qiE "${SYSTEMD_DEFECT_RE}"; then
         printf 'verify-units: %s: %s\n' "${name}" "${out}" >&2
         failed=1
     fi

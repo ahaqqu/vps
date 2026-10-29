@@ -28,7 +28,8 @@ jobs:
       - name: Lint every shell script
         run: |
           shellcheck -x \
-            bin/apply bin/bootstrap bin/plan bin/check-secrets bin/vps-apply bin/lib.sh \
+            bin/apply bin/bootstrap bin/plan bin/check-secrets bin/lib.sh \
+            vps/bin/vps-apply \
             tests/*.sh \
             kajianq/backup/kajianq-backup-pending.sh
 
@@ -62,14 +63,19 @@ jobs:
       - name: no secret-shaped file or value is committed
         run: bin/check-secrets
 
-  plan:
-    name: plan / diff
+  # The plan renderer executes pull-request code (bin/plan and the manifests it
+  # reads), so it runs in a job with a read-only token and no secrets. The
+  # rendered markdown is passed to the posting job as an artifact — data, not
+  # code — and a separate job that never checks out the pull request holds the
+  # one write token. Environment files cannot cross that boundary because the
+  # jobs are separate runners.
+  plan-render:
+    name: plan render
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,8 +87,28 @@ jobs:
       - name: Render the plan
         run: |
           set -eu
-          head/bin/plan --repo head --base base --format markdown > plan.md
-          cat plan.md >> "$GITHUB_STEP_SUMMARY"
+          head/bin/plan --repo head --base base --format markdown > "${RUNNER_TEMP}/plan.md"
+          cat "${RUNNER_TEMP}/plan.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vps-plan
+          path: ${{ runner.temp }}/plan.md
+          retention-days: 1
+
+  plan-post:
+    name: plan comment
+    needs: plan-render
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vps-plan
+          path: ${{ runner.temp }}
       - name: Post or update the plan comment
         # Cosmetic: the gate is the render above. A comment permission problem
         # must not turn a valid plan red.
@@ -92,7 +118,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -eu
-          { echo '<!-- vps-plan -->'; cat plan.md; } > comment.md
+          plan="${RUNNER_TEMP}/plan.md"
+          [ -s "$plan" ] || { echo "vps: the rendered plan artifact is empty" >&2; exit 1; }
+          { echo '<!-- vps-plan -->'; cat "$plan"; } > comment.md
           id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
             --jq '.[] | select(.body | startswith("<!-- vps-plan -->")) | .id' | head -1 || true)"
           if [ -n "$id" ]; then
