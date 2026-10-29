@@ -54,21 +54,9 @@ jobs:
             sudo apt-get install -y -qq logrotate
           }
       - name: systemd units parse (and no warning is a parse error)
-        run: |
-          set -eu
-          status=0
-          for unit in kajianq/systemd/*.service kajianq/systemd/*.timer \
-                      systemd/vps-apply.service systemd/vps-apply.timer; do
-            out="$(systemd-analyze verify "$unit" 2>&1 || true)"
-            if printf '%s' "$out" |
-              grep -qiE 'failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'; then
-              printf '::error file=%s::%s\n' "$unit" "$out"
-              status=1
-            fi
-          done
-          exit "$status"
-      - name: sudoers grant parses
-        run: visudo -cf kajianq/sudoers/kajianq-deploy
+        run: bash tests/verify-units.sh
+      - name: sudoers grant parses under the box's sudo (Debian 12)
+        run: bash tests/sudoers-container.sh
       - name: logrotate files parse
         run: |
           for conf in kajianq/logrotate/*; do

@@ -213,10 +213,18 @@ EOF
 }
 
 validate_systemd() {
-    local staged="$1" label="$2" output status=0 residual
+    local staged="$1" label="$2" name="$3" root output status=0 residual
     command -v systemd-analyze >/dev/null 2>&1 ||
         die "${label}: systemd-analyze is not installed, so the unit cannot be validated"
-    output="$(systemd-analyze verify "${staged}" 2>&1)" || status=$?
+    # Verify against a private root holding only this unit. A plain verify loads
+    # the whole host dependency graph and reports other packages' warnings —
+    # which would fail an apply on a box whose /usr/lib units have a stale
+    # option, and would judge the candidate by a system it is not installed
+    # into yet. The isolated root makes the verdict about this file alone.
+    root="${STAGE_DIR}/systemd-root-${label//[^a-zA-Z0-9]/_}"
+    mkdir -p "${root}/etc/systemd/system"
+    cp -- "${staged}" "${root}/etc/systemd/system/${name}"
+    output="$(systemd-analyze verify --root="${root}" "${name}" 2>&1)" || status=$?
     # systemd-analyze reports a malformed directive as a warning and exits 0 in
     # some versions, so parse errors are promoted to failures here rather than
     # trusting the exit code.
@@ -277,7 +285,7 @@ validate_all() {
         label="${ART_PROJECT[i]}/${ART_SRC[i]}"
         case "${ART_VALIDATOR[i]}" in
             nginx) validate_nginx "${ART_STAGED[i]}" "${label}" ;;
-            systemd) validate_systemd "${ART_STAGED[i]}" "${label}" ;;
+            systemd) validate_systemd "${ART_STAGED[i]}" "${label}" "$(basename "${ART_DST[i]}")" ;;
             logrotate) validate_logrotate "${ART_STAGED[i]}" "${label}" ;;
             sudoers) validate_sudoers "${ART_STAGED[i]}" "${label}" ;;
             shell) validate_shell "${ART_STAGED[i]}" "${label}" ;;
