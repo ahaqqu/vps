@@ -15,16 +15,19 @@
 #      on a token left unrendered; validator output is redacted of those values.
 #   4. Validate every candidate BEFORE anything is installed. A row cannot opt
 #      out: the validator is derived from the destination (`nginx`, `systemd`,
-#      `logrotate`, `sudoers`, `postgres`, `journald`, `shell`) and a `none` on
-#      a file row is refused.
+#      `logrotate`, `sudoers`, `postgres`, `journald`, `shell`, `deploy`,
+#      `env`) and a `none` on a file row is refused.
 #   5. Install as one transaction: previous bytes, journal and the applied-set
 #      snapshot are fsynced before each rewrite, every write goes through a
 #      same-directory temp file plus atomic rename, and any failure rolls the
-#      whole transaction back — files, removals and the enable/active side
-#      effects it performed.
+#      whole transaction back — files, removals, directories and the
+#      enable/active side effects it performed.
 #   6. Removals converge: a destination the previous applied set names and this
 #      manifest no longer declares is journaled with its bytes and deleted, so
-#      a deleted or renamed manifest row actually leaves the box.
+#      a deleted or renamed manifest row actually leaves the box. `once` files
+#      (certbot/operator-owned after the first install) and `dir` rows are
+#      deliberately exempt: a deleted row stops managing them, it never
+#      deletes them.
 #   7. Restart nothing that did not change. The applier runs on a timer, so a
 #      no-op pass writes no installed file, creates no transaction and reloads
 #      no service (it records the pass in last_pass).
@@ -219,11 +222,11 @@ stage_artifacts() {
         # verify` resolves a unit by suffix and rejects a file it cannot name.
         staged="${STAGE_DIR}/${i}-$(basename "${ART_DST[i]}")"
         case "${kind}" in
-            render)
+            render | once-render)
                 materialize_source "${REPO}" "${COMMIT}" "${project}" "${ART_SRC[i]}" "${STAGE_DIR}/${i}-source"
                 render_file "${STAGE_DIR}/${i}-source" "${staged}" "${project}"
                 ;;
-            config | sudoers) materialize_source "${REPO}" "${COMMIT}" "${project}" "${ART_SRC[i]}" "${staged}" ;;
+            config | sudoers | once) materialize_source "${REPO}" "${COMMIT}" "${project}" "${ART_SRC[i]}" "${staged}" ;;
         esac
         chmod "${ART_MODE[i]}" "${staged}"
         ART_STAGED[i]="${staged}"
@@ -251,17 +254,23 @@ EOF
 }
 
 # A unit's Exec* command can be tolerated as "not executable" only when the
-# path is one this transaction installs (the marker, the applier wrapper) or a
-# host binary that lives outside the validator's isolated root (bun). A typo in
-# any Exec* line names neither, so it is a real failure.
+# path is one this transaction installs (the marker, the applier wrapper), a
+# host binary that lives outside the validator's isolated root (bun), or an
+# executable a project's manifest explicitly declares its own deploy ships
+# (`deploy_exec`). A typo in any Exec* line names none of those, so it is a real
+# failure.
 systemd_exec_tolerated() {
-    local cmd="$1" i
+    local cmd="$1" i exec
     case " ${SYSTEMD_EXEC_ALLOWLIST} " in
         *" ${cmd} "*) return 0 ;;
     esac
     for i in $(seq 0 $((ART_COUNT - 1))); do
         [ "${ART_SKIP[i]}" -eq 0 ] || continue
         [ "${ART_RESOLVED_DST[i]}" = "${TARGET_ROOT}${cmd}" ] && return 0
+    done
+    for exec in "${DEPLOY_EXECS[@]}"; do
+        [ "${cmd}" = "${exec}" ] && return 0
+        [ "${cmd}" = "${TARGET_ROOT}${exec}" ] && return 0
     done
     return 1
 }
@@ -524,13 +533,26 @@ validate_all() {
             shell) validate_shell "${ART_STAGED[i]}" "${label}" ;;
             postgres) validate_postgres "${ART_STAGED[i]}" "${label}" ;;
             journald) validate_journald "${ART_STAGED[i]}" "${label}" ;;
+            deploy) validate_deploy_config "${ART_STAGED[i]}" "${label}" "$(basename "${ART_DST[i]}" .conf)" ;;
+            env) validate_envfile "${ART_STAGED[i]}" "${label}" ;;
             none) die "${label}: validator none reached the install loop" ;;
         esac
     done
 }
 
 print_plan() {
-    local i action path unit
+    local i action path unit d
+    for d in $(seq 0 $((DIR_COUNT - 1))); do
+        action="$(decide_dir_action "${TARGET_ROOT}${DIR_PATH[d]}" "${DIR_MODE[d]}" "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${FIXTURE}")"
+        case "${action}" in
+            refuse:*)
+                printf 'vps: plan: %-10s %s (%s: %s)\n' "refuse" "${TARGET_ROOT}${DIR_PATH[d]}" "${DIR_PROJECT[d]}" "${action#refuse:}"
+                ;;
+            *)
+                printf 'vps: plan: %-10s %s (%s, directory)\n' "${action}" "${TARGET_ROOT}${DIR_PATH[d]}" "${DIR_PROJECT[d]}"
+                ;;
+        esac
+    done
     for i in $(seq 0 $((ART_COUNT - 1))); do
         if [ "${ART_SKIP[i]}" -ne 0 ]; then
             printf 'vps: plan: %-10s %s (no matching directory)\n' "skip" "${ART_DST[i]}"
@@ -683,6 +705,53 @@ record_changed_path() {
     CHANGED_PATHS+=("$1")
 }
 
+# install_dirs — directory rows first, so an artifact's parent exists with the
+# declared owner and mode before a file is written into it. A directory row is
+# created or its metadata converged; it is never removed by a later pass.
+install_dirs() {
+    local d path action old_mode old_owner
+    for d in $(seq 0 $((DIR_COUNT - 1))); do
+        path="${TARGET_ROOT}${DIR_PATH[d]}"
+        action="$(decide_dir_action "${path}" "${DIR_MODE[d]}" "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${FIXTURE}")"
+        case "${action}" in
+            unchanged)
+                log "unchanged: ${path}"
+                continue
+                ;;
+            refuse:*)
+                apply_failed 1 "${action#refuse:}"
+                ;;
+            create)
+                journal "mkdir|${path}"
+                if [ "${FIXTURE}" -eq 0 ]; then
+                    install -d -o "${DIR_OWNER[d]}" -g "${DIR_GROUP[d]}" -m "${DIR_MODE[d]}" "${path}" || return 1
+                else
+                    install -d -m "${DIR_MODE[d]}" "${path}" || return 1
+                fi
+                fsync_dir "$(dirname "${path}")"
+                record_changed_path "${path}"
+                CHANGES=$((CHANGES + 1))
+                log "created directory: ${path} (${DIR_OWNER[d]}:${DIR_GROUP[d]} ${DIR_MODE[d]})"
+                inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                ;;
+            modify)
+                old_mode="$(stat -c '%a' "${path}")"
+                old_owner="$(stat -c '%U:%G' "${path}")"
+                journal "dirmeta|${path}|${old_mode}|${old_owner}"
+                if [ "${FIXTURE}" -eq 0 ]; then
+                    chown "${DIR_OWNER[d]}:${DIR_GROUP[d]}" "${path}" || return 1
+                fi
+                chmod "${DIR_MODE[d]}" "${path}" || return 1
+                fsync_dir "$(dirname "${path}")"
+                record_changed_path "${path}"
+                CHANGES=$((CHANGES + 1))
+                log "converged directory: ${path} (${DIR_OWNER[d]}:${DIR_GROUP[d]} ${DIR_MODE[d]})"
+                inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                ;;
+        esac
+    done
+}
+
 install_all() {
     local i kind dst action current prev
     for i in $(seq 0 $((ART_COUNT - 1))); do
@@ -704,29 +773,58 @@ install_all() {
                 ;;
         esac
         ensure_parent "${dst}" || return 1
-        if [ "${kind}" = "link" ]; then
-            current="$(readlink "${dst}" 2>/dev/null || true)"
-            journal "link|${dst}|${current}"
-            record_changed_path "${dst}"
-            ln -sfn "${ART_SRC[i]}" "${dst}" || return 1
-            fsync_dir "$(dirname "${dst}")"
-            log "linked: ${dst} -> ${ART_SRC[i]}"
-        else
-            if [ -e "${dst}" ]; then
-                prev="${TXN_DIR}/previous/${i}"
-                # The copy is taken before the journal claims a modification: a
-                # failed copy must leave a journal a rollback can trust.
-                save_previous "${dst}" "${prev}" || return 1
-                journal "modify|${dst}|previous/${i}"
-            else
+        case "${kind}" in
+            once | once-render)
+                # `modify` for a once artifact is a metadata fix, never a
+                # rewrite: its bytes belong to certbot or the operator after
+                # the first install.
+                if [ "${action}" = "modify" ]; then
+                    journal "chmod|${dst}|$(stat -c '%a' "${dst}")"
+                    if [ "${FIXTURE}" -eq 0 ]; then
+                        chown "${ART_OWNER[i]}:${ART_GROUP[i]}" "${dst}" || return 1
+                    fi
+                    chmod "${ART_MODE[i]}" "${dst}" || return 1
+                    fsync_dir "$(dirname "${dst}")"
+                    record_changed_path "${dst}"
+                    CHANGES=$((CHANGES + 1))
+                    log "converged mode: ${dst} (bytes left as installed by its writer)"
+                    inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                    continue
+                fi
                 journal "create|${dst}"
-            fi
-            record_changed_path "${dst}"
-            install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
-            log "${action}: ${dst}"
-        fi
-        CHANGES=$((CHANGES + 1))
-        inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                record_changed_path "${dst}"
+                install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
+                log "created once: ${dst}"
+                CHANGES=$((CHANGES + 1))
+                inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                ;;
+            link)
+                current="$(readlink "${dst}" 2>/dev/null || true)"
+                journal "link|${dst}|${current}"
+                record_changed_path "${dst}"
+                ln -sfn "${ART_SRC[i]}" "${dst}" || return 1
+                fsync_dir "$(dirname "${dst}")"
+                log "linked: ${dst} -> ${ART_SRC[i]}"
+                CHANGES=$((CHANGES + 1))
+                inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                ;;
+            *)
+                if [ -e "${dst}" ]; then
+                    prev="${TXN_DIR}/previous/${i}"
+                    # The copy is taken before the journal claims a modification: a
+                    # failed copy must leave a journal a rollback can trust.
+                    save_previous "${dst}" "${prev}" || return 1
+                    journal "modify|${dst}|previous/${i}"
+                else
+                    journal "create|${dst}"
+                fi
+                record_changed_path "${dst}"
+                install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
+                log "${action}: ${dst}"
+                CHANGES=$((CHANGES + 1))
+                inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+                ;;
+        esac
     done
 }
 
@@ -759,6 +857,11 @@ plan_removals() {
         case "${kind}" in
             file | link)
                 [ -n "${declared_paths[${resolved}]:-}" ] || REMOVE_PATHS+=("${resolved}")
+                ;;
+            once | dir)
+                # A once-installed file belongs to its post-install writer
+                # (certbot, the operator) and a directory may hold state. A
+                # deleted row stops managing it; it never deletes it.
                 ;;
             enable | enable-now)
                 [ -n "${declared_units[${declared}]:-}" ] || REMOVE_UNITS+=("${declared}")
@@ -1080,7 +1183,7 @@ rollback_transaction() {
     for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
         line="${lines[i]}"
         [ -n "${line}" ] || continue
-        IFS='|' read -r op path extra <<<"${line}"
+        IFS='|' read -r op path extra fourth <<<"${line}"
         case "${op}" in
             modify | remove)
                 restore_file "${dir}/${extra}" "${path}" || return 1
@@ -1088,6 +1191,17 @@ rollback_transaction() {
                 ;;
             create)
                 rm -f "${path}" "${path}.vps-apply-new" || return 1
+                record_changed_path "${path}"
+                ;;
+            chmod)
+                chmod "${extra}" "${path}" || return 1
+                record_changed_path "${path}"
+                ;;
+            dirmeta)
+                if [ "${FIXTURE}" -eq 0 ] && [ -n "${fourth}" ]; then
+                    chown "${fourth}" "${path}" || return 1
+                fi
+                chmod "${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
             link)
@@ -1161,21 +1275,32 @@ recover_interrupted() {
 
 # --- applied state -----------------------------------------------------------
 write_state() {
-    local i project hash tmp="${APPLIED_TSV}.tmp" idx
+    local i project hash tmp="${APPLIED_TSV}.tmp" idx d
     : >"${tmp}"
     local state_kind
+    for d in $(seq 0 $((DIR_COUNT - 1))); do
+        printf '%s|dir|%s|%s|-\n' \
+            "${DIR_PROJECT[d]}" "${DIR_PATH[d]}" "${TARGET_ROOT}${DIR_PATH[d]}" >>"${tmp}"
+    done
     for i in $(seq 0 $((ART_COUNT - 1))); do
         [ "${ART_SKIP[i]}" -eq 0 ] || continue
-        # The applied set records what was installed (a file or a link), not the
-        # manifest's rendering kind: the diff that removes it only needs to know
-        # whether to delete a file or a symlink.
-        if [ "${ART_KIND[i]}" = "link" ]; then
-            state_kind="link"
-            hash="link:${ART_SRC[i]}"
-        else
-            state_kind="file"
-            hash="$(sha256sum "${ART_RESOLVED_DST[i]}" | cut -d' ' -f1)"
-        fi
+        # The applied set records what was installed (a file, a once-installed
+        # file or a link), not the manifest's rendering kind: the diff that
+        # removes an artifact only needs to know whether it is removable at all.
+        case "${ART_KIND[i]}" in
+            link)
+                state_kind="link"
+                hash="link:${ART_SRC[i]}"
+                ;;
+            once | once-render)
+                state_kind="once"
+                hash="$(sha256sum "${ART_RESOLVED_DST[i]}" | cut -d' ' -f1)"
+                ;;
+            *)
+                state_kind="file"
+                hash="$(sha256sum "${ART_RESOLVED_DST[i]}" | cut -d' ' -f1)"
+                ;;
+        esac
         printf '%s|%s|%s|%s|%s\n' \
             "${ART_PROJECT[i]}" "${state_kind}" "${ART_DST[i]}" \
             "${ART_RESOLVED_DST[i]}" "${hash}" >>"${tmp}"
@@ -1338,6 +1463,7 @@ fi
 
 new_transaction
 trap 'apply_failed "$?" "${BASH_COMMAND}"' ERR
+install_dirs
 install_all
 remove_all
 run_service_actions apply

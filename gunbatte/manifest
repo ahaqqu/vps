@@ -1,0 +1,54 @@
+# gunbatte/manifest — the host artifacts the root applier installs for
+# GUNBATTE ROYALE. One directive per line; see kajianq/manifest for the format.
+#
+# Gunbatte is the box's one long-running game service: a unit, one nginx site
+# (two server blocks by Host header), a systemd-sandboxed process, a deploy
+# contract and a static website published outside the deploy identity's 0700
+# home. The website lives at /srv/gunbatte/website; the app tree (binary,
+# viewer, website, ladder.db, replays) lives in the deploy identity's home and
+# is swapped by vps-deploy with the state paths preserved.
+#
+# The nginx site is `once-render`: the first install is HTTP-only and certbot
+# edits the live file in place. `nginx/reconcile-limits.sh` is installed as a
+# root-owned helper for the deliberate add-only reconcile of a template change
+# (zones, WS locations, body cap, CSP) without discarding certbot's TLS work.
+
+project|gunbatte
+env|/etc/gunbatte/proxy.env
+env_example|env/proxy.env.example
+requires|GUNBATTE_GAME_HOST GUNBATTE_SITE_HOST GUNBATTE_WEB_ROOT GUNBATTE_PORT GUNBATTE_DIR GUNBATTE_USER GUNBATTE_STAGING
+
+# --- the game process --------------------------------------------------------
+# The binary is shipped by the app's deploy, not by this transaction; name it so
+# systemd-analyze's "not executable" warning is tolerated for this exact path
+# and no other. A typo in the unit still fails validation.
+deploy_exec|/home/kajianq-deploy/gunbatte/gunbatte-server
+artifact|render|systemd/gunbatte.service|/etc/systemd/system/gunbatte.service|root|root|644|systemd
+
+# --- reverse proxy -----------------------------------------------------------
+artifact|once-render|nginx/gunbatte.conf|/etc/nginx/sites-available/gunbatte.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/gunbatte.conf|/etc/nginx/sites-enabled/gunbatte.conf|root|root|-|none
+
+# --- the deliberate, add-only nginx reconcile helper -------------------------
+# Root-owned and root-only on purpose: it edits an installed nginx site file,
+# which is /etc. The deploy identity cannot run it; an operator re-runs it
+# after a template change (docs/DEPLOY.md).
+artifact|config|nginx/reconcile-limits.sh|/usr/local/sbin/gunbatte-nginx-reconcile|root|root|755|shell
+
+# --- deploy contract ---------------------------------------------------------
+artifact|render|deploy.conf|/etc/vps/deploy/gunbatte.conf|root|root|600|deploy
+
+# --- the deploy identity's grant ---------------------------------------------
+artifact|sudoers|sudoers/gunbatte-deploy|/etc/sudoers.d/gunbatte-deploy|root|root|440|sudoers
+
+# --- directories -------------------------------------------------------------
+# The app tree is the service user's working directory: it writes ladder.db,
+# its WAL/shm files and replays/ there. The website is published to a
+# world-readable path outside that 0700 home, because nginx workers run as
+# www-data.
+dir|/home/kajianq-deploy/gunbatte|kajianq-deploy|kajianq-deploy|755
+dir|/home/kajianq-deploy/gunbatte.vps-staging|root|root|700
+dir|/srv/gunbatte|root|root|755
+dir|/srv/gunbatte/website|root|root|755
+
+enable|gunbatte.service

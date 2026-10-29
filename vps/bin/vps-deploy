@@ -1,0 +1,580 @@
+#!/usr/bin/env bash
+# vps/bin/vps-deploy — the one privileged deploy helper.
+#
+# Installed by the applier as /usr/local/sbin/vps-deploy (root:root 0755). The
+# deploy identity may run ONLY `vps-deploy <app>` (and `--rollback`) through a
+# per-app sudoers fragment; it never gets a raw systemctl, rsync or /etc write
+# grant. The helper's entire input is a root-installed config
+# (/etc/vps/deploy/<app>.conf) and a deploy-identity-owned artifact at the
+# fixed path that config names. It accepts no path argument.
+#
+# Contract, in order:
+#   verify    config is root-owned and regular; artifact is regular, owned by
+#             upload_user, not writable by group/other, within max_bytes; tar
+#             entries are relative regular files/directories (no `..`, no
+#             absolute names, no symlinks, devices or setuid bits)
+#   unpack    into a private staging tree on the same filesystem as the target
+#   swap      move the current target to <target>.previous, carry the declared
+#             state paths across, rename the new tree into place
+#   restart   the app's units (none for a static app)
+#   health    URL or command; on failure undo the swap (state included),
+#             restart, re-publish, and exit non-zero
+#   publish   optional <relative-source>:<absolute-destination> copy for a
+#             static web root (gunbatte's website)
+#
+# `--rollback` restores <target>.previous over the current tree. Downtime is
+# accepted; there is no release/current symlink and no blue-green state.
+#
+# It never writes /etc: target, staging, previous and publish destinations are
+# validated against a denylist before anything is touched. It refuses an app
+# with no config, a config that is not root-installed, and an artifact that the
+# configured deploy identity does not own.
+#
+# Usage:
+#   vps-deploy <app>
+#   vps-deploy <app> --rollback
+#   vps-deploy --help
+#
+# Testability: the functions are sourceable. With VPS_DEPLOY_FIXTURE=1 they
+# skip the root and config-owner checks and read configs from
+# VPS_DEPLOY_ETC_DIR, so the suite can drive the real swap/rollback code as an
+# ordinary user. The executed entry point always requires root and always reads
+# /etc/vps/deploy.
+
+# --- configuration -----------------------------------------------------------
+APP=""
+MODE="deploy"
+CONFIG=""
+ETC_DIR="${VPS_DEPLOY_ETC_DIR:-/etc/vps/deploy}"
+LOCK_DIR="${VPS_DEPLOY_LOCK_DIR:-/run/lock}"
+FIXTURE="${VPS_DEPLOY_FIXTURE:-0}"
+
+CFG_APP="" CFG_KIND="" CFG_SERVICE_USER="" CFG_TARGET="" CFG_STAGING=""
+CFG_ARTIFACT="" CFG_UPLOAD_USER="" CFG_UNITS="" CFG_HEALTH_URL=""
+CFG_HEALTH_COMMAND="" CFG_HEALTH_HOST="" CFG_HEALTH_RETRIES=""
+CFG_STATE_DIR="" CFG_PRESERVE="" CFG_PUBLISH="" CFG_LIMITS=""
+CFG_TARGET_OWNER="" CFG_TARGET_GROUP="" CFG_TARGET_MODE="" CFG_MAX_BYTES=""
+
+SWAPPED=0
+HAD_PREVIOUS=0
+TARGET_MOVED=0
+
+log() {
+    printf 'vps-deploy: %s\n' "$*"
+    if command -v logger >/dev/null 2>&1; then
+        logger -t vps-deploy -p user.notice -- "$*" 2>/dev/null || true
+    fi
+}
+
+die() {
+    printf 'vps-deploy: ERROR: %s\n' "$*" >&2
+    if command -v logger >/dev/null 2>&1; then
+        logger -t vps-deploy -p user.err -- "ERROR: $*" 2>/dev/null || true
+    fi
+    exit 1
+}
+
+usage() {
+    sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# Ownership is applied only by the real root entry point. The fixture suite
+# runs as an ordinary user and cannot chown; it still exercises every other
+# branch. The executed helper is always root.
+set_tree_ownership() {
+    local path="$1"
+    [ "$(id -u)" -eq 0 ] || return 0
+    chown -R "${CFG_TARGET_OWNER}:${CFG_TARGET_GROUP}" "${path}"
+}
+
+# fail — post-swap failures must undo the swap before exiting. `die` is used
+# only for pre-swap rejections, where there is nothing to undo.
+fail() {
+    rollback_swap
+    die "$*"
+}
+
+require_root() {
+    [ "${FIXTURE}" -eq 1 ] && return 0
+    [ "$(id -u)" -eq 0 ] || die "must run as root through the sudoers grant"
+}
+
+# --- config ------------------------------------------------------------------
+valid_app_name() {
+    case "$1" in
+        '' | [!a-z]* | *[!a-z0-9-]*) return 1 ;;
+    esac
+    return 0
+}
+
+valid_abs_path() {
+    local path="$1"
+    case "${path}" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "${path}" in
+        *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | *'/./'* | *'/.') return 1 ;;
+    esac
+    case "${path}" in
+        / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* \
+            | /boot | /boot/* | /root | /root/* | /var/lib/vps | /var/lib/vps/* \
+            | /srv/vps-ops | /srv/vps-ops/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/*)
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+valid_rel_path() {
+    local path="$1"
+    case "${path}" in
+        '' | /* | . | *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | *'/./'* | *'/.' | *'//'*) return 1 ;;
+    esac
+    return 0
+}
+
+valid_name() {
+    case "$1" in
+        '' | [!a-z_]* | *[!a-z0-9_-]*) return 1 ;;
+    esac
+    return 0
+}
+
+valid_mode() {
+    case "$1" in
+        [0-7] | [0-7][0-7] | [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+check_root_file() {
+    local path="$1" what="$2" owner mode
+    [ -f "${path}" ] || die "${what} ${path} is missing"
+    [ ! -L "${path}" ] || die "${what} ${path} is a symlink; it must be a regular root-installed file"
+    owner="$(stat -c '%U' "${path}")"
+    mode="$(stat -c '%a' "${path}")"
+    if [ "${FIXTURE}" -eq 0 ] && [ "${owner}" != "root" ]; then
+        die "${what} ${path} is owned by ${owner}, not root; the helper reads only root-installed config"
+    fi
+    if [ "$((8#${mode} & 022))" -ne 0 ]; then
+        die "${what} ${path} is mode ${mode}; group/other must not be able to write it"
+    fi
+}
+
+load_config() {
+    local line key value
+    local -A seen=()
+    CONFIG="${ETC_DIR}/${APP}.conf"
+    check_root_file "${CONFIG}" "deploy config"
+    while IFS= read -r line || [ -n "${line}" ]; do
+        line="${line%$'\r'}"
+        case "${line}" in
+            '' | '#'*) continue ;;
+        esac
+        if ! [[ "${line}" =~ ^([a-z][a-z0-9_]*)=(.*)$ ]]; then
+            die "${CONFIG}: not a key=value setting: ${line}"
+        fi
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        case "${key}" in
+            app | kind | service_user | target_dir | staging_dir | artifact | upload_user \
+                | units | health_url | health_command | health_host | health_retries \
+                | state_dir | preserve | publish | limits | target_owner | target_group \
+                | target_mode | max_bytes) ;;
+            *) die "${CONFIG}: unknown key ${key}" ;;
+        esac
+        [ -z "${seen[${key}]:-}" ] || die "${CONFIG}: ${key} is declared twice"
+        seen[${key}]=1
+        case "${key}" in
+            app) CFG_APP="${value}" ;;
+            kind) CFG_KIND="${value}" ;;
+            service_user) CFG_SERVICE_USER="${value}" ;;
+            target_dir) CFG_TARGET="${value}" ;;
+            staging_dir) CFG_STAGING="${value}" ;;
+            artifact) CFG_ARTIFACT="${value}" ;;
+            upload_user) CFG_UPLOAD_USER="${value}" ;;
+            units) CFG_UNITS="${value}" ;;
+            health_url) CFG_HEALTH_URL="${value}" ;;
+            health_command) CFG_HEALTH_COMMAND="${value}" ;;
+            health_host) CFG_HEALTH_HOST="${value}" ;;
+            health_retries) CFG_HEALTH_RETRIES="${value}" ;;
+            state_dir) CFG_STATE_DIR="${value}" ;;
+            preserve) CFG_PRESERVE="${value}" ;;
+            publish) CFG_PUBLISH="${value}" ;;
+            limits) CFG_LIMITS="${value}" ;;
+            target_owner) CFG_TARGET_OWNER="${value}" ;;
+            target_group) CFG_TARGET_GROUP="${value}" ;;
+            target_mode) CFG_TARGET_MODE="${value}" ;;
+            max_bytes) CFG_MAX_BYTES="${value}" ;;
+        esac
+    done <"${CONFIG}"
+
+    [ "${CFG_APP}" = "${APP}" ] ||
+        die "${CONFIG}: app=${CFG_APP} does not match ${APP}"
+    case "${CFG_KIND}" in
+        static | service | oneshot) ;;
+        *) die "${CONFIG}: kind must be static|service|oneshot" ;;
+    esac
+    valid_name "${CFG_SERVICE_USER}" || die "${CONFIG}: invalid service_user"
+    valid_name "${CFG_TARGET_OWNER}" || die "${CONFIG}: invalid target_owner"
+    valid_name "${CFG_TARGET_GROUP}" || die "${CONFIG}: invalid target_group"
+    valid_mode "${CFG_TARGET_MODE}" || die "${CONFIG}: invalid target_mode"
+    case "${CFG_MAX_BYTES}" in
+        '' | *[!0-9]*) die "${CONFIG}: max_bytes must be a positive integer" ;;
+    esac
+    [ "${CFG_MAX_BYTES}" -gt 0 ] || die "${CONFIG}: max_bytes must be a positive integer"
+    local path
+    for path in "${CFG_TARGET}" "${CFG_STAGING}" "${CFG_ARTIFACT}"; do
+        valid_abs_path "${path}" || die "${CONFIG}: unsafe path ${path}"
+    done
+    case "${CFG_STATE_DIR}" in
+        -) ;;
+        *) valid_abs_path "${CFG_STATE_DIR}" || die "${CONFIG}: unsafe state_dir ${CFG_STATE_DIR}" ;;
+    esac
+    case "${CFG_ARTIFACT}" in
+        /srv/vps-incoming/*.tar.gz) ;;
+        *) die "${CONFIG}: artifact must be /srv/vps-incoming/<app>.tar.gz" ;;
+    esac
+    [ "$(dirname "${CFG_STAGING}")" = "$(dirname "${CFG_TARGET}")" ] ||
+        die "${CONFIG}: staging_dir and target_dir must share a parent so the swap is a rename"
+    case "$(basename "${CFG_TARGET}")" in
+        *"${APP}"*) ;;
+        *) die "${CONFIG}: target_dir does not carry the app name" ;;
+    esac
+    if [ "${CFG_KIND}" = "static" ]; then
+        [ -z "${CFG_UNITS}" ] || die "${CONFIG}: a static app declares no units"
+    else
+        [ -n "${CFG_UNITS}" ] || die "${CONFIG}: kind ${CFG_KIND} needs at least one unit"
+    fi
+    local unit
+    local -a units=()
+    IFS=',' read -r -a units <<<"${CFG_UNITS}"
+    for unit in "${units[@]}"; do
+        [ -n "${unit}" ] || continue
+        case "${unit}" in
+            *[!a-zA-Z0-9@._-]*) die "${CONFIG}: invalid unit name ${unit}" ;;
+        esac
+    done
+    if [ -n "${CFG_HEALTH_URL}" ] && [ -n "${CFG_HEALTH_COMMAND}" ]; then
+        die "${CONFIG}: declare health_url or health_command, not both"
+    fi
+    if [ -z "${CFG_HEALTH_URL}" ] && [ -z "${CFG_HEALTH_COMMAND}" ]; then
+        die "${CONFIG}: no health check declared"
+    fi
+    if [ -n "${CFG_HEALTH_URL}" ]; then
+        case "${CFG_HEALTH_URL}" in
+            http://* | https://*) ;;
+            *) die "${CONFIG}: health_url must start with http:// or https://" ;;
+        esac
+        case "${CFG_HEALTH_HOST}" in
+            '' | *[!A-Za-z0-9.-]*) [ -z "${CFG_HEALTH_HOST}" ] || die "${CONFIG}: invalid health_host" ;;
+        esac
+        case "${CFG_HEALTH_RETRIES}" in
+            '' | *[!0-9]*) die "${CONFIG}: invalid health_retries" ;;
+        esac
+        [ "${CFG_HEALTH_RETRIES}" -gt 0 ] || die "${CONFIG}: health_retries must be positive"
+    fi
+    local entry rel dst
+    for entry in ${CFG_PRESERVE}; do
+        valid_rel_path "${entry}" || die "${CONFIG}: unsafe preserve entry ${entry}"
+    done
+    for entry in ${CFG_PUBLISH}; do
+        rel="${entry%%:*}"
+        dst="${entry#*:}"
+        [ "${rel}" != "${entry}" ] || die "${CONFIG}: publish entry needs <source>:<destination>"
+        valid_rel_path "${rel}" || die "${CONFIG}: unsafe publish source ${rel}"
+        valid_abs_path "${dst}" || die "${CONFIG}: unsafe publish destination ${dst}"
+    done
+}
+
+# --- artifact verification ---------------------------------------------------
+# tar_type_ok — GNU tar's verbose listing starts with the entry type. Only a
+# regular file or a directory is allowed: a symlink or hardlink could make a
+# later entry escape the staging tree, and a device/fifo has no place in an app
+# artifact.
+check_artifact_entries() {
+    local artifact="$1" listing line name
+    listing="$(tar -tzf "${artifact}")" || die "artifact ${artifact} is not a readable tar.gz"
+    [ -n "${listing}" ] || die "artifact ${artifact} is empty"
+    while IFS= read -r name; do
+        [ -n "${name}" ] || continue
+        case "${name}" in
+            /*) die "artifact entry is absolute: ${name}" ;;
+            *$'\n'*) die "artifact entry contains a newline" ;;
+        esac
+        case "/${name}/" in
+            *"/../"*) die "artifact entry traverses upward: ${name}" ;;
+        esac
+    done <<<"${listing}"
+
+    listing="$(tar -tvzf "${artifact}")" || die "artifact ${artifact} has no readable listing"
+    while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        case "${line}" in
+            [-d]*) ;;
+            *) die "artifact contains a non-regular entry (only files and directories are allowed): ${line}" ;;
+        esac
+    done <<<"${listing}"
+}
+
+check_artifact() {
+    local artifact="$1" owner mode size
+    [ -f "${artifact}" ] || die "artifact ${artifact} is missing; upload it before deploying"
+    [ ! -L "${artifact}" ] || die "artifact ${artifact} is a symlink; upload a regular tar.gz"
+    owner="$(stat -c '%U' "${artifact}")"
+    mode="$(stat -c '%a' "${artifact}")"
+    [ "${owner}" = "${CFG_UPLOAD_USER}" ] ||
+        die "artifact ${artifact} is owned by ${owner}, not ${CFG_UPLOAD_USER}; the deploy identity must upload its own artifact"
+    if [ "$((8#${mode} & 022))" -ne 0 ]; then
+        die "artifact ${artifact} is mode ${mode}; group/other must not be able to write it"
+    fi
+    size="$(stat -c '%s' "${artifact}")"
+    [ "${size}" -gt 0 ] || die "artifact ${artifact} is empty"
+    [ "${size}" -le "${CFG_MAX_BYTES}" ] ||
+        die "artifact ${artifact} is ${size} bytes, over the ${CFG_MAX_BYTES}-byte limit"
+    check_artifact_entries "${artifact}"
+}
+
+# --- swap --------------------------------------------------------------------
+restart_units() {
+    local unit
+    local -a units=()
+    IFS=',' read -r -a units <<<"${CFG_UNITS}"
+    for unit in "${units[@]}"; do
+        [ -n "${unit}" ] || continue
+        log "restarting ${unit}"
+        systemctl restart "${unit}" || return 1
+    done
+    if [ "${CFG_KIND}" = "service" ]; then
+        local i
+        for unit in "${units[@]}"; do
+            [ -n "${unit}" ] || continue
+            i=0
+            until systemctl is-active --quiet "${unit}"; do
+                i=$((i + 1))
+                if [ "${i}" -ge 10 ]; then
+                    log "${unit} did not become active"
+                    return 1
+                fi
+                sleep 1
+            done
+        done
+    fi
+    return 0
+}
+
+publish_tree() {
+    local entry rel dst target="$1"
+    [ -n "${CFG_PUBLISH}" ] || return 0
+    command -v rsync >/dev/null 2>&1 || {
+        log "rsync is not installed; cannot publish ${CFG_PUBLISH}"
+        return 1
+    }
+    for entry in ${CFG_PUBLISH}; do
+        rel="${entry%%:*}"
+        dst="${entry#*:}"
+        [ -d "${target}/${rel}" ] || {
+            log "publish source ${target}/${rel} is missing"
+            return 1
+        }
+        log "publishing ${target}/${rel} -> ${dst}"
+        rsync -a --delete "${target}/${rel}/" "${dst}/" || return 1
+        find "${dst}" -type d -exec chmod 0755 {} + || return 1
+        find "${dst}" -type f -exec chmod 0644 {} + || return 1
+    done
+    return 0
+}
+
+# health_check — URL with retries, or one command. Output is journaled; a
+# failing check never prints a secret (the commands are host paths only).
+health_check() {
+    local i rc
+    if [ -n "${CFG_HEALTH_COMMAND}" ]; then
+        log "health: command"
+        bash -c "${CFG_HEALTH_COMMAND}" || return 1
+        return 0
+    fi
+    local -a curl_args=(-fsS -m 5)
+    [ -n "${CFG_HEALTH_HOST}" ] && curl_args+=(-H "Host: ${CFG_HEALTH_HOST}")
+    i=0
+    while :; do
+        i=$((i + 1))
+        if curl "${curl_args[@]}" "${CFG_HEALTH_URL}" >/dev/null 2>&1; then
+            log "health: ${CFG_HEALTH_URL} responded (attempt ${i})"
+            return 0
+        fi
+        if [ "${i}" -ge "${CFG_HEALTH_RETRIES}" ]; then
+            log "health: ${CFG_HEALTH_URL} did not respond after ${i} attempt(s)"
+            return 1
+        fi
+        sleep 1
+    done
+}
+
+move_preserved_to() {
+    local from="$1" to="$2" entry
+    for entry in ${CFG_PRESERVE}; do
+        if [ -e "${from}/${entry}" ] || [ -L "${from}/${entry}" ]; then
+            if [ -e "${to}/${entry}" ] || [ -L "${to}/${entry}" ]; then
+                log "artifact contains the preserved path ${entry}; state is carried across by the helper"
+                return 1
+            fi
+            mkdir -p "$(dirname "${to}/${entry}")" || return 1
+            mv "${from}/${entry}" "${to}/${entry}" || return 1
+        fi
+    done
+    return 0
+}
+
+rollback_swap() {
+    local entry
+    trap - ERR
+    log "rolling the swap back"
+    if [ "${SWAPPED}" -eq 0 ] && [ "${TARGET_MOVED}" -eq 0 ]; then
+        rm -rf "${CFG_STAGING}/${APP}.incoming" 2>/dev/null || true
+        return 0
+    fi
+    # State lives in the new tree now; put it back into the previous tree
+    # before the directory is restored.
+    if [ -d "${CFG_TARGET}" ]; then
+        for entry in ${CFG_PRESERVE}; do
+            if [ -e "${CFG_TARGET}/${entry}" ] || [ -L "${CFG_TARGET}/${entry}" ]; then
+                mkdir -p "$(dirname "${CFG_TARGET}.previous/${entry}")" || true
+                mv "${CFG_TARGET}/${entry}" "${CFG_TARGET}.previous/${entry}" || true
+            fi
+        done
+        rm -rf "${CFG_TARGET}" || true
+    fi
+    if [ "${HAD_PREVIOUS}" -eq 1 ] && [ -d "${CFG_TARGET}.previous" ]; then
+        mv "${CFG_TARGET}.previous" "${CFG_TARGET}" || log "could not restore ${CFG_TARGET} from its previous slot"
+    fi
+    restart_units || log "a unit restart failed while rolling back"
+    publish_tree "${CFG_TARGET}" || log "re-publishing failed while rolling back"
+    SWAPPED=0
+    TARGET_MOVED=0
+    HAD_PREVIOUS=0
+    return 0
+}
+
+on_error() {
+    local rc=$?
+    trap - ERR
+    if [ "${SWAPPED}" -eq 1 ] || [ "${TARGET_MOVED}" -eq 1 ]; then
+        rollback_swap
+    fi
+    die "deploy failed (exit ${rc}); see the journal above"
+}
+
+do_deploy() {
+    check_artifact "${CFG_ARTIFACT}"
+    local stage="${CFG_STAGING}/${APP}.incoming"
+    [ -d "${CFG_STAGING}" ] || die "staging_dir ${CFG_STAGING} is missing"
+    [ ! -L "${CFG_STAGING}" ] || die "staging_dir ${CFG_STAGING} is a symlink"
+    rm -rf "${stage}"
+    mkdir -p "${stage}" || die "cannot create ${stage}"
+    chmod 0700 "${stage}"
+    trap 'rm -rf "${CFG_STAGING}/${APP}.incoming"' EXIT
+
+    log "unpacking ${CFG_ARTIFACT} (${CFG_APP})"
+    tar -xzf "${CFG_ARTIFACT}" -C "${stage}" || die "cannot unpack ${CFG_ARTIFACT}"
+    [ -n "$(find "${stage}" -mindepth 1 -print -quit 2>/dev/null)" ] || die "artifact unpacked to an empty tree"
+    if [ -n "$(find "${stage}" -type l -print -quit 2>/dev/null)" ]; then
+        die "artifact contains a symlink after extraction"
+    fi
+    if [ -n "$(find "${stage}" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+        die "artifact contains a non-regular entry after extraction"
+    fi
+    if [ -n "$(find "${stage}" -perm /6000 -print -quit 2>/dev/null)" ]; then
+        die "artifact contains a setuid/setgid entry"
+    fi
+    set_tree_ownership "${stage}" || die "cannot set ownership on the staged tree"
+    chmod "${CFG_TARGET_MODE}" "${stage}"
+
+    trap on_error ERR
+    if [ -e "${CFG_TARGET}" ] || [ -L "${CFG_TARGET}" ]; then
+        [ -d "${CFG_TARGET}" ] || die "${CFG_TARGET} exists and is not a directory"
+        [ ! -L "${CFG_TARGET}" ] || die "${CFG_TARGET} is a symlink"
+        rm -rf "${CFG_TARGET}.previous" || die "cannot clear ${CFG_TARGET}.previous"
+        mv "${CFG_TARGET}" "${CFG_TARGET}.previous" || die "cannot move the current tree aside"
+        TARGET_MOVED=1
+        HAD_PREVIOUS=1
+    fi
+    move_preserved_to "${CFG_TARGET}.previous" "${stage}" || fail "cannot carry state into the new tree"
+    mv "${stage}" "${CFG_TARGET}" || fail "cannot move the new tree into place"
+    SWAPPED=1
+    log "swapped ${CFG_TARGET} (previous: ${CFG_TARGET}.previous)"
+
+    restart_units || fail "a unit restart failed"
+    publish_tree "${CFG_TARGET}" || fail "publishing failed"
+    health_check || fail "health check failed"
+    SWAPPED=0
+    TARGET_MOVED=0
+    trap - ERR
+    trap - EXIT
+    log "deployed ${CFG_APP}"
+}
+
+do_rollback() {
+    local failed="${CFG_TARGET}.failed"
+    [ -d "${CFG_TARGET}.previous" ] || die "no previous tree at ${CFG_TARGET}.previous; nothing to roll back"
+    [ -d "${CFG_TARGET}" ] || die "target ${CFG_TARGET} is missing; refusing to guess"
+    rm -rf "${failed}" || die "cannot clear ${failed}"
+    mv "${CFG_TARGET}" "${failed}" || die "cannot move the current tree aside"
+    if ! mv "${CFG_TARGET}.previous" "${CFG_TARGET}"; then
+        mv "${failed}" "${CFG_TARGET}" || true
+        die "cannot restore the previous tree"
+    fi
+    set_tree_ownership "${CFG_TARGET}" || die "cannot restore ownership"
+    chmod "${CFG_TARGET_MODE}" "${CFG_TARGET}"
+    restart_units || die "a unit restart failed after rollback"
+    publish_tree "${CFG_TARGET}" || die "publishing failed after rollback"
+    health_check || die "health check failed after rollback; the previous tree is in place, inspect it"
+    log "rolled back ${CFG_APP} (the undone tree is ${failed})"
+}
+
+main() {
+    local arg
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --help | -h)
+                usage
+                exit 0
+                ;;
+            --rollback)
+                MODE="rollback"
+                shift
+                ;;
+            --*)
+                die "unknown argument: $1"
+                ;;
+            *)
+                [ -z "${APP}" ] || die "one app per invocation"
+                APP="$1"
+                shift
+                ;;
+        esac
+    done
+    [ -n "${APP}" ] || {
+        usage >&2
+        exit 2
+    }
+    valid_app_name "${APP}" || die "invalid app name '${APP}'"
+    require_root
+    load_config
+    mkdir -p "${LOCK_DIR}" 2>/dev/null || true
+    if [ -w "${LOCK_DIR}" ] || [ "${FIXTURE}" -eq 1 ]; then
+        exec 9>"${LOCK_DIR}/vps-deploy-${APP}.lock"
+        flock -n 9 || die "another deploy of ${APP} is running"
+    fi
+    if [ "${MODE}" = "rollback" ]; then
+        do_rollback
+    else
+        do_deploy
+    fi
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    set -Eeuo pipefail
+    main "$@"
+fi

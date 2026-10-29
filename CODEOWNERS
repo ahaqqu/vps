@@ -15,13 +15,30 @@
 # the mechanical half of that, this route the human half.
 /kajianq/ @ahaqqu
 
-# Shared host files: only the host owner reviews these, because they are the
-# one namespace a project manifest may write into without carrying its name.
-/host/ @ahaqqu
+# homepage's host configuration (nginx site, box logrotate, deploy contract).
+# A change here must not reach the other apps' files.
+/homepage/ @ahaqqu
 
-# The applier and the unit that runs it as root: host owner.
+# gunbatte's host configuration (unit, nginx site, reconcile helper, grant,
+# deploy contract).
+/gunbatte/ @ahaqqu
+
+# rumaq-scraper's host configuration (units, grant, ingest-url helper, deploy
+# contract).
+/rumaq/ @ahaqqu
+
+# Shared host files: only the host owner reviews these, because they are the
+# namespaces a project manifest may write into without carrying its name.
+/host/ @ahaqqu
+/ops/ @ahaqqu
+
+# The applier, the deploy helper, and the units that run them as root: host
+# owner.
 /bin/ @ahaqqu
-/systemd/ @ahaqqu
+/vps/ @ahaqqu
+
+# The access/resource/deploy docs and the review surface they describe.
+/docs/ @ahaqqu
 
 # CI that gates the above, and the tests that prove it: host owner.
 /.github/ @ahaqqu

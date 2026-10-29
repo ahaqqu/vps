@@ -1,0 +1,21 @@
+# ops/manifest — the shared, non-web-served operational surface.
+#
+# `/srv/vps-ops` is one directory every app's deploy reads from but no app
+# writes. The applier owns it: the canonical doctor.sh is installed here, root
+# owned, and homepage no longer publishes it on a content deploy. That removes
+# the last cross-repo write of a host file.
+#
+# `ops/` is allowed to write a shared path (like `host/`) because it is the
+# box owner's directory, not a project's: the destination basename (`doctor.sh`)
+# deliberately does not carry the directory name. CODEOWNERS routes it to the
+# host owner.
+#
+# The directory is root:root 0755 — not the 2775 it had while the deploy
+# identity replaced the file. Nothing but the applier writes here now, and a
+# world-readable/executable file is all a deploy identity needs to run the
+# sweep. Never put a secret in doctor.sh.
+
+project|ops
+
+dir|/srv/vps-ops|root|root|755
+artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell

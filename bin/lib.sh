@@ -33,10 +33,11 @@ SYSTEMD_DEFECT_RE='failed to parse|unknown (key|lvalue|section)|invalid (section
 # shellcheck disable=SC2034
 SYSTEMD_UNIT_ALLOWLIST="postgresql.service"
 # Executables that live on the host but not inside the validator's isolated
-# root. A destination the same transaction installs is tolerated separately;
-# a path that is in neither list is a typo and fails validation.
+# root. A destination the same transaction installs is tolerated separately, and
+# so is an executable a project manifest names in `deploy_exec`; a path in none
+# of those is a typo and fails validation.
 # shellcheck disable=SC2034
-SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun"
+SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun /usr/bin/flock"
 
 # require_root — the applier and the one-time bootstrap both write /etc and
 # talk to systemctl; a fixture root (--root) is the only exception.
@@ -59,6 +60,16 @@ die() {
 # names and never re-splits the raw row.
 MANIFEST_PROJECTS=()
 ART_COUNT=0
+# Directory rows are kept apart from file artifacts: they are ensured but are
+# never removed by the applied-set diff, because a directory is a container a
+# later deploy may fill with data (the state directories and deploy targets are
+# exactly that).
+DIR_COUNT=0
+DIR_PROJECT=()
+DIR_PATH=()
+DIR_OWNER=()
+DIR_GROUP=()
+DIR_MODE=()
 declare -A ENV_FILE=()
 # shellcheck disable=SC2034
 declare -A ENV_EXAMPLE=()
@@ -68,6 +79,10 @@ ENABLE_PROJECTS=()
 ENABLE_NOWS=()
 ENABLE_NOW_PROJECTS=()
 RESET_FAILED_UNITS=()
+# Executables a project's own deploy ships (not this transaction). Declared
+# explicitly so systemd-analyze's "not executable" warning is tolerated only for
+# a path a reviewer can see, never for any path under a deploy target.
+DEPLOY_EXECS=()
 
 ART_PROJECT=()
 ART_KIND=()
@@ -161,16 +176,47 @@ valid_mode() {
 
 valid_kind() {
     case "$1" in
-        config | render | link | sudoers) return 0 ;;
+        config | render | link | sudoers | once | once-render) return 0 ;;
         *) return 1 ;;
     esac
 }
 
 valid_validator() {
     case "$1" in
-        nginx | systemd | logrotate | sudoers | shell | postgres | journald | none) return 0 ;;
+        nginx | systemd | logrotate | sudoers | shell | postgres | journald | deploy | env | none) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+# A deploy config is a root-only `key=value` file read by /usr/local/sbin/vps-deploy.
+# Keeping its grammar here means the applier refuses a malformed config at
+# install time, and the helper refuses the same file at run time.
+valid_deploy_key() {
+    case "$1" in
+        app | kind | service_user | target_dir | staging_dir | artifact | upload_user \
+            | units | health_url | health_command | health_host | health_retries \
+            | state_dir | preserve | publish | limits | target_owner | target_group \
+            | target_mode | max_bytes)
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+# A deploy destination is a host tree, never /etc: the helper writes the target,
+# staging and previous slot and nothing else. This is the applier-side half of
+# that rule; vps-deploy checks it again before it writes.
+valid_deploy_path() {
+    local path="$1"
+    valid_absolute_path "${path}" || return 1
+    case "${path}" in
+        / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* \
+            | /boot | /boot/* | /root | /root/* | /var/lib/vps | /var/lib/vps/* \
+            | /srv/vps-ops | /srv/vps-ops/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/*)
+            return 1
+            ;;
+    esac
+    return 0
 }
 
 # derive_validator <kind> <destination> — the validator a destination requires.
@@ -193,6 +239,8 @@ derive_validator() {
                 /etc/logrotate.d/*) printf 'logrotate\n' ;;
                 /etc/postgresql/*) printf 'postgres\n' ;;
                 /etc/sudoers.d/*) printf 'sudoers\n' ;;
+                /etc/vps/deploy/*) printf 'deploy\n' ;;
+                /etc/*/env | /etc/*/*.env) printf 'env\n' ;;
                 /usr/local/sbin/*) printf 'shell\n' ;;
                 *) printf '\n' ;;
             esac
@@ -294,8 +342,17 @@ parse_manifests() {
                     [ -n "${project}" ] || die "${manifest}: requires before project"
                     REQUIRES[${project}]="${f[1]}"
                     ;;
-                enable | enable_now | reset_failed)
-                    [ "${#f[@]}" -eq 2 ] || die "${manifest}: ${f[0]} needs one unit name"
+                enable | enable_now | reset_failed | deploy_exec)
+                    [ "${#f[@]}" -eq 2 ] || die "${manifest}: ${f[0]} needs one value"
+                    if [ "${f[0]}" = "deploy_exec" ]; then
+                        valid_absolute_path "${f[1]}" ||
+                            die "${manifest}: deploy_exec must be an absolute path: ${f[1]}"
+                        case "${f[1]}" in
+                            /etc/*) die "${manifest}: deploy_exec must not name a file under /etc" ;;
+                        esac
+                        DEPLOY_EXECS+=("${f[1]}")
+                        continue
+                    fi
                     case "${f[1]}" in
                         *[!a-zA-Z0-9@._-]*) die "${manifest}: invalid unit name ${f[1]}" ;;
                     esac
@@ -324,10 +381,14 @@ parse_manifests() {
                     valid_name "${group}" || die "${manifest}: invalid group ${group}"
                     valid_absolute_path "${dst}" ||
                         die "${manifest}: destination must be absolute and clean: ${dst}"
-                    if [ "${project}" != "host" ]; then
+                    # `ops/` is the applier's shared operational surface (the
+                    # doctor sweep and the deploy helper's own config). Like
+                    # `host/`, it is owned by the box owner and may write a
+                    # path whose basename is not its directory name.
+                    if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
                         case "$(basename "${dst}")" in
                             *"${project}"*) ;;
-                            *) die "${manifest}: destination ${dst} does not carry project ${project} in its basename; only host/ may write a shared path" ;;
+                            *) die "${manifest}: destination ${dst} does not carry project ${project} in its basename; only host/ and ops/ may write a shared path" ;;
                         esac
                     fi
                     required="$(derive_validator "${kind}" "${dst}")"
@@ -370,6 +431,31 @@ parse_manifests() {
                     ART_MODE+=("${mode}")
                     ART_VALIDATOR+=("${validator}")
                     ART_COUNT=$((ART_COUNT + 1))
+                    ;;
+                dir)
+                    [ "${#f[@]}" -eq 5 ] ||
+                        die "${manifest}: dir needs path|owner|group|mode"
+                    [ -n "${project}" ] || die "${manifest}: dir before project"
+                    valid_absolute_path "${f[1]}" ||
+                        die "${manifest}: directory must be absolute and clean: ${f[1]}"
+                    valid_name "${f[2]}" || die "${manifest}: invalid directory owner ${f[2]}"
+                    valid_name "${f[3]}" || die "${manifest}: invalid directory group ${f[3]}"
+                    valid_mode "${f[4]}" ||
+                        die "${manifest}: directory mode ${f[4]} must be the form stat -c %a prints (750, not 0750)"
+                    # A directory is not a file destination, so the basename
+                    # namespace rule does not apply: a project's deploy target
+                    # is its own tree even when the app name differs from the
+                    # directory name. The path is still explicit and reviewed.
+                    if [ -n "${seen_dest[${f[1]}]:-}" ]; then
+                        die "${manifest}: destination ${f[1]} is already declared by ${seen_dest[${f[1]}]}"
+                    fi
+                    seen_dest[${f[1]}]="${project}"
+                    DIR_PROJECT+=("${project}")
+                    DIR_PATH+=("${f[1]}")
+                    DIR_OWNER+=("${f[2]}")
+                    DIR_GROUP+=("${f[3]}")
+                    DIR_MODE+=("${f[4]}")
+                    DIR_COUNT=$((DIR_COUNT + 1))
                     ;;
                 *)
                     die "${manifest}: unknown directive ${f[0]}"
@@ -439,6 +525,202 @@ redact_values() {
     printf '%s' "${text}"
 }
 
+# decide_dir_action <path> <mode> <owner> <group> <fixture>
+#
+# Directories are created or have their metadata converged; they are never
+# removed by the applied-set diff. Prints create|modify|unchanged or
+# `refuse:<reason>`, the same shape as decide_action.
+decide_dir_action() {
+    local path="$1" mode="$2" owner="$3" group="$4" fixture="$5"
+    if [ -L "${path}" ]; then
+        printf 'refuse:%s is a symlink where a directory is declared; remove it by hand\n' "${path}"
+        return 0
+    fi
+    if [ ! -e "${path}" ]; then
+        printf 'create\n'
+        return 0
+    fi
+    if [ ! -d "${path}" ]; then
+        printf 'refuse:%s exists and is not a directory\n' "${path}"
+        return 0
+    fi
+    if [ "$(stat -c '%a' "${path}")" != "${mode}" ]; then
+        printf 'modify\n'
+        return 0
+    fi
+    if [ "${fixture}" -eq 0 ] &&
+        [ "$(stat -c '%U:%G' "${path}")" != "${owner}:${group}" ]; then
+        printf 'modify\n'
+        return 0
+    fi
+    printf 'unchanged\n'
+}
+
+# validate_deploy_config <file> <label> <app>
+#
+# The deploy config is the app's whole runtime contract with vps-deploy: which
+# tree is swapped, where the artifact is read from, which units restart and how
+# health is proved. A typo in this file would otherwise be discovered by the
+# helper after a deploy has already moved the target, so the same grammar is
+# enforced before the config is installed. vps-deploy repeats the safe-path and
+# required-key checks at run time; this gate is what keeps a bad config off the
+# box at all.
+validate_deploy_config() {
+    local file="$1" label="$2" app="$3" line lineno=0 key value
+    local -A seen=()
+    local cfg_app="" kind="" service_user="" target_dir="" staging_dir="" artifact=""
+    local upload_user="" units="" health_url="" health_command="" health_host=""
+    local health_retries="" state_dir="" preserve="" publish="" limits=""
+    local target_owner="" target_group="" target_mode="" max_bytes=""
+
+    while IFS= read -r line || [ -n "${line}" ]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        case "${line}" in
+            '' | '#'*) continue ;;
+        esac
+        if ! [[ "${line}" =~ ^([a-z][a-z0-9_]*)=(.*)$ ]]; then
+            die "${label}: line ${lineno} is not a key=value setting: ${line}"
+        fi
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        valid_deploy_key "${key}" ||
+            die "${label}: line ${lineno}: unknown deploy key ${key}"
+        [ -z "${seen[${key}]:-}" ] ||
+            die "${label}: line ${lineno}: ${key} is declared twice"
+        seen[${key}]=1
+        case "${key}" in
+            app) cfg_app="${value}" ;;
+            kind) kind="${value}" ;;
+            service_user) service_user="${value}" ;;
+            target_dir) target_dir="${value}" ;;
+            staging_dir) staging_dir="${value}" ;;
+            artifact) artifact="${value}" ;;
+            upload_user) upload_user="${value}" ;;
+            units) units="${value}" ;;
+            health_url) health_url="${value}" ;;
+            health_command) health_command="${value}" ;;
+            health_host) health_host="${value}" ;;
+            health_retries) health_retries="${value}" ;;
+            state_dir) state_dir="${value}" ;;
+            preserve) preserve="${value}" ;;
+            publish) publish="${value}" ;;
+            limits) limits="${value}" ;;
+            target_owner) target_owner="${value}" ;;
+            target_group) target_group="${value}" ;;
+            target_mode) target_mode="${value}" ;;
+            max_bytes) max_bytes="${value}" ;;
+        esac
+    done <"${file}"
+
+    [ -n "${cfg_app}" ] || die "${label}: missing app="
+    [ "${cfg_app}" = "${app}" ] ||
+        die "${label}: app=${cfg_app} does not match ${app}.conf"
+    case "${kind}" in
+        static | service | oneshot) ;;
+        *) die "${label}: kind must be static|service|oneshot, not '${kind}'" ;;
+    esac
+    valid_name "${service_user}" ||
+        die "${label}: invalid service_user '${service_user}'"
+    valid_name "${target_owner}" ||
+        die "${label}: invalid target_owner '${target_owner}'"
+    valid_name "${target_group}" ||
+        die "${label}: invalid target_group '${target_group}'"
+    valid_mode "${target_mode}" ||
+        die "${label}: target_mode must be the form stat -c %a prints (755, not 0755)"
+    case "${max_bytes}" in
+        '' | *[!0-9]*) die "${label}: max_bytes must be a positive integer" ;;
+    esac
+    [ "${max_bytes}" -gt 0 ] || die "${label}: max_bytes must be a positive integer"
+    for key in target_dir staging_dir artifact; do
+        value="${!key}"
+        valid_deploy_path "${value}" ||
+            die "${label}: ${key} '${value}' must be an absolute host path outside /etc, /usr and the applier's own state"
+    done
+    [ -n "${state_dir}" ] || die "${label}: missing state_dir= (use '-' for a stateless app)"
+    case "${state_dir}" in
+        -) ;;
+        *)
+            valid_deploy_path "${state_dir}" ||
+                die "${label}: state_dir '${state_dir}' must be '-' or an absolute host path outside /etc"
+            ;;
+    esac
+    case "${artifact}" in
+        /srv/vps-incoming/*.tar.gz) ;;
+        *) die "${label}: artifact must be /srv/vps-incoming/<app>.tar.gz, not '${artifact}'" ;;
+    esac
+    [ "$(dirname "${staging_dir}")" = "$(dirname "${target_dir}")" ] ||
+        die "${label}: staging_dir and target_dir must share a parent directory so the swap is a same-filesystem rename"
+    case "$(basename "${target_dir}")" in
+        *"${app}"*) ;;
+        *) die "${label}: target_dir ${target_dir} does not carry the app name ${app}" ;;
+    esac
+    if [ "${kind}" = "static" ]; then
+        [ -z "${units}" ] || die "${label}: a static app declares no units (units=${units})"
+    else
+        [ -n "${units}" ] || die "${label}: kind ${kind} needs at least one unit to restart"
+    fi
+    local unit
+    local -a unit_list=()
+    IFS=',' read -r -a unit_list <<<"${units}"
+    for unit in "${unit_list[@]}"; do
+        [ -n "${unit}" ] || continue
+        case "${unit}" in
+            *[!a-zA-Z0-9@._-]*) die "${label}: invalid unit name ${unit}" ;;
+        esac
+    done
+    if [ -n "${health_url}" ] && [ -n "${health_command}" ]; then
+        die "${label}: declare health_url or health_command, not both"
+    fi
+    if [ -z "${health_url}" ] && [ -z "${health_command}" ]; then
+        die "${label}: missing health_url= or health_command="
+    fi
+    if [ -n "${health_url}" ]; then
+        case "${health_url}" in
+            http://* | https://*) ;;
+            *) die "${label}: health_url must start with http:// or https://" ;;
+        esac
+        case "${health_url}" in
+            *' '* | *$'\n'*) die "${label}: health_url must not contain whitespace" ;;
+        esac
+        if [ -n "${health_host}" ]; then
+            case "${health_host}" in
+                *[!A-Za-z0-9.-]*) die "${label}: health_host '${health_host}' is not a hostname" ;;
+            esac
+        fi
+        if [ -n "${health_retries}" ]; then
+            case "${health_retries}" in
+                *[!0-9]*) die "${label}: health_retries must be a number" ;;
+            esac
+        fi
+    fi
+    if [ -n "${health_command}" ]; then
+        case "${health_command}" in
+            *$'\n'*) die "${label}: health_command must be one line" ;;
+        esac
+    fi
+    local entry rel dst
+    for entry in ${preserve}; do
+        valid_relative_path "${entry}" ||
+            die "${label}: preserve entry '${entry}' must be a clean relative path"
+        case "${entry}" in
+            . | ./*) die "${label}: preserve entry '${entry}' must name a path below the target" ;;
+        esac
+    done
+    for entry in ${publish}; do
+        rel="${entry%%:*}"
+        dst="${entry#*:}"
+        [ "${rel}" != "${entry}" ] || die "${label}: publish entry '${entry}' must be <relative-source>:<absolute-destination>"
+        valid_relative_path "${rel}" ||
+            die "${label}: publish source '${rel}' must be a clean relative path"
+        valid_deploy_path "${dst}" ||
+            die "${label}: publish destination '${dst}' must be an absolute host path outside /etc"
+    done
+    case "${limits}" in
+        *$'\n'*) die "${label}: limits must be one line" ;;
+    esac
+}
+
 # require_env_values <project>
 #
 # Every placeholder the renderer substitutes must be present and single-line:
@@ -453,9 +735,35 @@ require_env_values() {
         fi
         case "${value}" in
             *$'\n'* | *$'\r'*) die "${project}: ${var} contains a newline" ;;
+            *CHANGE_ME*) die "${project}: ${var} still carries the CHANGE_ME template value; fill it in ${ENV_FILE[${project}]:-the env file}" ;;
             *__[A-Z][A-Z0-9_]*__*) die "${project}: ${var} carries an unrendered placeholder" ;;
         esac
     done
+}
+
+# validate_envfile <file> <label>
+#
+# The env templates in the repository are not installed (the real files are
+# root-only on the box), but they are the contract bin/plan renders with and the
+# owner copies at bootstrap. A template that is not a `KEY=value` file, or that
+# still carries a `__PLACEHOLDER__`, would either source as something else or
+# install an unrendered value; both are refused here before bin/plan uses it.
+validate_envfile() {
+    local file="$1" label="${2:-$1}" line lineno=0 key
+    while IFS= read -r line || [ -n "${line}" ]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        case "${line}" in
+            '' | '#'*) continue ;;
+        esac
+        if ! [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+            die "${label}: line ${lineno} is not a KEY=value setting: ${line}"
+        fi
+        key="${BASH_REMATCH[1]}"
+        case "${BASH_REMATCH[2]}" in
+            *__[A-Z][A-Z0-9_]*__*) die "${label}: line ${lineno} (${key}) carries an unrendered __PLACEHOLDER__" ;;
+        esac
+    done <"${file}"
 }
 
 # render_file <source> <destination> <project>
@@ -615,6 +923,37 @@ decide_action() {
             else
                 printf 'create\n'
             fi
+            return 0
+            ;;
+        once | once-render)
+            # A `once` artifact is installed only when its destination is
+            # absent. Its post-install owner is another writer — certbot edits
+            # a live site file, the operator edits an env file — so rewriting
+            # it on every pass would silently undo their change. The applier
+            # still owns the first install; a mode/ownership drift is fixed
+            # without touching the bytes.
+            if [ -L "${dst}" ]; then
+                printf 'refuse:%s is a symlink where a once-installed regular file is declared; remove it by hand so the change is explicit\n' "${dst}"
+                return 0
+            fi
+            if [ -d "${dst}" ]; then
+                printf 'refuse:%s is a directory where a once-installed file is declared\n' "${dst}"
+                return 0
+            fi
+            if [ ! -e "${dst}" ]; then
+                printf 'create\n'
+                return 0
+            fi
+            if [ "$(stat -c '%a' "${dst}")" != "${mode}" ]; then
+                printf 'modify\n'
+                return 0
+            fi
+            if [ "${fixture}" -eq 0 ] &&
+                [ "$(stat -c '%U:%G' "${dst}")" != "${owner}:${group}" ]; then
+                printf 'modify\n'
+                return 0
+            fi
+            printf 'unchanged\n'
             return 0
             ;;
     esac

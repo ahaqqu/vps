@@ -1,9 +1,14 @@
 # host/manifest — shared host files. One directive per line; see kajianq/manifest
 # for the field-by-field format.
 #
-# Phase 1 carries no shared artifacts: KajianQ's configuration moved first and
-# a box-wide file arrives with the project that first needs it. The project
-# declaration is required by the parser and is what exempts this directory from
-# the basename namespace rule.
+# Files here belong to the host itself, not to one project. Only this directory
+# (and `ops/`, the applier's own operational surface) may declare a destination
+# whose basename does not carry its directory name; that exemption is the
+# applier's one namespace hole, which is why CODEOWNERS routes it to the owner.
 
 project|host
+
+# Box-level nginx log rotation: every nginx log except KajianQ's two, which
+# kajianq-proxy claims. It covers homepage's and gunbatte's virtual-host logs,
+# so it is shared rather than homepage-owned. One log file, one stanza.
+artifact|config|logrotate/vps-nginx-logs|/etc/logrotate.d/vps-nginx-logs|root|root|644|logrotate

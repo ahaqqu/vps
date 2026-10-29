@@ -1,0 +1,25 @@
+# gunbatte/sudoers/gunbatte-deploy — the deploy identity's entire root grant
+# for GUNBATTE ROYALE, installed by the applier at
+# /etc/sudoers.d/gunbatte-deploy (root:root 0440) after `visudo -cf` accepts it.
+#
+# The deploy identity is the box-wide shared `kajianq-deploy` account
+# (docs/ACCESS.md). Phase 2 gives it exactly one privileged operation per app:
+# run the root-installed vps-deploy helper for THIS app. The helper reads a
+# root-only deploy config and a deploy-identity-owned artifact; the identity
+# never gets a raw systemctl or rsync grant for a host path, so it cannot
+# restart another app's unit or write /etc.
+#
+# The two read-only diagnostics on the last line exist only for the post-deploy
+# doctor sweep (docs/DEPLOY.md): `nginx -t` validates and `certbot certificates`
+# lists. Neither changes state.
+#
+# Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
+# is the classic privilege-escalation footgun. What this grant does NOT give
+# the deploy identity: a root shell, daemon-reload, unit-file edits, any other
+# service, any write under /etc, or a read of /etc/gunbatte/proxy.env.
+
+Defaults:kajianq-deploy !requiretty
+
+kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte
+kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte --rollback
+kajianq-deploy ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/certbot certificates

@@ -4,18 +4,20 @@ Follow this literally, as root, on the box. It is the only time you need `sudo`
 for configuration: after step 6 the timer owns the files this repository
 declares, and a merged pull request is the deploy.
 
-Time: about 15 minutes. What it does **not** do: create service accounts, touch
-`/srv`, change secrets, or install anything from KajianQ's `provision/vps/`.
-Those keep their current path until the phase-2 switchover.
+Time: about 25 minutes. What it does **not** do: create service accounts, touch
+`/srv`, fill secrets, issue certificates, or switch the project deploy scripts.
+Those are the owner's separate steps, listed in § 0b and `docs/DEPLOY.md`
+§ Deferred.
 
 ## 0. Prerequisites (check before starting)
 
 - The box is Debian with nginx, systemd and Postgres already serving KajianQ.
-  This repository installs the same files `provision/vps/apply.sh` installs, so
-  the first pass is expected to be a **no-op** on the current box.
-- `git`, `shellcheck`, `logrotate`, `nginx`, `systemd-analyze` and `visudo` are
-  installed (`shellcheck` is the only optional one: the applier warns and CI
-  covers the full lint).
+  This repository installs the same KajianQ files `provision/vps/apply.sh`
+  installs, so the first pass is a **no-op** for KajianQ. It additionally
+  creates the homepage/gunbatte/rumaq host artifacts this phase migrated.
+- `git`, `shellcheck`, `logrotate`, `nginx`, `systemd-analyze`, `visudo`,
+  `rsync` and `curl` are installed (`shellcheck` is the only optional one: the
+  applier warns and CI covers the full lint).
 - Branch protection on `main` must be enabled **before** anyone else gets write
   access. Verify from your workstation:
 
@@ -36,6 +38,41 @@ Those keep their current path until the phase-2 switchover.
   you are accepting and records it in `/var/lib/vps/protection`. `vps-apply
   --status` then prints `branch protection: accepted-unprotected` and `NO
   enforced review`. `README.md` § Security boundary states the same.
+
+## 0b. The owner's one-time host setup (before the first apply)
+
+These are the actions no manifest can express (see `docs/DEPLOY.md` § Not
+expressible as a file). Do them in this order; the first apply refuses to
+render a project whose env file is missing or loose.
+
+```sh
+cd /var/lib/vps/repo
+
+# 1. the one service account this phase needs and the box does not have yet
+id -u rumaq-scraper >/dev/null 2>&1 ||
+  sudo useradd --system --home-dir /var/lib/rumaq-scraper \
+    --shell /usr/sbin/nologin rumaq-scraper
+
+# 2. root-only env files, filled in from the repository templates
+sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-scraper
+sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
+sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
+sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
+sudo install -o root -g root -m 0600 rumaq/env/render.env.example    /etc/rumaq-scraper/render.env
+sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
+         /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
+# Every file is 0600 root:root; the applier refuses a group/other-readable
+# env file, a missing render variable, or a value still containing CHANGE_ME.
+
+# 3. retire the packaged logrotate stanzas (rename, never delete: dpkg must
+#    not prompt on a future nginx/postgresql upgrade)
+sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled
+sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
+```
+
+Do **not** enable `rumaq-scraper.timer` yet. The timer shipping disabled is the
+go-live switch (`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota
+on every run.
 
 ## 1. Create the read-only deploy key (as root, on the box)
 
@@ -134,8 +171,12 @@ systemctl status vps-apply.timer --no-pager          # active (waiting)
 systemctl list-timers vps-apply.timer --no-pager
 sudo /usr/local/sbin/vps-apply --status              # either applied <commit> or last_pass
 systemctl is-enabled kajianq-api.service kajianq-cron.timer kajianq-backup.timer
+systemctl is-enabled gunbatte.service rumaq-scraper-agent.service
+systemctl is-enabled rumaq-scraper.timer             # expected: disabled (go-live switch)
 sudo nginx -t
-journalctl -u vps-apply.service -n 40 --no-pager
+bash /srv/vps-ops/doctor.sh
+sudo journalctl -u vps-apply.service -n 40 --no-pager
+sudo journalctl -t vps-deploy -n 20 --no-pager
 ```
 
 Accept the bootstrap only when:
@@ -143,6 +184,10 @@ Accept the bootstrap only when:
 - `vps-apply.timer` is active and `vps-apply.service`'s last run is `successful`;
 - the applied commit (or `last_pass`) matches `git -C /var/lib/vps/repo rev-parse HEAD`;
 - `nginx -t` is green and the API answers its health check;
+- `/srv/vps-ops/doctor.sh`, `/usr/local/sbin/vps-deploy`,
+  `/usr/local/sbin/gunbatte-nginx-reconcile` and
+  `/usr/local/sbin/rumaq-scraper-ingest-url` exist and are root-owned;
+- `/etc/vps/deploy/{homepage,gunbatte,rumaq}.conf` are root:root 0600;
 - the applier's journal contains no `ERROR`.
 
 ## 7. Rollback drill
@@ -179,11 +224,20 @@ keep an eye on `journalctl -u vps-apply.service`.
 ## 8. What still needs `sudo` after this
 
 Nothing for the files this repository declares: the timer converges the box
-within 15 minutes of a merge. Still outside the applier until phase 2:
+within 15 minutes of a merge. Still outside the applier until the projects are
+switched:
 
-- service accounts, `/srv` trees, the deploy identity's key and the one-time
-  `restic init` (KajianQ's setup path);
-- application deploys and secrets (`/etc/kajianq/*.env`, `/etc/vps/deploy.key`);
+- **Project deploy scripts**: they still call their old paths (gunbatte's
+  `rsync`/`systemctl`, RumaQ's `rsync`/selfcheck, KajianQ's whole deploy). The
+  new gunbatte/rumaq grants allow only `vps-deploy <app>`, so those deploys
+  fail closed until the project repos adopt the contract (`docs/DEPLOY.md`
+  § Deferred). Coordinate the switch; do not widen the grant to make an old
+  deploy pass.
+- Service accounts (`rumaq-scraper`, created in § 0b), `/srv` trees, the deploy
+  identity's key and the one-time `restic init` (KajianQ's setup path);
+- application deploys and secrets (`/etc/*/env`, `/etc/vps/deploy.key`);
+- certificates (`certbot --nginx` / `certbot certonly`) and the go-live
+  `systemctl enable --now rumaq-scraper.timer` + `RUMAQ_PUBLISH=true`;
 - enabling branch protection (step 0) — until then the recorded decision lives
   in `/var/lib/vps/protection` and `vps-apply --status` keeps printing the gap.
 
