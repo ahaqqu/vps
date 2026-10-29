@@ -274,6 +274,22 @@ systemd_unit_tolerated() {
     return 1
 }
 
+# seed_systemd_root <root> — stub the standard targets systemd assumes, so
+# verifying in an empty root judges this file rather than failing every unit
+# with "Unit sysinit.target not found". The stubs are inert descriptions; a real
+# dependency (postgresql.service) stays the allowlist's business.
+seed_systemd_root() {
+    local root="$1" unit
+    for unit in sysinit.target basic.target multi-user.target network.target \
+        network-online.target remote-fs.target local-fs.target local-fs-pre.target \
+        swap.target shutdown.target umount.target sockets.target timers.target \
+        paths.target slices.target cryptsetup.target integritysetup.target \
+        veritysetup.target getty.target rescue.target emergency.target; do
+        printf '[Unit]\nDescription=verification stub for an isolated root\n' \
+            >"${root}/etc/systemd/system/${unit}"
+    done
+}
+
 validate_systemd() {
     local staged="$1" label="$2" name="$3" root output status=0 residual="" line cmd unit
     command -v systemd-analyze >/dev/null 2>&1 ||
@@ -285,6 +301,7 @@ validate_systemd() {
     # into yet. The isolated root makes the verdict about this file alone.
     root="${STAGE_DIR}/systemd-root-${label//[^a-zA-Z0-9]/_}"
     mkdir -p "${root}/etc/systemd/system"
+    seed_systemd_root "${root}"
     cp -- "${staged}" "${root}/etc/systemd/system/${name}"
     output="$(systemd-analyze verify --root="${root}" "${name}" 2>&1)" || status=$?
     # systemd-analyze reports a malformed directive as a warning and exits 0 in

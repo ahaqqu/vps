@@ -66,8 +66,12 @@ The applier reads no other list, so the set a reviewer sees is the set installed
   also replaced with `<redacted>` in any validator output the applier prints.
 - **Validates before installing.** Every candidate is rendered and validated
   first: `nginx -t` on the rendered site, `systemd-analyze verify` on the units
-  (parse warnings promoted to failures), `logrotate --debug`, `visudo -cf`,
-  `bash -n` plus shellcheck. A single failure refuses the whole transaction,
+  (parse warnings promoted to failures; an `Exec*` typo names a command the
+  transaction does not install, so it fails), `logrotate --debug`, `visudo -cf`,
+  `bash -n` plus shellcheck, the Postgres server's own `--describe-config`
+  parameter list, and a strict grammar check for journald (systemd offers no
+  config-test mode for it). The validator is derived from the destination, so a
+  row cannot pick `none`. A single failure refuses the whole transaction,
   including the artifacts that passed.
 - **Installs atomically and rolls back.** Changed files are journaled with their
   previous bytes before replacement, and the journal and previous bytes are

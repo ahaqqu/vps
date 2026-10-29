@@ -215,7 +215,8 @@ declare -A WOULD=()
 declare -a STALE_RESOLVED=()
 
 decide_target() {
-    local dst="$1" kind="${H_KIND[${dst}]}" resolved staged action
+    local dst="$1"
+    local kind="${H_KIND[${dst}]}" resolved staged action
     if [ "${kind}" = "link" ]; then
         resolved="${TARGET_ROOT}${dst}"
     else
@@ -255,7 +256,7 @@ if [ -n "${TARGET_ROOT}" ]; then
         for dst in "${!H_RESOLVED[@]}"; do
             DECLARED_RESOLVED["${H_RESOLVED[${dst}]}"]=1
         done
-        while IFS='|' read -r project kind declared resolved hash; do
+        while IFS='|' read -r project kind _ resolved _; do
             [ -n "${kind}" ] || continue
             case "${kind}" in
                 file | link)

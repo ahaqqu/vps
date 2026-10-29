@@ -46,8 +46,10 @@ assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" "vps|file|/etc/system
     "the applied set still records the timer"
 
 # --- bootstrap installs from the same vps/ project -------------------------
+# shellcheck disable=SC2016  # the bootstrap source is checked literally
 assert_contains "$(cat "${REPO_UNDER_TEST}/bin/bootstrap")" '${REPO}/vps/bin/vps-apply' \
     "bootstrap installs the wrapper from vps/"
+# shellcheck disable=SC2016  # the bootstrap source is checked literally
 assert_contains "$(cat "${REPO_UNDER_TEST}/bin/bootstrap")" '${REPO}/vps/systemd/vps-apply.service' \
     "bootstrap installs the unit from vps/"
 

@@ -71,10 +71,10 @@ assert_contains "$(cat "${failed_txn}/meta")" "status=rolled_back" "the transact
 # --- units that were already enabled are not touched on a no-op pass --------
 run_apply
 assert_status 0 "the retry applies"
-before="$(cat "${STUB_LOG}" | grep -c 'systemctl disable' || true)"
+before="$(grep -c 'systemctl disable' "${STUB_LOG}" || true)"
 run_apply
 assert_status 0 "a no-op pass after the retry"
-after="$(cat "${STUB_LOG}" | grep -c 'systemctl disable' || true)"
+after="$(grep -c 'systemctl disable' "${STUB_LOG}" || true)"
 assert_eq "${after}" "${before}" "a no-op pass disables nothing"
 
 finish

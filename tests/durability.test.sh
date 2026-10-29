@@ -51,20 +51,32 @@ assert_ne "${state_line}" "" "the applied set is fsynced"
 
 journal_after_previous="$(printf '%s\n' "${all_journal_lines}" | awk -v p="${previous_line:-0}" '$1 > p { print; exit }')"
 if [ -n "${previous_line}" ] && [ -n "${journal_after_previous}" ]; then
-    [ "${previous_line}" -lt "${journal_after_previous}" ] &&
-        ok || bad "the previous bytes must be flushed before the journal claims the modification"
+    if [ "${previous_line}" -lt "${journal_after_previous}" ]; then
+        ok
+    else
+        bad "the previous bytes must be flushed before the journal claims the modification"
+    fi
 fi
 if [ -n "${meta_line}" ] && [ -n "${previous_line}" ]; then
-    [ "${meta_line}" -lt "${previous_line}" ] &&
-        ok || bad "the transaction metadata must be flushed before any previous bytes"
+    if [ "${meta_line}" -lt "${previous_line}" ]; then
+        ok
+    else
+        bad "the transaction metadata must be flushed before any previous bytes"
+    fi
 fi
 if [ -n "${journal_line}" ] && [ -n "${dst_dir_line}" ]; then
-    [ "${journal_line}" -lt "${dst_dir_line}" ] &&
-        ok || bad "the journal must be flushed before the destination rename"
+    if [ "${journal_line}" -lt "${dst_dir_line}" ]; then
+        ok
+    else
+        bad "the journal must be flushed before the destination rename"
+    fi
 fi
 if [ -n "${tmp_line}" ] && [ -n "${dst_dir_line}" ]; then
-    [ "${tmp_line}" -lt "${dst_dir_line}" ] &&
-        ok || bad "the staged temp must be flushed before the destination rename"
+    if [ "${tmp_line}" -lt "${dst_dir_line}" ]; then
+        ok
+    else
+        bad "the staged temp must be flushed before the destination rename"
+    fi
 fi
 
 # --- no spy, no barriers run: a fixture pass still applies ------------------

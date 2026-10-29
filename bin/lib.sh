@@ -25,13 +25,16 @@ VPS_STATE_DIR_NAME="var/lib/vps"
 # The systemd parse-defect patterns. bin/apply promotes them to failures and
 # tests/verify-units.sh judges the same class in CI; defining the list once is
 # what keeps the two gates from drifting apart.
+# shellcheck disable=SC2034  # sourced by bin/apply and tests/verify-units.sh
 SYSTEMD_DEFECT_RE='failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'
 # Unit dependencies that legitimately do not exist yet when a candidate is
 # validated before its transaction is installed. Anything else is a real typo.
+# shellcheck disable=SC2034
 SYSTEMD_UNIT_ALLOWLIST="postgresql.service"
 # Executables that live on the host but not inside the validator's isolated
 # root. A destination the same transaction installs is tolerated separately;
 # a path that is in neither list is a typo and fails validation.
+# shellcheck disable=SC2034
 SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun"
 
 # require_root — the applier and the one-time bootstrap both write /etc and
@@ -59,7 +62,6 @@ declare -A ENV_FILE=()
 # shellcheck disable=SC2034
 declare -A ENV_EXAMPLE=()
 declare -A REQUIRES=()
-declare -A PROJECT_DIR=()
 ENABLES=()
 ENABLE_PROJECTS=()
 ENABLE_NOWS=()
@@ -260,7 +262,6 @@ parse_manifests() {
                     [ "${project}" = "${name}" ] ||
                         die "${manifest}: directory ${name} declares project ${project}"
                     MANIFEST_PROJECTS+=("${project}")
-                    PROJECT_DIR[${project}]="${repo}/${dir}"
                     ;;
                 env)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: env needs one value"
