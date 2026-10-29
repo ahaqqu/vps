@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # tests/staging.test.sh
 #
-# Invariant under test: the applier installs the verified commit, not the
-# working tree. Adversarial cases: a source that is a symlink at HEAD (the bytes
-# it points at are outside the repository), an ignored project whose manifest
-# exists only in the checkout, and a committed manifest row naming a source that
-# was never committed. The positive control is the trap this finding names: a
+# Invariant under test: the applier installs and parses the verified commit, not
+# the working tree. Adversarial cases: a source that is a symlink at HEAD (the
+# bytes it points at are outside the repository), an ignored project whose
+# manifest exists only in the checkout, a committed manifest row naming a source
+# that was never committed, a tracked symlink manifest, and a manifest modified
+# after the clean check. The positive control is the trap this finding names: a
 # tracked file modified after the clean check (here hidden with assume-unchanged)
-# must still install its HEAD bytes, and the checkout-ownership guard must
-# refuse a tree a non-root account controls.
+# must still install its HEAD bytes. The ownership cases run the guard through
+# its real call paths: verify_checkout with fixture=0, and the installed wrapper
+# with its repo path substituted, which must refuse before exec'ing repo code.
 
 # shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
@@ -113,7 +115,7 @@ assert_file_exists "${ROOT}/etc/systemd/system/kajianq-api.service"
 assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" "/etc/systemd/system/kajianq-api.service" \
     "the applied set names the HEAD row only"
 
-# --- 7. checkout ownership: the guard refuses a non-root-owned tree ---------
+# --- 7. verify_checkout is the call path that refuses a user-owned tree -----
 case_dir ownership
 if [ "$(id -u)" -eq 0 ]; then
     printf 'SKIP ownership case (tests are running as root)\n'
@@ -121,22 +123,41 @@ else
     (
         # shellcheck source=bin/lib.sh
         . "${REPO_UNDER_TEST}/bin/lib.sh"
-        require_checkout_ownership "${REPO}" 0
+        verify_checkout "${REPO}" 0
     ) >"${SANDBOX}/owner.log" 2>&1
     status=$?
-    assert_ne "${status}" "0" "a checkout owned by a normal account is refused"
-    assert_contains "$(cat "${SANDBOX}/owner.log")" "is not root-owned" "names the ownership requirement"
-    (
-        # shellcheck source=bin/lib.sh
-        . "${REPO_UNDER_TEST}/bin/lib.sh"
-        require_checkout_ownership "${REPO}" 1
-    ) >"${SANDBOX}/owner-fixture.log" 2>&1
-    status=$?
-    assert_eq "${status}" "0" "fixture mode skips the ownership check"
+    assert_ne "${status}" "0" "verify_checkout refuses a checkout owned by a normal account"
+    assert_contains "$(cat "${SANDBOX}/owner.log")" "is not root-owned" \
+        "verify_checkout names the ownership requirement"
 fi
-assert_contains "$(cat "${REPO_UNDER_TEST}/vps/bin/vps-apply")" "chown -R root:root" \
-    "the installed wrapper tells the operator how to fix ownership"
-assert_contains "$(cat "${REPO_UNDER_TEST}/vps/bin/vps-apply")" "owned by" \
-    "the installed wrapper refuses a non-root-owned checkout before exec"
+
+# --- 8. the installed wrapper refuses before it execs repo code -------------
+case_dir wrapper
+if [ "$(id -u)" -eq 0 ]; then
+    printf 'SKIP wrapper case (tests are running as root)\n'
+else
+    # The installed wrapper names a fixed repository path; substitute the
+    # fixture checkout so the test runs the installed file itself.
+    sed "s#^repo=/var/lib/vps/repo#repo=${REPO}#" \
+        "${REPO_UNDER_TEST}/vps/bin/vps-apply" >"${SANDBOX}/vps-apply"
+    chmod +x "${SANDBOX}/vps-apply"
+    # The test runner is not root; a stub `id` lets the wrapper reach its
+    # ownership gate instead of stopping at its root gate.
+    mkdir -p "${SANDBOX}/fakebin"
+    printf '#!/bin/sh\necho 0\n' >"${SANDBOX}/fakebin/id"
+    chmod +x "${SANDBOX}/fakebin/id"
+    # If the wrapper execs repository code, this marker is created.
+    printf '#!/bin/sh\ntouch %s/apply-ran\n' "${SANDBOX}" >"${REPO}/bin/apply"
+    chmod +x "${REPO}/bin/apply"
+    PATH="${SANDBOX}/fakebin:${PATH}" "${SANDBOX}/vps-apply" --status \
+        >"${SANDBOX}/wrapper.log" 2>&1
+    status=$?
+    assert_ne "${status}" "0" "the wrapper refuses a non-root-owned checkout"
+    assert_contains "$(cat "${SANDBOX}/wrapper.log")" "is owned by" \
+        "the wrapper names the ownership failure"
+    assert_contains "$(cat "${SANDBOX}/wrapper.log")" "chown -R root:root" \
+        "the wrapper prints the remedy"
+    assert_no_file "${SANDBOX}/apply-ran"
+fi
 
 finish

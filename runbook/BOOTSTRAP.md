@@ -83,6 +83,14 @@ sudo find /var/lib/vps/repo -xdev \( ! -user root -o -perm /022 \) -print
 #   sudo chown -R root:root /var/lib/vps/repo && sudo chmod -R go-w /var/lib/vps/repo
 ```
 
+This step is load-bearing: the checkout holds the code root executes. The
+installed `/usr/local/sbin/vps-apply` (step 5) is the guarded root entry point —
+it repeats the ownership check before it execs anything from the checkout, and
+the applier re-checks the whole tree. Run the applier by hand through the
+wrapper, never `/var/lib/vps/repo/bin/apply`. `bin/bootstrap` is the one-time
+exception: it runs before the wrapper exists, which is why the `find` above
+must print nothing.
+
 ## 4. Confirm the root-only env files
 
 ```sh

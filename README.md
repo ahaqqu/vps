@@ -96,7 +96,10 @@ The applier reads no other list, so the set a reviewer sees is the set installed
   bytes are read with `git cat-file` from the verified `HEAD`; a manifest or
   source that is not a tracked regular file at that commit (untracked, ignored,
   a symlink, a gitlink) is refused. The checkout must be root-owned and not
-  group/world-writable before any repo code runs as root.
+  group/world-writable. The installed `vps-apply` wrapper is the guarded root
+  entry point: it performs that ownership check before it execs any repository
+  code, and `verify_checkout` re-checks the whole tree as the applier's first
+  guard.
 
 The evidence is in `/var/lib/vps/` on the box: one directory per transaction
 with its journal and previous state, an `applied` record naming the commit, and

@@ -12,7 +12,7 @@
 # The wrapper executes the checkout's code as root, so it refuses a checkout
 # owned by, or writable by, anyone but root — that checkout would otherwise be
 # a root escalation. The applier re-checks recursively; this check runs before
-# a single line of the checkout is sourced.
+# anything in the checkout is executed.
 
 set -eu
 
