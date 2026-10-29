@@ -53,7 +53,7 @@ itself consumes no box resources.
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/srv/kajianq/backup-pending` |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent |
-| `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | **Ships disabled**; enabling is the go-live switch |
+| `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Not enabled by the applier; verify disabled (go-live switch) |
 | `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle until a command is queued; restarted by `vps-deploy` |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check (runs as the service user) |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |

@@ -29,8 +29,9 @@ deploy identity's grant, the ingest-url repair helper, and the directories.
 
 ## Go-live
 
-The timer ships disabled on purpose. Enabling it spends Gemini quota on every
-nightly run, so it is a recorded operator decision, not a manifest side effect:
+The timer is not enabled by this repository. Enabling it spends Gemini quota
+on every nightly run, so it is a recorded operator decision, not a manifest side
+effect; the owner verifies it is disabled before go-live:
 
 ```sh
 sudo systemctl enable --now rumaq-scraper.timer

@@ -5,9 +5,9 @@
 # agent. It has no inbound listener and no nginx site: the only network it
 # uses is outbound (Gemini) and the RumaQ Worker ingest endpoint.
 #
-# The nightly timer ships installed-but-DISABLED. Enabling it is the go-live
+# The nightly timer is installed but not enabled. Enabling it is the go-live
 # switch, deliberately not a manifest side effect (it spends Gemini quota on
-# every run). The agent is enabled because it is an idle poller until an admin
+# every run); the owner verifies it is disabled first. The agent is enabled because it is an idle poller until an admin
 # queues a command, and it runs the code vps-deploy just shipped.
 #
 # The real env files are root-only and never committed:

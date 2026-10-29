@@ -70,9 +70,13 @@ sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled
 sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
 ```
 
-Do **not** enable `rumaq-scraper.timer` yet. The timer shipping disabled is the
-go-live switch (`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota
-on every run.
+Do **not** enable `rumaq-scraper.timer` yet; make sure it is off if the old
+RumaQ apply had armed it. The timer being disabled is the go-live switch
+(`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota on every run.
+
+```sh
+sudo systemctl disable --now rumaq-scraper.timer
+```
 
 ## 1. Create the read-only deploy key (as root, on the box)
 
