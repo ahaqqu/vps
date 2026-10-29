@@ -741,6 +741,10 @@ declare -a REMOVE_UNITS=()
 plan_removals() {
     local line project kind declared resolved hash unit i
     local -A declared_paths=() declared_units=()
+    # Planning is a pure recomputation. Resetting the result makes a second
+    # call replace the plan instead of appending every removal twice.
+    REMOVE_PATHS=()
+    REMOVE_UNITS=()
     [ -f "${APPLIED_TSV}" ] || return 0
     for i in $(seq 0 $((ART_COUNT - 1))); do
         [ "${ART_SKIP[i]}" -eq 0 ] || continue
@@ -877,6 +881,10 @@ svc_disable_orphan() {
     case "${enabled}" in
         enabled | enabled-runtime)
             run_systemctl disable "${unit}" || return 1
+            # A removed unit can be named twice — once by its `enable` row and
+            # once by its unit file — so remember the action already ran
+            # instead of journaling a disable for an already-disabled unit.
+            SVC_PRE_ENABLED[${unit}]="disabled"
             journal "svc|disable|${unit}"
             log "disabled: ${unit}"
             SVC_CHANGES=$((SVC_CHANGES + 1))
@@ -973,14 +981,19 @@ rollback_service_action() {
     local action="$1" unit="$2" enabled active
     enabled="${SVC_PRE_ENABLED[${unit}]:-unknown}"
     active="${SVC_PRE_ACTIVE[${unit}]:-unknown}"
+    # Log a reversal only after the tool accepted it; an enable that failed
+    # because the unit file was still missing must not read as restored.
     case "${action}" in
         enable)
             case "${enabled}" in
                 enabled | enabled-runtime) ;;
                 unknown) warn "rollback: could not determine whether ${unit} was enabled before this transaction" ;;
                 *)
-                    run_systemctl disable "${unit}" || warn "rollback: could not disable ${unit}"
-                    log "rollback: disabled ${unit}"
+                    if run_systemctl disable "${unit}"; then
+                        log "rollback: disabled ${unit}"
+                    else
+                        warn "rollback: could not disable ${unit}"
+                    fi
                     ;;
             esac
             ;;
@@ -989,24 +1002,33 @@ rollback_service_action() {
                 active) ;;
                 unknown) warn "rollback: could not determine whether ${unit} was active before this transaction" ;;
                 *)
-                    run_systemctl stop "${unit}" || warn "rollback: could not stop ${unit}"
-                    log "rollback: stopped ${unit}"
+                    if run_systemctl stop "${unit}"; then
+                        log "rollback: stopped ${unit}"
+                    else
+                        warn "rollback: could not stop ${unit}"
+                    fi
                     ;;
             esac
             case "${enabled}" in
                 enabled | enabled-runtime) ;;
                 unknown) ;;
                 *)
-                    run_systemctl disable "${unit}" || warn "rollback: could not disable ${unit}"
-                    log "rollback: disabled ${unit}"
+                    if run_systemctl disable "${unit}"; then
+                        log "rollback: disabled ${unit}"
+                    else
+                        warn "rollback: could not disable ${unit}"
+                    fi
                     ;;
             esac
             ;;
         disable)
             case "${enabled}" in
                 enabled | enabled-runtime)
-                    run_systemctl enable "${unit}" || warn "rollback: could not re-enable ${unit}"
-                    log "rollback: re-enabled ${unit}"
+                    if run_systemctl enable "${unit}"; then
+                        log "rollback: re-enabled ${unit}"
+                    else
+                        warn "rollback: could not re-enable ${unit}"
+                    fi
                     ;;
                 *) ;;
             esac
@@ -1051,12 +1073,14 @@ rollback_transaction() {
             pre_active[${path}]="${unit}"
         fi
     done
-    for i in "${!lines[@]}"; do
+    # Files first, newest entry first. A removed unit file must be back before
+    # its disable is reversed: `systemctl enable` needs the file to create the
+    # links, and a failed enable leaves the unit disabled while the rollback
+    # still reports success.
+    for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
         line="${lines[i]}"
         [ -n "${line}" ] || continue
         IFS='|' read -r op path extra <<<"${line}"
-        SVC_PRE_ENABLED=()
-        SVC_PRE_ACTIVE=()
         case "${op}" in
             modify | remove)
                 restore_file "${dir}/${extra}" "${path}" || return 1
@@ -1077,18 +1101,25 @@ rollback_transaction() {
             mkdir)
                 rmdir "${path}" 2>/dev/null || true
                 ;;
-            svc)
-                # svc|<action>|<unit>; the pre-state prepass indexed by unit.
-                SVC_PRE_ENABLED[${extra}]="${pre_enabled[${extra}]:-unknown}"
-                SVC_PRE_ACTIVE[${extra}]="${pre_active[${extra}]:-unknown}"
-                rollback_service_action "${path}" "${extra}"
-                ;;
-            svc-pre) ;;
+            svc | svc-pre) ;;
             *)
                 warn "rollback: unknown journal op ${op} in ${journal_file}"
                 return 1
                 ;;
         esac
+    done
+    # Then the service actions, newest first, with the files restored.
+    for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+        line="${lines[i]}"
+        [ -n "${line}" ] || continue
+        IFS='|' read -r op path extra <<<"${line}"
+        [ "${op}" = "svc" ] || continue
+        SVC_PRE_ENABLED=()
+        SVC_PRE_ACTIVE=()
+        # svc|<action>|<unit>; the pre-state prepass indexed by unit.
+        SVC_PRE_ENABLED[${extra}]="${pre_enabled[${extra}]:-unknown}"
+        SVC_PRE_ACTIVE[${extra}]="${pre_active[${extra}]:-unknown}"
+        rollback_service_action "${path}" "${extra}"
     done
     # Best effort: the previous state is on disk even if a reload fails, and a
     # failed reload must not mask the failure that triggered the rollback.
@@ -1291,6 +1322,12 @@ STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vps-apply.XXXXXX")"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 stage_artifacts
 validate_all
+# Recovery runs before the applied-set diff: it can restore applied.tsv and
+# the files it names, so planning first would remove against stale state.
+# dry-run and --check never mutate, so they only plan.
+if [ "${MODE}" = "install" ]; then
+    recover_interrupted
+fi
 plan_removals
 print_plan
 
@@ -1299,8 +1336,6 @@ if [ "${MODE}" = "dry-run" ] || [ "${MODE}" = "check" ]; then
     exit 0
 fi
 
-recover_interrupted
-plan_removals
 new_transaction
 trap 'apply_failed "$?" "${BASH_COMMAND}"' ERR
 install_all

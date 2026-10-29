@@ -202,11 +202,20 @@ case "$cmd" in
     enable)
         if [ "${1:-}" = "--now" ]; then
             shift
-            : >"$state/$1.enabled"
-            : >"$state/$1.active"
+            set_now=1
         else
-            : >"$state/$1.enabled"
+            set_now=0
         fi
+        unit="$1"
+        # Live systemctl refuses to enable a unit whose file is not installed.
+        # A fixture that sets this catches a rollback re-enabling before the
+        # removal restored the unit file.
+        if [ "${SYSTEMCTL_REQUIRE_UNIT_FILE:-0}" = "1" ] && [ ! -f "${SYSTEMCTL_UNIT_DIR:-}/$unit" ]; then
+            echo "systemctl: unit file $unit not found" >&2
+            exit 1
+        fi
+        : >"$state/$unit.enabled"
+        if [ "$set_now" = "1" ]; then : >"$state/$unit.active"; fi
         exit 0
         ;;
     disable) rm -f "$state/$1.enabled"; exit 0 ;;
