@@ -58,6 +58,7 @@ CFG_TARGET_OWNER="" CFG_TARGET_GROUP="" CFG_TARGET_MODE="" CFG_MAX_BYTES=""
 SWAPPED=0
 HAD_PREVIOUS=0
 TARGET_MOVED=0
+STATE_MOVED=0
 
 log() {
     printf 'vps-deploy: %s\n' "$*"
@@ -114,7 +115,7 @@ valid_abs_path() {
         *) return 1 ;;
     esac
     case "${path}" in
-        *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | *'/./'* | *'/.') return 1 ;;
+        *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.') return 1 ;;
     esac
     case "${path}" in
         / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* \
@@ -129,7 +130,7 @@ valid_abs_path() {
 valid_rel_path() {
     local path="$1"
     case "${path}" in
-        '' | /* | . | *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | *'/./'* | *'/.' | *'//'*) return 1 ;;
+        '' | /* | . | *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.' | *'//'*) return 1 ;;
     esac
     return 0
 }
@@ -234,7 +235,12 @@ load_config() {
     esac
     case "${CFG_ARTIFACT}" in
         /srv/vps-incoming/*.tar.gz) ;;
-        *) die "${CONFIG}: artifact must be /srv/vps-incoming/<app>.tar.gz" ;;
+        *)
+            # The fixture suite drives a sandbox path; the executed entry point
+            # never sets FIXTURE (see the guard at the bottom), so the only
+            # production path is the fixed upload directory.
+            [ "${FIXTURE}" -eq 1 ] || die "${CONFIG}: artifact must be /srv/vps-incoming/<app>.tar.gz"
+            ;;
     esac
     [ "$(dirname "${CFG_STAGING}")" = "$(dirname "${CFG_TARGET}")" ] ||
         die "${CONFIG}: staging_dir and target_dir must share a parent so the swap is a rename"
@@ -389,7 +395,7 @@ publish_tree() {
 # health_check — URL with retries, or one command. Output is journaled; a
 # failing check never prints a secret (the commands are host paths only).
 health_check() {
-    local i rc
+    local i
     if [ -n "${CFG_HEALTH_COMMAND}" ]; then
         log "health: command"
         bash -c "${CFG_HEALTH_COMMAND}" || return 1
@@ -414,12 +420,19 @@ health_check() {
 
 move_preserved_to() {
     local from="$1" to="$2" entry
+    # Preflight every entry before moving any: a partial move followed by a
+    # refusal would strand state in the staging tree, and the rollback that
+    # follows a failed swap has to put it back.
+    for entry in ${CFG_PRESERVE}; do
+        if { [ -e "${to}/${entry}" ] || [ -L "${to}/${entry}" ]; } &&
+            { [ -e "${from}/${entry}" ] || [ -L "${from}/${entry}" ]; }; then
+            log "artifact contains the preserved path ${entry}; state is carried across by the helper"
+            return 1
+        fi
+    done
+    STATE_MOVED=1
     for entry in ${CFG_PRESERVE}; do
         if [ -e "${from}/${entry}" ] || [ -L "${from}/${entry}" ]; then
-            if [ -e "${to}/${entry}" ] || [ -L "${to}/${entry}" ]; then
-                log "artifact contains the preserved path ${entry}; state is carried across by the helper"
-                return 1
-            fi
             mkdir -p "$(dirname "${to}/${entry}")" || return 1
             mv "${from}/${entry}" "${to}/${entry}" || return 1
         fi
@@ -428,32 +441,57 @@ move_preserved_to() {
 }
 
 rollback_swap() {
-    local entry
+    local entry state_tree="" stage="${CFG_STAGING}/${APP}.incoming"
     trap - ERR
     log "rolling the swap back"
     if [ "${SWAPPED}" -eq 0 ] && [ "${TARGET_MOVED}" -eq 0 ]; then
-        rm -rf "${CFG_STAGING}/${APP}.incoming" 2>/dev/null || true
+        rm -rf "${stage}" 2>/dev/null || true
         return 0
     fi
-    # State lives in the new tree now; put it back into the previous tree
-    # before the directory is restored.
-    if [ -d "${CFG_TARGET}" ]; then
+    # State lives in the tree that was just installed, or — when the failure
+    # happened before the rename — in the staging tree. Put it back into the
+    # previous tree before that tree is restored.
+    if [ "${SWAPPED}" -eq 1 ] && [ -d "${CFG_TARGET}" ]; then
+        state_tree="${CFG_TARGET}"
+    elif [ "${TARGET_MOVED}" -eq 1 ] && [ "${STATE_MOVED}" -eq 1 ] && [ -d "${stage}" ]; then
+        state_tree="${stage}"
+    fi
+    if [ -n "${state_tree}" ]; then
         for entry in ${CFG_PRESERVE}; do
-            if [ -e "${CFG_TARGET}/${entry}" ] || [ -L "${CFG_TARGET}/${entry}" ]; then
-                mkdir -p "$(dirname "${CFG_TARGET}.previous/${entry}")" || true
-                mv "${CFG_TARGET}/${entry}" "${CFG_TARGET}.previous/${entry}" || true
+            if [ -e "${state_tree}/${entry}" ] || [ -L "${state_tree}/${entry}" ]; then
+                mkdir -p "$(dirname "${CFG_TARGET}.previous/${entry}")" || {
+                    log "cannot create the state parent while rolling back"
+                    return 1
+                }
+                rm -rf "${CFG_TARGET}.previous/${entry}" || {
+                    log "cannot replace the state in the previous tree while rolling back"
+                    return 1
+                }
+                mv "${state_tree}/${entry}" "${CFG_TARGET}.previous/${entry}" || {
+                    log "cannot move state back to the previous tree while rolling back"
+                    return 1
+                }
             fi
         done
-        rm -rf "${CFG_TARGET}" || true
+    fi
+    if [ "${SWAPPED}" -eq 1 ]; then
+        rm -rf "${CFG_TARGET}" || {
+            log "cannot remove the failed new tree while rolling back"
+            return 1
+        }
     fi
     if [ "${HAD_PREVIOUS}" -eq 1 ] && [ -d "${CFG_TARGET}.previous" ]; then
-        mv "${CFG_TARGET}.previous" "${CFG_TARGET}" || log "could not restore ${CFG_TARGET} from its previous slot"
+        mv "${CFG_TARGET}.previous" "${CFG_TARGET}" || {
+            log "could not restore ${CFG_TARGET} from its previous slot"
+            return 1
+        }
     fi
     restart_units || log "a unit restart failed while rolling back"
     publish_tree "${CFG_TARGET}" || log "re-publishing failed while rolling back"
     SWAPPED=0
     TARGET_MOVED=0
     HAD_PREVIOUS=0
+    STATE_MOVED=0
     return 0
 }
 
@@ -489,6 +527,11 @@ do_deploy() {
         die "artifact contains a setuid/setgid entry"
     fi
     set_tree_ownership "${stage}" || die "cannot set ownership on the staged tree"
+    # The artifact is app-owned but the helper installs it root-owned; a
+    # group/other-writable file inside a deployed tree is a privilege the app
+    # never asked for. Strip those bits before the rename, not after.
+    find "${stage}" -type d -exec chmod go-w {} + || die "cannot normalise staged directory modes"
+    find "${stage}" -type f -exec chmod go-w {} + || die "cannot normalise staged file modes"
     chmod "${CFG_TARGET_MODE}" "${stage}"
 
     trap on_error ERR
@@ -516,7 +559,7 @@ do_deploy() {
 }
 
 do_rollback() {
-    local failed="${CFG_TARGET}.failed"
+    local failed="${CFG_TARGET}.failed" entry
     [ -d "${CFG_TARGET}.previous" ] || die "no previous tree at ${CFG_TARGET}.previous; nothing to roll back"
     [ -d "${CFG_TARGET}" ] || die "target ${CFG_TARGET} is missing; refusing to guess"
     rm -rf "${failed}" || die "cannot clear ${failed}"
@@ -525,6 +568,16 @@ do_rollback() {
         mv "${failed}" "${CFG_TARGET}" || true
         die "cannot restore the previous tree"
     fi
+    # The live state (a score database, a browser cache) lives in the tree that
+    # was just moved aside, not in the older previous tree. Carry it over so a
+    # rollback undoes code, never data.
+    for entry in ${CFG_PRESERVE}; do
+        if [ -e "${failed}/${entry}" ] || [ -L "${failed}/${entry}" ]; then
+            rm -rf "${CFG_TARGET:?}/${entry}" || die "cannot replace ${CFG_TARGET}/${entry}"
+            mkdir -p "$(dirname "${CFG_TARGET}/${entry}")" || die "cannot create the state parent"
+            mv "${failed}/${entry}" "${CFG_TARGET}/${entry}" || die "cannot carry ${entry} into the restored tree"
+        fi
+    done
     set_tree_ownership "${CFG_TARGET}" || die "cannot restore ownership"
     chmod "${CFG_TARGET_MODE}" "${CFG_TARGET}"
     restart_units || die "a unit restart failed after rollback"
@@ -534,7 +587,6 @@ do_rollback() {
 }
 
 main() {
-    local arg
     while [ $# -gt 0 ]; do
         case "$1" in
             --help | -h)
@@ -576,5 +628,12 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     set -Eeuo pipefail
+    # The executed helper has one configuration source and one fixture value:
+    # the real ones. The test hooks are honored only when this file is sourced,
+    # so a sudo invocation cannot redirect the config root or skip the root
+    # check through the environment.
+    ETC_DIR=/etc/vps/deploy
+    LOCK_DIR=/run/lock
+    FIXTURE=0
     main "$@"
 fi

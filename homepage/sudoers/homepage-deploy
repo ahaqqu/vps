@@ -1,0 +1,10 @@
+# homepage-deploy — the homepage deploy identity's entire privileged surface.
+#
+# The site tree is root-owned on disk and written only by vps-deploy. The deploy
+# identity may invoke the helper for its own app and nothing else: no raw
+# systemctl, no rsync into /srv/homepage, no shell, no path argument.
+
+Defaults:kajianq-deploy !requiretty
+
+kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy homepage
+kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy homepage --rollback

@@ -152,7 +152,7 @@ valid_absolute_path() {
     esac
     case "$1" in
         *$'\n'* | *'|'* | *' '*) return 1 ;;
-        *'/../'* | */.. | *'/./'* | *'/.' | *'//'*) return 1 ;;
+        *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.' | *'//'*) return 1 ;;
     esac
     return 0
 }
@@ -160,7 +160,7 @@ valid_absolute_path() {
 valid_relative_path() {
     case "$1" in
         /* | '' | *$'\n'* | *'|'* | *' '*) return 1 ;;
-        *'/../'* | */.. | *'/./'* | *'/.' | *'//'*) return 1 ;;
+        *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.' | *'//'*) return 1 ;;
     esac
     return 0
 }
@@ -443,9 +443,16 @@ parse_manifests() {
                     valid_mode "${f[4]}" ||
                         die "${manifest}: directory mode ${f[4]} must be the form stat -c %a prints (750, not 0750)"
                     # A directory is not a file destination, so the basename
-                    # namespace rule does not apply: a project's deploy target
-                    # is its own tree even when the app name differs from the
-                    # directory name. The path is still explicit and reviewed.
+                    # rule does not apply: a project's deploy target is its own
+                    # tree even when the app name differs from the directory
+                    # name. The full path must still carry the project name;
+                    # host/ and ops/ are the only shared namespaces.
+                    if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
+                        case "${f[1]}" in
+                            *"${project}"*) ;;
+                            *) die "${manifest}: directory ${f[1]} does not carry project ${project}; only host/ and ops/ may declare a shared directory" ;;
+                        esac
+                    fi
                     if [ -n "${seen_dest[${f[1]}]:-}" ]; then
                         die "${manifest}: destination ${f[1]} is already declared by ${seen_dest[${f[1]}]}"
                     fi

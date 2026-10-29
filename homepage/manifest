@@ -3,10 +3,9 @@
 # kajianq/manifest for the field-by-field format.
 #
 # The homepage is a static site with no process of its own. What it needs from
-# the box is an nginx server block, the box-level nginx log rotation (shared
-# with gunbatte), its root-only render env file, the deploy contract and a
-# deploy target. The content itself is deployed by vps-deploy; this manifest
-# owns the host configuration around it.
+# the box is an nginx server block, its root-only render env file, the deploy
+# contract, the deploy grant and a deploy target. The content itself is
+# deployed by vps-deploy; this manifest owns the host configuration around it.
 #
 # The nginx site is `once-render`, not `render`: the first install is HTTP-only
 # and certbot (`certbot --nginx`) edits the live file in place to add the 443
@@ -30,6 +29,10 @@ artifact|link|/etc/nginx/sites-available/homepage.conf|/etc/nginx/sites-enabled/
 
 # --- deploy contract ---------------------------------------------------------
 artifact|render|deploy.conf|/etc/vps/deploy/homepage.conf|root|root|600|deploy
+
+# --- deploy grant ------------------------------------------------------------
+# The shared deploy identity may run only the helper, only for this app.
+artifact|sudoers|sudoers/homepage-deploy|/etc/sudoers.d/homepage-deploy|root|root|440|sudoers
 
 # --- deploy target -----------------------------------------------------------
 # Live ownership is the admin login plus the deploy identity's group: content

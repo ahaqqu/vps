@@ -45,6 +45,9 @@ swap exists to prevent.
 ssh deploy@62.83.35.220 'sudo -n /usr/local/sbin/vps-deploy gunbatte'
 ```
 
+The three invocations are `vps-deploy homepage`, `vps-deploy gunbatte` and
+`vps-deploy rumaq`; each deploy identity has a grant for its own name only.
+
 What the helper does, in order:
 
 1. **Verify** `/etc/vps/deploy/<app>.conf` is a root-owned regular file (not

@@ -5,7 +5,7 @@
 # binary binds 127.0.0.1 (nginx on the same host fronts it with TLS), and all
 # mutable state (ladder.db, replays/) is created inside WorkingDirectory.
 #
-# Placeholders (__GUNBATTE_*) are rendered by the applier from
+# Placeholders are rendered by the applier from
 # /etc/gunbatte/proxy.env. The values are the host's current truth, migrated
 # from the repo's previous apply.sh.
 
