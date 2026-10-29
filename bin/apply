@@ -428,11 +428,11 @@ validate_postgres() {
         esac
         [[ "${line}" =~ ^[[:space:]]*# ]] && continue
         if ! [[ "${line}" =~ ^[[:space:]]*([a-z_][a-z0-9_.]*)[[:space:]]*=[[:space:]]*(.+)$ ]]; then
-            die "${label}: line ${lineno} is not a key = value setting: ${line}"
+            die "$(redact_values "${label}: line ${lineno} is not a key = value setting: ${line}")"
         fi
         key="${BASH_REMATCH[1]}"
         if [ -z "${known[${key}]:-}" ]; then
-            die "${label}: unknown postgres parameter ${key} (line ${lineno}); the server would ignore it"
+            die "$(redact_values "${label}: unknown postgres parameter ${key} (line ${lineno}); the server would ignore it")"
         fi
     done <"${staged}"
 }
@@ -452,59 +452,59 @@ validate_journald() {
         if [[ "${line}" =~ ^[[:space:]]*\[([A-Za-z0-9_.-]+)\][[:space:]]*$ ]]; then
             section="${BASH_REMATCH[1]}"
             [ "${section}" = "Journal" ] ||
-                die "${label}: line ${lineno}: unknown section [${section}] (journald reads [Journal])"
+                die "$(redact_values "${label}: line ${lineno}: unknown section [${section}] (journald reads [Journal])")"
             continue
         fi
         if ! [[ "${line}" =~ ^[[:space:]]*([A-Za-z][A-Za-z0-9]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
-            die "${label}: line ${lineno} is not a Key=Value setting: ${line}"
+            die "$(redact_values "${label}: line ${lineno} is not a Key=Value setting: ${line}")"
         fi
         key="${BASH_REMATCH[1]}"
         value="${BASH_REMATCH[2]}"
         [ "${section}" = "Journal" ] ||
-            die "${label}: line ${lineno}: ${key} appears before the [Journal] section"
-        [ -n "${value}" ] || die "${label}: line ${lineno}: ${key} has an empty value"
+            die "$(redact_values "${label}: line ${lineno}: ${key} appears before the [Journal] section")"
+        [ -n "${value}" ] || die "$(redact_values "${label}: line ${lineno}: ${key} has an empty value")"
         case "${key}" in
             Storage)
                 case "${value}" in
                     volatile | persistent | auto | none) ;;
-                    *) die "${label}: line ${lineno}: Storage=${value} is not volatile|persistent|auto|none" ;;
+                    *) die "$(redact_values "${label}: line ${lineno}: Storage=${value} is not volatile|persistent|auto|none")" ;;
                 esac
                 ;;
             SplitMode)
                 case "${value}" in
                     none | uid) ;;
-                    *) die "${label}: line ${lineno}: SplitMode=${value} is not none|uid" ;;
+                    *) die "$(redact_values "${label}: line ${lineno}: SplitMode=${value} is not none|uid")" ;;
                 esac
                 ;;
             Compress | Seal | ReadKMsg | Audit | ForwardToSyslog | ForwardToKMsg | ForwardToConsole | ForwardToWall)
                 case "${value}" in
                     yes | no | true | false | 1 | 0) ;;
-                    *) die "${label}: line ${lineno}: ${key}=${value} is not a boolean" ;;
+                    *) die "$(redact_values "${label}: line ${lineno}: ${key}=${value} is not a boolean")" ;;
                 esac
                 ;;
             SystemMaxUse | SystemKeepFree | SystemMaxFileSize | RuntimeMaxUse | RuntimeKeepFree | RuntimeMaxFileSize | LineMax)
                 case "${value}" in
-                    '' | *[!0-9KMGTPEkiBsm]*) die "${label}: line ${lineno}: ${key}=${value} is not a size" ;;
+                    '' | *[!0-9KMGTPEkiBsm]*) die "$(redact_values "${label}: line ${lineno}: ${key}=${value} is not a size")" ;;
                 esac
                 ;;
             SystemMaxFiles | RuntimeMaxFiles | RateLimitBurst)
                 case "${value}" in
-                    '' | *[!0-9]*) die "${label}: line ${lineno}: ${key}=${value} is not a number" ;;
+                    '' | *[!0-9]*) die "$(redact_values "${label}: line ${lineno}: ${key}=${value} is not a number")" ;;
                 esac
                 ;;
             MaxRetentionSec | MaxFileSec | SyncIntervalSec | RateLimitIntervalSec)
                 case "${value}" in
-                    '' | *[!0-9smhdw]*) die "${label}: line ${lineno}: ${key}=${value} is not a time span" ;;
+                    '' | *[!0-9smhdw]*) die "$(redact_values "${label}: line ${lineno}: ${key}=${value} is not a time span")" ;;
                 esac
                 ;;
             MaxLevelStore | MaxLevelSyslog | MaxLevelKMsg | MaxLevelConsole | MaxLevelWall)
                 case "${value}" in
                     emerg | alert | crit | err | warning | notice | info | debug | [0-7]) ;;
-                    *) die "${label}: line ${lineno}: ${key}=${value} is not a log level" ;;
+                    *) die "$(redact_values "${label}: line ${lineno}: ${key}=${value} is not a log level")" ;;
                 esac
                 ;;
             *)
-                die "${label}: line ${lineno}: unknown journald key ${key}; journald would ignore it"
+                die "$(redact_values "${label}: line ${lineno}: unknown journald key ${key}; journald would ignore it")"
                 ;;
         esac
     done <"${staged}"

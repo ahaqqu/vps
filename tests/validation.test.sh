@@ -159,6 +159,35 @@ assert_ne "${LAST_STATUS}" "0" "an invalid journald value refuses the apply"
 assert_contains "${LAST_OUTPUT}" "Storage=forever is not volatile|persistent|auto|none" "names the value rule"
 assert_nothing_installed "journald bad value"
 
+# --- D2: the postgres and journald validators redact rendered values --------
+case_dir redact-journald
+printf '[Journal]\nStorage=__KAJIANQ_SECRET__\n' >"${REPO}/kajianq/journald/kajianq-secret.conf"
+printf 'KAJIANQ_SECRET=supersecretvalue\n' >>"${ROOT}/etc/kajianq/proxy.env"
+sed -i 's/^requires|\(.*\)$/requires|\1 KAJIANQ_SECRET/' "${REPO}/kajianq/manifest"
+printf 'artifact|render|journald/kajianq-secret.conf|/etc/systemd/journald.conf.d/kajianq-secret.conf|root|root|644|journald\n' \
+    >>"${REPO}/kajianq/manifest"
+commit_repo "a render row gated by the journald validator"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "an invalid rendered journald value is refused"
+assert_contains "${LAST_OUTPUT}" "Storage=[redacted] is not volatile|persistent|auto|none" \
+    "the journald error redacts the rendered value"
+assert_not_contains "${LAST_OUTPUT}" "supersecretvalue" "the journald error never prints the value"
+assert_nothing_installed "journald redaction"
+
+case_dir redact-postgres
+printf '__KAJIANQ_SECRET__\n' >"${REPO}/kajianq/postgres/kajianq-secret.conf"
+printf 'KAJIANQ_SECRET=supersecretvalue\n' >>"${ROOT}/etc/kajianq/proxy.env"
+sed -i 's/^requires|\(.*\)$/requires|\1 KAJIANQ_SECRET/' "${REPO}/kajianq/manifest"
+printf 'artifact|render|postgres/kajianq-secret.conf|/etc/postgresql/*/main/conf.d/99-kajianq-secret.conf|root|root|644|postgres\n' \
+    >>"${REPO}/kajianq/manifest"
+commit_repo "a render row gated by the postgres validator"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "an invalid rendered postgres line is refused"
+assert_contains "${LAST_OUTPUT}" "is not a key = value setting: [redacted]" \
+    "the postgres error redacts the rendered line"
+assert_not_contains "${LAST_OUTPUT}" "supersecretvalue" "the postgres error never prints the value"
+assert_nothing_installed "postgres redaction"
+
 # --- check mode is the same gate, without the git guard ---------------------
 # The candidate is the committed tree: an uncommitted edit is not validated
 # because it is not what an apply would install (A1).
