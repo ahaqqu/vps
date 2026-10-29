@@ -66,8 +66,8 @@ repository's deploy key appended to its `authorized_keys`.
 | Repository | CI secret | Local keypair name (one per repo) | Host commands after phase 2 |
 | --- | --- | --- | --- |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | KajianQ is **not switched** in phase 2: its existing grant (`restart kajianq-api`, `start kajianq-cron`, read-only diagnostics, the legacy website rsync) is byte-identical and still live. |
-| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `sudo /usr/local/sbin/vps-deploy gunbatte`, `... --rollback`; read-only `nginx -t` / `certbot certificates` |
-| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `sudo /usr/local/sbin/vps-deploy rumaq`, `... --rollback`; read-only `nginx -t` / `certbot certificates` |
+| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `sudo /usr/local/sbin/vps-deploy gunbatte`, `... --rollback`; nothing else |
+| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `sudo /usr/local/sbin/vps-deploy rumaq`, `... --rollback`; nothing else |
 | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `sudo /usr/local/sbin/vps-deploy homepage`, `... --rollback`; the site tree only, no unit and no `/etc`. |
 
 Each repository's secret has the same name but a different keypair; revoking
@@ -90,8 +90,6 @@ sudo -n /usr/local/sbin/vps-deploy rumaq
 sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
 sudo -n /usr/local/sbin/vps-deploy homepage
 sudo -n /usr/local/sbin/vps-deploy homepage --rollback
-sudo -n /usr/sbin/nginx -t                     # read-only
-sudo -n /usr/bin/certbot certificates          # read-only
 
 # unprivileged: upload the artifact, run the shared sweep
 rsync -a app.tar.gz deploy@box:/srv/vps-incoming/<app>.tar.gz

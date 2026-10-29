@@ -9,10 +9,6 @@
 # never gets a raw systemctl or rsync grant for a host path, so it cannot
 # restart another app's unit or write /etc.
 #
-# The two read-only diagnostics on the last line exist only for the post-deploy
-# doctor sweep (docs/DEPLOY.md): `nginx -t` validates and `certbot certificates`
-# lists. Neither changes state.
-#
 # Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
 # is the classic privilege-escalation footgun. What this grant does NOT give
 # the deploy identity: a root shell, daemon-reload, unit-file edits, any other
@@ -22,4 +18,3 @@ Defaults:kajianq-deploy !requiretty
 
 kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte
 kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte --rollback
-kajianq-deploy ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/certbot certificates

@@ -175,6 +175,15 @@ assert_contains "${LAST_OUTPUT}" "group/other must not be able to write" "the re
 assert_no_file "${TARGET}" "nothing was swapped"
 chmod 600 "${ETC}/demo.conf"
 
+# --- 2b. a target under /etc is refused before any write ------------------
+write_config
+sed -i 's|^target_dir=.*|target_dir=/etc/demo|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a target under /etc is refused"
+assert_contains "${LAST_OUTPUT}" "unsafe path" "the refusal names the unsafe path"
+assert_no_file "${TARGET}" "nothing was swapped"
+write_config
+
 # --- 3. an artifact owned by another user is refused ----------------------
 if [ "$(id -u)" -ne 0 ]; then
     write_config "root"

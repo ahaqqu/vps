@@ -15,7 +15,7 @@ deploy identity's grant, the ingest-url repair helper, and the directories.
 | `systemd/rumaq-scraper-agent.service` | `/etc/systemd/system/rumaq-scraper-agent.service` | Idle poller; restarted by vps-deploy |
 | `bin/rumaq-scraper-ingest-url` | `/usr/local/sbin/rumaq-scraper-ingest-url` | Root-only repair from `render.env` |
 | `deploy.conf` | `/etc/vps/deploy/rumaq.conf` (0600) | Swap code, preserve `browsers/`, run self-check |
-| `sudoers/rumaq-scraper-deploy` | `/etc/sudoers.d/rumaq-scraper-deploy` | `vps-deploy rumaq` + read-only diagnostics |
+| `sudoers/rumaq-scraper-deploy` | `/etc/sudoers.d/rumaq-scraper-deploy` | `vps-deploy rumaq` only |
 | `env/*.example` | never installed | Templates for `/etc/rumaq-scraper/{env,render.env}` |
 
 ## State and browsers

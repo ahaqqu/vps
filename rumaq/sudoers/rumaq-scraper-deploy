@@ -17,12 +17,9 @@
 # until then an operator re-runs the nightly or repairs the URL in a root
 # session.
 #
-# The last line is read-only diagnostics for the post-deploy doctor sweep
-# (`nginx -t` validates, `certbot certificates` lists); neither changes state.
 # Exact commands, absolute paths, no wildcards.
 
 Defaults:kajianq-deploy !requiretty
 
 kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy rumaq
 kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy rumaq --rollback
-kajianq-deploy ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/bin/certbot certificates

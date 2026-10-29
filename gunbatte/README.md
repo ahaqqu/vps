@@ -13,7 +13,7 @@ deploy artifact; `ladder.db` and `replays/` are state.
 | `systemd/gunbatte.service` | `/etc/systemd/system/gunbatte.service` (rendered) | Binds `127.0.0.1:__GUNBATTE_PORT__`, systemd-sandboxed |
 | `nginx/gunbatte.conf` | `/etc/nginx/sites-available/gunbatte.conf` (once) | HTTP-only; certbot adds TLS in place |
 | `nginx/reconcile-limits.sh` | `/usr/local/sbin/gunbatte-nginx-reconcile` | Root-only, add-only reconcile of an installed site |
-| `sudoers/gunbatte-deploy` | `/etc/sudoers.d/gunbatte-deploy` | `vps-deploy gunbatte` + read-only diagnostics |
+| `sudoers/gunbatte-deploy` | `/etc/sudoers.d/gunbatte-deploy` | `vps-deploy gunbatte` only |
 | `deploy.conf` | `/etc/vps/deploy/gunbatte.conf` (rendered, 0600) | Service, health `/ladder`, state preserved |
 | `env/proxy.env.example` | never installed | Template for `/etc/gunbatte/proxy.env` |
 
