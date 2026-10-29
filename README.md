@@ -1,1 +1,137 @@
-# vps
+# vps — every host configuration file, changed only by pull request
+
+This repository is the single home for the VPS's configuration: each project's
+reverse-proxy site, systemd units and timers, log rotation, database posture,
+privilege grants and environment templates. One directory per project, plus
+`host/` for files more than one project depends on.
+
+A root-owned applier on the box fetches this repository's protected branch on a
+timer, validates what it finds, and installs it as one transaction. **A merged
+pull request is the deploy.** After the one-time bootstrap there is no `sudo`
+step between an approved change and the live host, and there is no second writer.
+
+## Status — phase 1, not yet switched over
+
+- KajianQ's host configuration has been migrated here (byte-identical, see
+  `kajianq/README.md`). Nothing else has moved yet.
+- **The applier is not installed on production.** The owner runs
+  `runbook/BOOTSTRAP.md` once, deliberately, when ready. Until then nothing in
+  this repository touches the box.
+- KajianQ's `provision/vps/` path is **frozen**, not retired: it is still the
+  deploy's drift baseline. The switchover retires it and removes the second
+  writer (KajianQ ADR-0065, phase 2).
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `kajianq/` | KajianQ's host configuration: `manifest`, nginx site, units and timers, logrotate, Postgres posture, journald retention, the deploy grant, the backup start marker, and `env/*.example` templates |
+| `host/` | Configuration shared by more than one project (empty in phase 1) |
+| `bin/apply` | The applier: guard → render → validate → plan → install (transaction) or `--dry-run` / `--check` / `--rollback` / `--status` |
+| `bin/bootstrap` | The one-time sudo step that installs the applier and arms the timer |
+| `bin/plan` | Renders a checkout with example values and prints a plan/diff — what CI posts on a pull request |
+| `bin/check-secrets` | Fails when a secret-shaped file or value is committed |
+| `systemd/` | The applier's unit and timer templates |
+| `tests/` | The applier's fixture-driven test suite and the nginx container gate |
+| `runbook/BOOTSTRAP.md` | The owner's one-time runbook, including the rollback drill |
+| `CODEOWNERS` | Review routing — see "Security boundary" below |
+
+Each project's `manifest` is its entire contract: which file goes where, with
+which owner/group/mode, how placeholders render, and which validator gates it.
+The applier reads no other list, so the set a reviewer sees is the set installed.
+
+## How a change reaches the box
+
+1. Open a branch and change the file (and its manifest row if the destination,
+   ownership or mode changes).
+2. CI validates: shellcheck, the applier test suite, `nginx -t` on the rendered
+   site in a container, real `systemd-analyze`/`visudo`/`logrotate` on the real
+   files, a secret scan, and a rendered plan/diff posted on the pull request.
+3. Review, with the route in `CODEOWNERS` that owns the touched directory.
+4. Merge to the protected branch.
+5. The applier's timer fetches the branch within its interval, re-renders,
+   re-validates, and installs the difference as one transaction. An unchanged
+   repository is a no-op pass.
+
+## What the applier guarantees
+
+- **Refuses anything not merged onto the protected branch.** It requires a clean
+  checkout on `main`, fetches, and refuses a local commit that `origin/main`
+  does not have. A checkout that is merely behind is fast-forwarded; a diverged
+  one is refused, never merged. A dirty tree is refused before any write.
+- **Renders from root-only env files.** Placeholders are substituted from files
+  such as `/etc/kajianq/proxy.env` (root-owned, mode 0600). A token with no value
+  is a refusal, never an installed config with `__TOKEN__` in it. Values never
+  reach the journal — only file paths and actions are logged.
+- **Validates before installing.** Every candidate is rendered and validated
+  first: `nginx -t` on the rendered site, `systemd-analyze verify` on the units
+  (parse warnings promoted to failures), `logrotate --debug`, `visudo -cf`,
+  `bash -n` plus shellcheck. A single failure refuses the whole transaction,
+  including the artifacts that passed.
+- **Installs atomically and rolls back.** Changed files are journaled with their
+  previous bytes before replacement, every write is a same-directory temp file
+  plus a rename, and any failure during install or the service reload restores
+  everything and records the transaction as rolled back. A transaction left
+  `applying` by a crash is rolled back by the next pass before it applies
+  anything.
+- **Restarts nothing unchanged.** A timer pass over an unchanged tree writes no
+  file, creates no transaction and reloads no service. Only a changed path
+  triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald
+  restart its config needs.
+
+The evidence is in `/var/lib/vps/` on the box: one directory per transaction
+with its journal and previous state, an `applied` record naming the commit, and
+`last_pass` for no-op passes. `vps-apply --status` prints it.
+
+## Security boundary — read this before granting anyone write access
+
+Merge rights to this repository equal control of the box's web tier: the applier
+runs as root and installs whatever the protected branch says, including the
+sudoers grant and the units. Review is the load-bearing control; validation and
+rollback bound accidents, not a malicious merge.
+
+- `CODEOWNERS` routes each directory to its reviewer (KajianQ's configuration
+  to the KajianQ maintainer, shared files and the applier to the host owner).
+  One maintainer holds every route today.
+- The repository is private, and the deploy key on the box is **read-only**.
+- **Branch protection is required and is not currently available**: GitHub
+  refuses protection/rulesets for a private repository on the account's current
+  plan (`Upgrade to GitHub Pro`). Until that changes (upgrade, or make the
+  repository public), the protection claim in the decision record is not
+  machine-enforced: only the owner can push, and the owner must never push to
+  `main` directly. The applier still refuses a checkout that is not on `main`,
+  but it cannot prove a commit was reviewed. This is a known, reported gap —
+  enable protection before adding a second writer.
+
+## Secrets
+
+Never commit one. The box's real values live in root-only files outside this
+repository:
+
+| File | What it holds |
+| --- | --- |
+| `/etc/kajianq/proxy.env` | domain, TLS certificate/key paths, API upstream the site render needs |
+| `/etc/kajianq/api.env` | provider keys, database URL, admin credential |
+| `/etc/kajianq/backup.env` | restic repository and password file, database URL |
+| `/etc/kajianq/deploy.env` | the deploying machine's ssh target (not on the box) |
+| `/etc/vps/deploy.key` | the read-only deploy key the applier fetches with |
+
+`kajianq/env/*.example` are templates with placeholder values only. CI runs
+`bin/check-secrets`, which fails on private keys, known token prefixes,
+credentialed database URLs, JWTs and secret-shaped filenames.
+
+## CI gates
+
+| Gate | What it proves |
+| --- | --- |
+| `shellcheck` | every shell script in the repository parses and passes lint |
+| `applier-tests` | the guard, render, validation, transaction, rollback, recovery, secret and plan invariants on a fixture tree |
+| `config` | the real units pass `systemd-analyze`, the real grant passes `visudo -cf`, the real logrotate files parse, the rendered site passes `nginx -t` in a container (with a failing negative control), and no secret is committed |
+| `plan` (pull requests) | the rendered diff and artifact add/remove summary posted on the PR |
+
+## Bootstrap and rollback
+
+`runbook/BOOTSTRAP.md` is written to be followed literally, once: deploy key,
+pinned host key, clone, bootstrap, verification, rollback drill. The drill is
+`vps-apply --rollback` (stop the timer first), verify the previous state, then
+`vps-apply` again and restart the timer.

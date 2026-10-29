@@ -54,8 +54,13 @@ assert_contains "${LAST_OUTPUT}" "secret-shaped filename" "names the filename fi
 
 # 2. a private key header
 case_dir privatekey
-printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n' \
-    >"${REPO}/notes.txt"
+# The fixture is assembled at run time: a committed literal would make this
+# repository's own secret scan red, which is the gate doing its job.
+{
+    printf '%s%s\n' '-----BEGIN ' 'OPENSSH PRIVATE KEY-----'
+    printf 'AAAA\n'
+    printf '%s%s\n' '-----END ' 'OPENSSH PRIVATE KEY-----'
+} >"${REPO}/notes.txt"
 git -C "${REPO}" add -A
 run_tool "${REPO}/bin/check-secrets" "${REPO}"
 assert_ne "${LAST_STATUS}" "0" "a private key header is refused"
@@ -63,7 +68,7 @@ assert_contains "${LAST_OUTPUT}" "private key" "names the private-key finding"
 
 # 3. a token with a known prefix
 case_dir token
-printf 'token: ghp_abcdefghijklmnopqrstuvwxyz0123456789\n' >"${REPO}/notes.txt"
+printf 'token: %s%s\n' 'ghp_' 'abcdefghijklmnopqrstuvwxyz0123456789' >"${REPO}/notes.txt"
 git -C "${REPO}" add -A
 run_tool "${REPO}/bin/check-secrets" "${REPO}"
 assert_ne "${LAST_STATUS}" "0" "a GitHub token is refused"
@@ -71,7 +76,7 @@ assert_contains "${LAST_OUTPUT}" "GitHub token" "names the token finding"
 
 # 4. a credentialed database URL
 case_dir urlcred
-printf 'DATABASE_URL=postgres://kajianq:realsecret@db.internal:5432/kajianq\n' >"${REPO}/notes.txt"
+printf 'DATABASE_URL=postgres://kajianq:%s%s\n' 'realsecret' '@db.internal:5432/kajianq' >"${REPO}/notes.txt"
 git -C "${REPO}" add -A
 run_tool "${REPO}/bin/check-secrets" "${REPO}"
 assert_ne "${LAST_STATUS}" "0" "a credentialed database URL is refused"
@@ -79,7 +84,7 @@ assert_contains "${LAST_OUTPUT}" "credentialed database URL" "names the URL find
 
 # 5. a JWT
 case_dir jwt
-printf 'AUTH=%s\n' "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop" >"${REPO}/notes.txt"
+printf 'AUTH=%s.%s.%s\n' 'eyJhbGciOiJIUzI1NiJ9' 'eyJzdWIiOiIxMjM0NTY3ODkwIn0' 'abcdefghijklmnop' >"${REPO}/notes.txt"
 git -C "${REPO}" add -A
 run_tool "${REPO}/bin/check-secrets" "${REPO}"
 assert_ne "${LAST_STATUS}" "0" "a JWT is refused"

@@ -1,0 +1,34 @@
+# CODEOWNERS — who must review what.
+#
+# Merge rights to this repository equal control of the box's web tier: a merged
+# change is applied by a root applier within its timer interval. These routes
+# are therefore the security boundary, not a formality.
+#
+# The repository has one maintainer today, so every route names the same handle.
+# The per-directory split is what changes the day a second maintainer (or a
+# team) takes one of these routes: replace the handle on that line and turn on
+# required review for the protected branch. Until then, the split records the
+# responsibility each directory carries.
+
+# KajianQ's host configuration: reviewed by the KajianQ maintainer. A change
+# here must not reach another project's files; the applier's basename rule is
+# the mechanical half of that, this route the human half.
+/kajianq/ @ahaqqu
+
+# Shared host files: only the host owner reviews these, because they are the
+# one namespace a project manifest may write into without carrying its name.
+/host/ @ahaqqu
+
+# The applier and the unit that runs it as root: host owner.
+/bin/ @ahaqqu
+/systemd/ @ahaqqu
+
+# CI that gates the above, and the tests that prove it: host owner.
+/.github/ @ahaqqu
+/tests/ @ahaqqu
+
+# The one-time runbook: host owner.
+/runbook/ @ahaqqu
+
+# Everything else (README, CODEOWNERS itself) — host owner.
+* @ahaqqu

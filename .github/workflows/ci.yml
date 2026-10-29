@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck if missing
+        run: |
+          command -v shellcheck || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq shellcheck
+          }
+      - name: Lint every shell script
+        run: |
+          shellcheck -x \
+            bin/apply bin/bootstrap bin/plan bin/check-secrets bin/vps-apply bin/lib.sh \
+            tests/*.sh \
+            kajianq/backup/kajianq-backup-pending.sh
+
+  applier-tests:
+    name: applier tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the applier suite against fixture trees
+        run: bash tests/run.sh
+
+  config:
+    name: config validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install logrotate if missing
+        run: |
+          command -v logrotate || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq logrotate
+          }
+      - name: systemd units parse (and no warning is a parse error)
+        run: |
+          set -eu
+          status=0
+          for unit in kajianq/systemd/*.service kajianq/systemd/*.timer \
+                      systemd/vps-apply.service systemd/vps-apply.timer; do
+            out="$(systemd-analyze verify "$unit" 2>&1 || true)"
+            if printf '%s' "$out" |
+              grep -qiE 'failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'; then
+              printf '::error file=%s::%s\n' "$unit" "$out"
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: sudoers grant parses
+        run: visudo -cf kajianq/sudoers/kajianq-deploy
+      - name: logrotate files parse
+        run: |
+          for conf in kajianq/logrotate/*; do
+            logrotate --debug "$conf"
+          done
+      - name: nginx site renders and `nginx -t` accepts it (container)
+        run: bash tests/nginx-container.sh
+      - name: no secret-shaped file or value is committed
+        run: bin/check-secrets
+
+  plan:
+    name: plan / diff
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: head
+      - uses: actions/checkout@v4
+        with:
+          path: base
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Render the plan
+        run: |
+          set -eu
+          head/bin/plan --repo head --base base --format markdown > plan.md
+          cat plan.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post or update the plan comment
+        # Cosmetic: the gate is the render above. A comment permission problem
+        # must not turn a valid plan red.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          { echo '<!-- vps-plan -->'; cat plan.md; } > comment.md
+          id="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- vps-plan -->")) | .id' | head -1 || true)"
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@comment.md >/dev/null
+          else
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -F body=@comment.md >/dev/null
+          fi
