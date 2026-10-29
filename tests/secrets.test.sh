@@ -21,7 +21,7 @@ case_dir() {
     REPO="${SANDBOX}/repo"
     mkdir -p "${REPO}"
     cp -a "${REPO_UNDER_TEST}/bin" "${REPO_UNDER_TEST}/kajianq" \
-        "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/systemd" "${REPO}/"
+        "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/vps" "${REPO}/"
     git -C "${REPO}" init -q -b main
     git -C "${REPO}" add -A
     git -C "${REPO}" -c user.name=test -c user.email=test@example.org commit -qm fixture

@@ -47,7 +47,7 @@ assert_manifest_refused "cross-project destination" "does not carry project kaji
 # 2. the same destination declared by two projects
 case_dir duplicate
 mkdir -p "${REPO}/host"
-printf 'artifact|config|README.md|/etc/systemd/system/kajianq-api.service|root|root|644|none\n' \
+printf 'artifact|config|README.md|/etc/systemd/system/kajianq-api.service|root|root|644|systemd\n' \
     >>"${REPO}/host/manifest"
 commit_repo "duplicate destination"
 run_apply
@@ -95,7 +95,7 @@ case_dir missing-source
 sed -i 's|systemd/kajianq-api.service|systemd/kajianq-api-missing.service|' "${REPO}/kajianq/manifest"
 commit_repo "missing source"
 run_apply
-assert_manifest_refused "missing source" "does not exist under"
+assert_manifest_refused "missing source" "is not a tracked regular file"
 
 # 9. a project without the README that explains what it owns
 case_dir no-readme

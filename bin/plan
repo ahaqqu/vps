@@ -6,8 +6,18 @@
 # land on the box — not a diff of a template with placeholders in it — and sees
 # artifacts added or removed by a manifest change, not just files edited.
 #
+# Sources are read from each checkout's committed tree, never from its working
+# directory, so the plan shows bytes the applier could install.
+#
+# With `--root <dir>` the plan also classifies each destination the way the
+# applier will: create, modify, unchanged, skip or refuse (a symlink where a
+# regular file is declared, and vice versa), and lists the destinations the
+# applied set records that this manifest no longer declares. The CI plan has no
+# box to inspect, so it prints the glob and a note instead of pretending to know
+# the target state.
+#
 # Usage:
-#   bin/plan [--repo <dir>] [--base <dir>] [--format markdown|text]
+#   bin/plan [--repo <dir>] [--base <dir>] [--root <target-root>] [--format markdown|text]
 #
 # Rendering uses each project's committed `env_example` file, so no root-only
 # value is needed and nothing here can read a real env file. A placeholder the
@@ -22,12 +32,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BASE=""
 FORMAT="markdown"
+TARGET_ROOT=""
 
 # shellcheck source=bin/lib.sh
 . "${SCRIPT_DIR}/lib.sh"
 
 usage() {
-    sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -39,6 +50,10 @@ while [ $# -gt 0 ]; do
             ;;
         --base)
             BASE="${2:?--base needs a directory}"
+            shift 2
+            ;;
+        --root)
+            TARGET_ROOT="${2:?--root needs a directory}"
             shift 2
             ;;
         --format)
@@ -61,6 +76,12 @@ if [ -n "${BASE}" ]; then
     [ -d "${BASE}" ] || die "${BASE} is not a directory"
     BASE="$(cd "${BASE}" && pwd)"
 fi
+FIXTURE=1
+if [ -n "${TARGET_ROOT}" ]; then
+    [ -d "${TARGET_ROOT}" ] || die "${TARGET_ROOT} is not a directory"
+    TARGET_ROOT="$(cd "${TARGET_ROOT}" && pwd)"
+    [ "${TARGET_ROOT}" = "/" ] && FIXTURE=0
+fi
 case "${FORMAT}" in
     markdown | text) ;;
     *) die "--format must be markdown or text, not ${FORMAT}" ;;
@@ -69,27 +90,26 @@ esac
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/vps-plan.XXXXXX")"
 trap 'rm -rf "${WORK}"' EXIT
 
-# render_tree <repo> <outdir>
+# render_tree <repo> <rev> <outdir>
 #
-# Writes <outdir>/manifest (one `project|kind|destination|file-or-target` line
-# per artifact) and <outdir>/files/<n> for the rendered bytes. Runs in a
+# Writes <outdir>/manifest (one `project|kind|destination|ref|owner|group|mode`
+# line per artifact) and <outdir>/files/<n> for the rendered bytes. Runs in a
 # subshell so two checkouts' env values never mix.
 render_tree() {
-    local repo="$1" out="$2" project i kind dst staged file name
+    local repo="$1" rev="$2" out="$3" project i kind dst staged file env_tmp
     mkdir -p "${out}/files"
     : >"${out}/manifest"
-    if [ -z "$(manifest_files "${repo}")" ]; then
+    if [ -z "$(manifest_files "${repo}" "${rev}")" ]; then
         return 0
     fi
     (
-        parse_manifests "${repo}"
+        parse_manifests "${repo}" "${rev}"
         for project in "${MANIFEST_PROJECTS[@]}"; do
             if [ -n "${ENV_EXAMPLE[${project}]:-}" ]; then
-                name="${PROJECT_DIR[${project}]}/${ENV_EXAMPLE[${project}]}"
-                [ -f "${name}" ] ||
-                    die "${project}: env_example ${ENV_EXAMPLE[${project}]} does not exist"
+                env_tmp="${out}/env-${project}"
+                materialize_source "${repo}" "${rev}" "${project}" "${ENV_EXAMPLE[${project}]}" "${env_tmp}"
                 # shellcheck disable=SC1090
-                . "${name}"
+                . "${env_tmp}"
             elif [ -n "${ENV_FILE[${project}]:-}" ]; then
                 die "${project}: renders placeholders but declares no env_example, so no plan can be rendered"
             fi
@@ -99,36 +119,47 @@ render_tree() {
                 kind="${ART_KIND[i]}"
                 dst="${ART_DST[i]}"
                 if [ "${kind}" = "link" ]; then
-                    printf '%s|link|%s|%s\n' "${project}" "${dst}" "${ART_SRC[i]}" >>"${out}/manifest"
+                    printf '%s|%s|%s|%s|%s|%s|%s\n' "${project}" "${kind}" "${dst}" "${ART_SRC[i]}" \
+                        "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" >>"${out}/manifest"
                     continue
                 fi
                 file="files/${i}"
                 staged="${out}/${file}"
+                materialize_source "${repo}" "${rev}" "${project}" "${ART_SRC[i]}" "${out}/source-${i}"
                 case "${kind}" in
-                    render) render_file "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" "${project}" ;;
-                    config | sudoers) cp -- "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" ;;
+                    render) render_file "${out}/source-${i}" "${staged}" "${project}" ;;
+                    config | sudoers) cp -- "${out}/source-${i}" "${staged}" ;;
                 esac
-                printf '%s|file|%s|%s\n' "${project}" "${dst}" "${file}" >>"${out}/manifest"
+                printf '%s|%s|%s|%s|%s|%s|%s\n' "${project}" "${kind}" "${dst}" "${file}" \
+                    "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" >>"${out}/manifest"
             done
         done
     )
 }
 
-render_tree "${REPO}" "${WORK}/head"
+HEAD_REV="$(git -C "${REPO}" rev-parse HEAD 2>/dev/null)" ||
+    die "${REPO} is not a git checkout; the plan renders the committed tree"
+render_tree "${REPO}" "${HEAD_REV}" "${WORK}/head"
 if [ -n "${BASE}" ]; then
-    render_tree "${BASE}" "${WORK}/base"
+    BASE_REV="$(git -C "${BASE}" rev-parse HEAD 2>/dev/null)" ||
+        die "${BASE} is not a git checkout; the plan renders the committed tree"
+    render_tree "${BASE}" "${BASE_REV}" "${WORK}/base"
 fi
 
-declare -A H_KIND=() H_REF=() B_KIND=() B_REF=()
+declare -A H_KIND=() H_REF=() H_OWNER=() H_GROUP=() H_MODE=()
+declare -A B_KIND=() B_REF=()
 declare -A PROJECT_OF=()
-while IFS='|' read -r project kind dst ref; do
+while IFS='|' read -r project kind dst ref owner group mode; do
     [ -n "${dst}" ] || continue
     H_KIND[${dst}]="${kind}"
     H_REF[${dst}]="${ref}"
+    H_OWNER[${dst}]="${owner}"
+    H_GROUP[${dst}]="${group}"
+    H_MODE[${dst}]="${mode}"
     PROJECT_OF[${dst}]="${project}"
 done <"${WORK}/head/manifest"
 if [ -n "${BASE}" ]; then
-    while IFS='|' read -r project kind dst ref; do
+    while IFS='|' read -r project kind dst ref _owner _group _mode; do
         [ -n "${dst}" ] || continue
         B_KIND[${dst}]="${kind}"
         B_REF[${dst}]="${ref}"
@@ -175,6 +206,69 @@ action_for() {
     fi
 }
 
+# --- target classification (only with --root) --------------------------------
+# decide_target <dst> — resolve the destination against the target root and ask
+# the same classifier the applier uses. Prints create|modify|unchanged|skip or
+# `refuse:<reason>`.
+declare -A H_RESOLVED=()
+declare -A WOULD=()
+declare -a STALE_RESOLVED=()
+
+decide_target() {
+    local dst="$1" kind="${H_KIND[${dst}]}" resolved staged action
+    if [ "${kind}" = "link" ]; then
+        resolved="${TARGET_ROOT}${dst}"
+    else
+        if ! resolved="$(resolve_destination "${TARGET_ROOT}" "${dst}" 2>"${WORK}/resolve.err")"; then
+            if [ -s "${WORK}/resolve.err" ]; then
+                cat "${WORK}/resolve.err" >&2
+                printf 'refuse:%s\n' "$(tail -1 "${WORK}/resolve.err")"
+            else
+                printf 'skip\n'
+            fi
+            return 0
+        fi
+    fi
+    H_RESOLVED[${dst}]="${resolved}"
+    if [ "${kind}" = "link" ]; then
+        staged="${H_REF[${dst}]}"
+    else
+        staged="${WORK}/head/${H_REF[${dst}]}"
+    fi
+    action="$(decide_action "${kind}" "${staged}" "${resolved}" "${H_MODE[${dst}]}" \
+        "${H_OWNER[${dst}]}" "${H_GROUP[${dst}]}" "${FIXTURE}")"
+    printf '%s\n' "${action}"
+}
+
+if [ -n "${TARGET_ROOT}" ]; then
+    for dst in "${DESTS[@]}"; do
+        [ -n "${H_KIND[${dst}]+x}" ] || continue
+        printf '%s|%s\n' "${dst}" "$(decide_target "${dst}")" >>"${WORK}/targets"
+    done
+    while IFS='|' read -r dst action; do
+        WOULD[${dst}]="${action}"
+    done <"${WORK}/targets"
+    # Destinations the applied set records but this manifest no longer names
+    # are removals, exactly as the applier's applied-set diff will perform them.
+    if [ -f "${TARGET_ROOT}/var/lib/vps/applied.tsv" ]; then
+        declare -A DECLARED_RESOLVED=()
+        for dst in "${!H_RESOLVED[@]}"; do
+            DECLARED_RESOLVED["${H_RESOLVED[${dst}]}"]=1
+        done
+        while IFS='|' read -r project kind declared resolved hash; do
+            [ -n "${kind}" ] || continue
+            case "${kind}" in
+                file | link)
+                    if [ -z "${DECLARED_RESOLVED[${resolved}]:-}" ]; then
+                        STALE_RESOLVED+=("${resolved}")
+                    fi
+                    ;;
+            esac
+        done <"${TARGET_ROOT}/var/lib/vps/applied.tsv"
+    fi
+fi
+
+# --- rendering ---------------------------------------------------------------
 changed=0
 for dst in "${DESTS[@]}"; do
     action="$(action_for "${dst}")"
@@ -182,24 +276,75 @@ for dst in "${DESTS[@]}"; do
     printf '%s|%s|%s|%s\n' "${action}" "${PROJECT_OF[${dst}]:-?}" "${dst}" "${H_KIND[${dst}]:-${B_KIND[${dst}]}}" >>"${WORK}/summary"
 done
 
+# fence_for <file> — a fence longer than the longest backtick run in <file>, so
+# file content cannot close the block and render its remaining lines as plan
+# markdown (review evidence must not be forgeable by a config line).
+fence_for() {
+    local file="$1" longest n
+    longest="$(awk '{ run = 0; for (i = 1; i <= length($0); i++) { if (substr($0, i, 1) == "`") { run++; if (run > max) max = run } else { run = 0 } } } END { print max + 0 }' "${file}")"
+    n=$((longest + 1))
+    [ "${n}" -ge 3 ] || n=3
+    printf '%*s\n' "${n}" '' | tr ' ' '`'
+}
+
+print_fence_open() {
+    local file="$1" info="${2:-}"
+    local fence
+    fence="$(fence_for "${file}")"
+    printf '%s%s\n' "${fence}" "${info}"
+}
+
 printf '## VPS configuration plan\n\n'
 if [ -n "${BASE}" ]; then
     printf 'Rendered with the committed example values; `%s` → `%s`.\n\n' \
         "$(basename "${BASE}")" "$(basename "${REPO}")"
 fi
+if [ -n "${TARGET_ROOT}" ]; then
+    printf 'Target classification against `%s` uses the applier'"'"'s own install classifier.\n\n' "${TARGET_ROOT}"
+else
+    printf 'Postgres destinations resolve on the box; this plan has no target tree, so it shows the glob and the rendered change only.\n\n'
+fi
 if [ "${FORMAT}" = "markdown" ]; then
-    printf '| Action | Project | Destination | Kind |\n'
-    printf '| --- | --- | --- | --- |\n'
+    if [ -n "${TARGET_ROOT}" ]; then
+        printf '| Action | Project | Destination | Kind | Would |\n'
+        printf '| --- | --- | --- | --- | --- |\n'
+    else
+        printf '| Action | Project | Destination | Kind |\n'
+        printf '| --- | --- | --- | --- |\n'
+    fi
 fi
 while IFS='|' read -r action project dst kind; do
     if [ "${FORMAT}" = "markdown" ]; then
-        printf '| %s | %s | `%s` | %s |\n' "${action}" "${project}" "${dst}" "${kind}"
+        if [ -n "${TARGET_ROOT}" ]; then
+            would="${WOULD[${dst}]:-}"
+            case "${would}" in
+                refuse:*) would="refuse — ${would#refuse:}" ;;
+            esac
+            printf '| %s | %s | `%s` | %s | %s |\n' "${action}" "${project}" "${dst}" "${kind}" "${would:-not declared}"
+        else
+            printf '| %s | %s | `%s` | %s |\n' "${action}" "${project}" "${dst}" "${kind}"
+        fi
     else
-        printf '%-10s %-10s %s (%s)\n' "${action}" "${project}" "${dst}" "${kind}"
+        if [ -n "${TARGET_ROOT}" ]; then
+            would="${WOULD[${dst}]:-}"
+            case "${would}" in
+                refuse:*) would="refuse — ${would#refuse:}" ;;
+            esac
+            printf '%-10s %-10s %s (%s) → %s\n' "${action}" "${project}" "${dst}" "${kind}" "${would:-not declared}"
+        else
+            printf '%-10s %-10s %s (%s)\n' "${action}" "${project}" "${dst}" "${kind}"
+        fi
     fi
 done <"${WORK}/summary"
+for stale in "${STALE_RESOLVED[@]}"; do
+    if [ "${FORMAT}" = "markdown" ]; then
+        printf '| removed | - | `%s` | installed | remove |\n' "${stale}"
+    else
+        printf '%-10s %-10s %s (installed) → remove\n' "removed" "-" "${stale}"
+    fi
+done
 
-if [ "${changed}" -eq 0 ]; then
+if [ "${changed}" -eq 0 ] && [ "${#STALE_RESOLVED[@]}" -eq 0 ]; then
     printf '\nNo rendered changes.\n'
     exit 0
 fi
@@ -211,9 +356,10 @@ if [ -z "${BASE}" ]; then
         if [ "${H_KIND[${dst}]}" = "link" ]; then
             printf 'symlink → `%s`\n\n' "${H_REF[${dst}]}"
         else
-            printf '```\n'
+            print_fence_open "${WORK}/head/${H_REF[${dst}]}"
             cat "${WORK}/head/${H_REF[${dst}]}"
-            printf '```\n\n'
+            fence="$(fence_for "${WORK}/head/${H_REF[${dst}]}")"
+            printf '%s\n\n' "${fence}"
         fi
     done
     exit 0
@@ -224,16 +370,22 @@ for dst in "${DESTS[@]}"; do
     action="$(action_for "${dst}")"
     [ "${action}" = "unchanged" ] || case "${action}" in
         added)
-            printf '### `%s` (added)\n\n```diff\n' "${dst}"
+            printf '### `%s` (added)\n\n' "${dst}"
             diff -u --label "/dev/null" --label "head:${dst}" /dev/null \
-                "${WORK}/head/${H_REF[${dst}]}" || true
-            printf '```\n\n'
+                "${WORK}/head/${H_REF[${dst}]}" >"${WORK}/diff" || true
+            print_fence_open "${WORK}/diff" "diff"
+            cat "${WORK}/diff"
+            fence="$(fence_for "${WORK}/diff")"
+            printf '%s\n\n' "${fence}"
             ;;
         removed)
-            printf '### `%s` (removed)\n\n```diff\n' "${dst}"
+            printf '### `%s` (removed)\n\n' "${dst}"
             diff -u --label "base:${dst}" --label "/dev/null" \
-                "${WORK}/base/${B_REF[${dst}]}" /dev/null || true
-            printf '```\n\n'
+                "${WORK}/base/${B_REF[${dst}]}" /dev/null >"${WORK}/diff" || true
+            print_fence_open "${WORK}/diff" "diff"
+            cat "${WORK}/diff"
+            fence="$(fence_for "${WORK}/diff")"
+            printf '%s\n\n' "${fence}"
             ;;
         modified)
             if [ "${H_KIND[${dst}]}" = "link" ]; then
@@ -241,10 +393,13 @@ for dst in "${DESTS[@]}"; do
                     "${dst}" "${B_REF[${dst}]}" "${H_REF[${dst}]}"
                 continue
             fi
-            printf '### `%s` (modified)\n\n```diff\n' "${dst}"
+            printf '### `%s` (modified)\n\n' "${dst}"
             diff -u --label "base:${dst}" --label "head:${dst}" \
-                "${WORK}/base/${B_REF[${dst}]}" "${WORK}/head/${H_REF[${dst}]}" || true
-            printf '```\n\n'
+                "${WORK}/base/${B_REF[${dst}]}" "${WORK}/head/${H_REF[${dst}]}" >"${WORK}/diff" || true
+            print_fence_open "${WORK}/diff" "diff"
+            cat "${WORK}/diff"
+            fence="$(fence_for "${WORK}/diff")"
+            printf '%s\n\n' "${fence}"
             ;;
     esac
 done

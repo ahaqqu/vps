@@ -7,13 +7,39 @@
 # table per project, parsed by this one function, is what makes "a project's
 # change cannot install something somewhere else" checkable rather than a
 # convention — and bin/plan shows a reviewer the same table the applier reads.
+#
+# Every input here is read from a verified commit, never from the working tree:
+# manifests are enumerated with `git ls-tree`, source bytes with `git cat-file`,
+# and a symlink or gitlink blob is refused. A file that is not tracked at that
+# commit cannot be installed, however it appears in the checkout.
 
 # shellcheck shell=bash
 
 VPS_PROTECTED_BRANCH="${VPS_PROTECTED_BRANCH:-main}"
+# The forge slug the branch-protection probe and the runbook name.
+VPS_REPO_SLUG="${VPS_REPO_SLUG:-ahaqqu/vps}"
 # Read by bin/apply and bin/bootstrap.
 # shellcheck disable=SC2034
 VPS_STATE_DIR_NAME="var/lib/vps"
+
+# The systemd parse-defect patterns. bin/apply promotes them to failures and
+# tests/verify-units.sh judges the same class in CI; defining the list once is
+# what keeps the two gates from drifting apart.
+SYSTEMD_DEFECT_RE='failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'
+# Unit dependencies that legitimately do not exist yet when a candidate is
+# validated before its transaction is installed. Anything else is a real typo.
+SYSTEMD_UNIT_ALLOWLIST="postgresql.service"
+# Executables that live on the host but not inside the validator's isolated
+# root. A destination the same transaction installs is tolerated separately;
+# a path that is in neither list is a typo and fails validation.
+SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun"
+
+# require_root — the applier and the one-time bootstrap both write /etc and
+# talk to systemctl; a fixture root (--root) is the only exception.
+require_root() {
+    [ "$(id -u)" -eq 0 ] ||
+        die "must run as root: it writes /etc, /usr/local/sbin, and enables units"
+}
 
 log() { printf 'vps: %s\n' "$*"; }
 warn() { printf 'vps: WARNING: %s\n' "$*" >&2; }
@@ -35,7 +61,9 @@ declare -A ENV_EXAMPLE=()
 declare -A REQUIRES=()
 declare -A PROJECT_DIR=()
 ENABLES=()
+ENABLE_PROJECTS=()
 ENABLE_NOWS=()
+ENABLE_NOW_PROJECTS=()
 RESET_FAILED_UNITS=()
 
 ART_PROJECT=()
@@ -47,14 +75,49 @@ ART_GROUP=()
 ART_MODE=()
 ART_VALIDATOR=()
 
-# Every `*/manifest` under the checkout, in a stable order.
+# Every top-level `<project>/manifest` tracked at <rev>, in a stable order.
+# Reading the tree instead of the checkout is what makes an ignored or
+# untracked manifest impossible to install.
 manifest_files() {
-    local repo="$1" dir
-    for dir in "${repo}"/*/; do
-        if [ -f "${dir}manifest" ]; then
-            printf '%s\n' "${dir}manifest"
-        fi
-    done
+    local repo="$1" rev="$2" path
+    while IFS= read -r -d '' path; do
+        case "${path}" in
+            */*/manifest) continue ;;
+            */manifest) printf '%s\n' "${path}" ;;
+        esac
+    done < <(git -C "${repo}" ls-tree -r -z --name-only "${rev}" --)
+}
+
+# git_blob_mode <repo> <rev> <path> — the git mode of <path> at <rev>, or 1.
+# ls-tree prints one entry for a file path; a directory path prints its tree
+# entry (mode 040000), which callers refuse along with symlinks and gitlinks.
+git_blob_mode() {
+    local repo="$1" rev="$2" path="$3" entry
+    # Paths are validated without spaces or newlines, so the first line is the
+    # one entry for this path (a directory prints its tree entry, mode 040000).
+    entry="$(git -C "${repo}" ls-tree "${rev}" -- "${path}" 2>/dev/null | head -1)" || return 1
+    [ -n "${entry}" ] || return 1
+    printf '%s\n' "${entry%% *}"
+}
+
+# materialize_source <repo> <rev> <project> <src> <out>
+#
+# Writes the bytes of a tracked source at <rev> to <out>. The working tree is
+# never read: a symlink (mode 120000), a gitlink (160000) or a missing path is
+# refused, so ignored and untracked content cannot reach a root-owned
+# destination.
+materialize_source() {
+    local repo="$1" rev="$2" project="$3" src="$4" out="$5" mode
+    mode="$(git_blob_mode "${repo}" "${rev}" "${project}/${src}")" ||
+        die "${project}/${src} is not tracked at ${rev}; the applier installs only committed files"
+    case "${mode}" in
+        100644 | 100755) ;;
+        120000) die "${project}/${src} is a symlink at ${rev}; the applier installs only regular files" ;;
+        160000) die "${project}/${src} is a gitlink at ${rev}; the applier installs only regular files" ;;
+        *) die "${project}/${src} is not a regular file at ${rev} (mode ${mode})" ;;
+    esac
+    git -C "${repo}" cat-file blob "${rev}:${project}/${src}" >"${out}" ||
+        die "cannot read ${project}/${src} at ${rev}"
 }
 
 valid_name() {
@@ -102,12 +165,39 @@ valid_kind() {
 
 valid_validator() {
     case "$1" in
-        nginx | systemd | logrotate | sudoers | shell | none) return 0 ;;
+        nginx | systemd | logrotate | sudoers | shell | postgres | journald | none) return 0 ;;
         *) return 1 ;;
     esac
 }
 
-# parse_manifests <repo>
+# derive_validator <kind> <destination> — the validator a destination requires.
+#
+# The validator a row declares is not the row's private choice: a file under
+# /etc/sudoers.d must be judged by visudo and a unit under /etc/systemd/system
+# by systemd-analyze, or the row could opt out of the gate that exists for it.
+# An empty result means no rule binds this destination; the row must still name
+# a concrete validator (never `none`).
+derive_validator() {
+    local kind="$1" dst="$2"
+    case "${kind}" in
+        link) printf 'none\n' ;;
+        sudoers) printf 'sudoers\n' ;;
+        *)
+            case "${dst}" in
+                /etc/nginx/*) printf 'nginx\n' ;;
+                /etc/systemd/journald.conf.d/*) printf 'journald\n' ;;
+                /etc/systemd/system/*) printf 'systemd\n' ;;
+                /etc/logrotate.d/*) printf 'logrotate\n' ;;
+                /etc/postgresql/*) printf 'postgres\n' ;;
+                /etc/sudoers.d/*) printf 'sudoers\n' ;;
+                /usr/local/sbin/*) printf 'shell\n' ;;
+                *) printf '\n' ;;
+            esac
+            ;;
+    esac
+}
+
+# parse_manifests <repo> <rev>
 #
 # Fills the arrays above or exits with a message naming the row. Every rule that
 # keeps one project out of another project's files is enforced here, before a
@@ -115,17 +205,35 @@ valid_validator() {
 #   - the directory name, the `project` directive and the project basename of
 #     every destination agree (projects other than `host`);
 #   - two projects cannot declare the same destination;
-#   - a destination is absolute and free of `..`, a source is repository-relative;
-#   - a destination that is a glob must carry its literal directory prefix.
+#   - a destination is absolute and free of `..`, a source is repository-relative
+#     and tracked as a regular file at <rev>;
+#   - a destination that is a glob must carry its literal directory prefix;
+#   - the row's validator is the one its destination requires.
 parse_manifests() {
-    local repo="$1" manifest dir project first_line name
-    local line kind src dst owner group mode validator
-    local -A seen_project=() seen_dest=()
+    local repo="$1" rev="$2" manifest manifest_path dir project first_line name
+    local line kind src dst owner group mode validator required
+    local -A seen_project=() seen_dest=() tracked=()
     local -a f
+    local worktree_manifest rel
 
-    for manifest in $(manifest_files "${repo}"); do
-        dir="$(dirname "${manifest}")"
-        name="$(basename "${dir}")"
+    for worktree_manifest in "${repo}"/*/manifest; do
+        [ -e "${worktree_manifest}" ] || continue
+        tracked["${worktree_manifest#"${repo}"/}"]=0
+    done
+    for manifest in $(manifest_files "${repo}" "${rev}"); do
+        tracked["${manifest}"]=1
+    done
+    for worktree_manifest in "${repo}"/*/manifest; do
+        [ -e "${worktree_manifest}" ] || continue
+        rel="${worktree_manifest#"${repo}"/}"
+        [ "${tracked[${rel}]}" -eq 1 ] ||
+            die "refusing: ${rel} exists in the checkout but is not tracked at ${rev}; the applier installs only committed manifests (git add it, or remove the file)"
+    done
+
+    for manifest in $(manifest_files "${repo}" "${rev}"); do
+        manifest_path="${repo}/${manifest}"
+        dir="${manifest%/*}"
+        name="${dir}"
         valid_name "${name}" || die "${manifest}: directory name ${name} is not a project name"
         if [ -n "${seen_project[${name}]:-}" ]; then
             die "${manifest}: project ${name} is declared twice"
@@ -152,7 +260,7 @@ parse_manifests() {
                     [ "${project}" = "${name}" ] ||
                         die "${manifest}: directory ${name} declares project ${project}"
                     MANIFEST_PROJECTS+=("${project}")
-                    PROJECT_DIR[${project}]="${dir}"
+                    PROJECT_DIR[${project}]="${repo}/${dir}"
                     ;;
                 env)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: env needs one value"
@@ -180,8 +288,14 @@ parse_manifests() {
                         *[!a-zA-Z0-9@._-]*) die "${manifest}: invalid unit name ${f[1]}" ;;
                     esac
                     case "${f[0]}" in
-                        enable) ENABLES+=("${f[1]}") ;;
-                        enable_now) ENABLE_NOWS+=("${f[1]}") ;;
+                        enable)
+                            ENABLES+=("${f[1]}")
+                            ENABLE_PROJECTS+=("${project}")
+                            ;;
+                        enable_now)
+                            ENABLE_NOWS+=("${f[1]}")
+                            ENABLE_NOW_PROJECTS+=("${project}")
+                            ;;
                         reset_failed) RESET_FAILED_UNITS+=("${f[1]}") ;;
                     esac
                     ;;
@@ -204,6 +318,7 @@ parse_manifests() {
                             *) die "${manifest}: destination ${dst} does not carry project ${project} in its basename; only host/ may write a shared path" ;;
                         esac
                     fi
+                    required="$(derive_validator "${kind}" "${dst}")"
                     if [ "${kind}" = "link" ]; then
                         valid_absolute_path "${src}" ||
                             die "${manifest}: link target must be absolute: ${src}"
@@ -215,9 +330,20 @@ parse_manifests() {
                             die "${manifest}: source must be repository-relative: ${src}"
                         valid_mode "${mode}" ||
                             die "${manifest}: mode ${mode} must be the form stat -c %a prints (440, not 0440)"
-                        if [ ! -f "${PROJECT_DIR[${project}]}/${src}" ]; then
-                            die "${manifest}: source ${src} does not exist under ${PROJECT_DIR[${project}]}"
+                        if [ "${validator}" = "none" ]; then
+                            die "${manifest}: ${dst} declares validator none; every installed file must name the check that gates it"
                         fi
+                        if [ -n "${required}" ] && [ "${validator}" != "${required}" ]; then
+                            die "${manifest}: ${dst} must use validator ${required}, not ${validator}"
+                        fi
+                        case "$(git_blob_mode "${repo}" "${rev}" "${dir}/${src}")" in
+                            100644 | 100755) ;;
+                            120000) die "${manifest}: source ${src} is a symlink at ${rev}; the applier installs only regular files" ;;
+                            160000) die "${manifest}: source ${src} is a gitlink at ${rev}; the applier installs only regular files" ;;
+                            "" | *)
+                                die "${manifest}: source ${src} is not a tracked regular file at ${rev}"
+                                ;;
+                        esac
                     fi
                     if [ -n "${seen_dest[${dst}]:-}" ]; then
                         die "${manifest}: destination ${dst} is already declared by ${seen_dest[${dst}]}"
@@ -237,11 +363,25 @@ parse_manifests() {
                     die "${manifest}: unknown directive ${f[0]}"
                     ;;
             esac
-        done <"${manifest}"
+        done <"${manifest_path}"
         [ -n "${project}" ] || die "${manifest}: no project directive"
-        if [ ! -f "${PROJECT_DIR[${project}]}/README.md" ]; then
-            die "${manifest}: project ${project} has no README.md explaining what it owns"
-        fi
+        case "$(git_blob_mode "${repo}" "${rev}" "${dir}/README.md")" in
+            100644 | 100755) ;;
+            *) die "${manifest}: project ${project} has no README.md tracked at ${rev} explaining what it owns" ;;
+        esac
+    done
+
+    # An enabled unit with no artifact row would be enabled from somewhere the
+    # manifest does not declare. Refuse it rather than let a row deletion leave
+    # an enable behind.
+    local unit i found
+    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+        found=0
+        for i in $(seq 0 $((ART_COUNT - 1))); do
+            [ "$(basename "${ART_DST[i]}")" = "${unit}" ] && found=1 && break
+        done
+        [ "${found}" -eq 1 ] ||
+            die "enable directive for ${unit} has no artifact row installing it"
     done
     return 0
 }
@@ -267,6 +407,24 @@ check_env_permissions() {
     if [ "$((8#${mode} & 077))" -ne 0 ] || [ "$((8#${mode} & 07000))" -ne 0 ]; then
         die "env file ${file} is mode ${mode} — must be 0600 or tighter"
     fi
+}
+
+# redact_values <text> — substitute every render value with [redacted].
+#
+# Validator output can quote the candidate line (nginx and visudo name the
+# file, and some tools echo the offending statement). Those values are root-only
+# today, and a future secret-bearing render must not be able to print itself
+# into the journal through an error path.
+redact_values() {
+    local text="$1" project var value
+    for project in "${MANIFEST_PROJECTS[@]}"; do
+        for var in ${REQUIRES[${project}]:-}; do
+            value="${!var-}"
+            [ -n "${value}" ] || continue
+            text="${text//"${value}"/[redacted]}"
+        done
+    done
+    printf '%s' "${text}"
 }
 
 # require_env_values <project>
@@ -307,30 +465,111 @@ render_file() {
     fi
 }
 
+# --- destination resolution --------------------------------------------------
+# postgres_online_clusters <target-root>
+#
+# Prints the conf.d directories of the online Postgres clusters, one per line.
+# `pg_lsclusters` is Debian's own view of which cluster is running; when it is
+# absent, `pg_config` names the installed major version. An ambiguous glob with
+# several version directories is exactly the state a major upgrade leaves
+# behind, and the first directory is not necessarily the running one.
+postgres_online_clusters() {
+    local root="$1" line version cluster status rest found=0
+    if command -v pg_lsclusters >/dev/null 2>&1; then
+        while IFS= read -r line; do
+            [ -n "${line}" ] || continue
+            # version cluster port status owner data-dir log-file
+            read -r version cluster _ status _ <<<"${line}"
+            [ "${status}" = "online" ] || continue
+            found=1
+            printf '%s/etc/postgresql/%s/%s/conf.d\n' "${root}" "${version}" "${cluster}"
+        done < <(pg_lsclusters -h 2>/dev/null || true)
+        [ "${found}" -eq 1 ] && return 0
+    fi
+    if command -v pg_config >/dev/null 2>&1; then
+        version="$(pg_config --version 2>/dev/null || true)"
+        version="${version#PostgreSQL }"
+        version="${version%%[!0-9]*}"
+        [ -n "${version}" ] || return 0
+        for dir in "${root}"/etc/postgresql/"${version}"/*/conf.d; do
+            [ -d "${dir}" ] && printf '%s\n' "${dir}"
+        done
+    fi
+    return 0
+}
+
+# resolve_postgres_destination <target-root> <destination>
+#
+# A Postgres destination is versioned by the host's installed cluster. Pick the
+# online one; refuse when several candidates exist and none (or more than one)
+# can be identified as running.
+resolve_postgres_destination() {
+    local root="$1" dst="$2" dirpart base dir online
+    local -a candidates=() glob_matches=() online_matches=()
+    dirpart="${dst%/*}"
+    base="${dst##*/}"
+    # shellcheck disable=SC2207
+    glob_matches=($(compgen -G "${root}${dirpart}"))
+    for dir in "${glob_matches[@]}"; do
+        [ -d "${dir}" ] && candidates+=("${dir}")
+    done
+    case "${#candidates[@]}" in
+        0) return 1 ;;
+        1)
+            printf '%s/%s\n' "${candidates[0]}" "${base}"
+            return 0
+            ;;
+    esac
+    while IFS= read -r online; do
+        [ -n "${online}" ] || continue
+        for dir in "${candidates[@]}"; do
+            [ "${dir}" = "${online}" ] && online_matches+=("${dir}")
+        done
+    done < <(postgres_online_clusters "${root}")
+    if [ "${#online_matches[@]}" -eq 1 ]; then
+        printf '%s/%s\n' "${online_matches[0]}" "${base}"
+        return 0
+    fi
+    local joined
+    joined="$(printf '%s, ' "${candidates[@]}")"
+    printf 'vps: ERROR: refusing: %s matches %s directories (%s); cannot tell which Postgres cluster is running — start one, or name the cluster explicitly\n' \
+        "${dst}" "${#candidates[@]}" "${joined%, }" >&2
+    return 2
+}
+
 # resolve_destination <target-root> <destination>
 #
 # A destination may carry a glob where the host's layout holds a value the
-# repository cannot know (the Postgres major version directory). The glob
-# resolves to the first existing directory, then the literal file name — the
-# same resolution the box's previous installer used. Returns 1 when nothing
-# matches, so the caller can skip the artifact instead of writing a literal `*`.
+# repository cannot know (the Postgres major version directory). Returns 1 when
+# nothing matches, so the caller can skip the artifact instead of writing a
+# literal `*`; refuses an ambiguous glob rather than picking the first match.
 resolve_destination() {
-    local root="$1" dst="$2" dirpart base match first=""
-    local -a matches
+    local root="$1" dst="$2"
+    case "${dst}" in
+        /etc/postgresql/*/main/conf.d/*)
+            resolve_postgres_destination "${root}" "${dst}"
+            return
+            ;;
+    esac
     case "${dst}" in
         *'*'*)
+            local dirpart base match first="" found=0
+            local -a matches
             dirpart="${dst%/*}"
             base="${dst##*/}"
-            # Word splitting is the point: compgen prints one path per line.
             # shellcheck disable=SC2207
             matches=($(compgen -G "${root}${dirpart}"))
             for match in "${matches[@]}"; do
-                if [ -d "${match}" ]; then
-                    first="${match}"
-                    break
-                fi
+                [ -d "${match}" ] || continue
+                found=$((found + 1))
+                [ -n "${first}" ] || first="${match}"
             done
-            [ -n "${first}" ] || return 1
+            [ "${found}" -gt 0 ] || return 1
+            if [ "${found}" -ne 1 ]; then
+                printf 'vps: ERROR: refusing: %s matches %s directories; the applier will not guess which one the host uses\n' \
+                    "${dst}" "${found}" >&2
+                return 2
+            fi
             printf '%s/%s\n' "${first}" "${base}"
             ;;
         *)
@@ -339,13 +578,36 @@ resolve_destination() {
     esac
 }
 
-# file_action <staged> <destination> <mode> <owner> <group> <fixture>
-# Prints create|modify|unchanged (or replace-link when the destination is a
-# symlink a regular file would have to replace).
-file_action() {
-    local staged="$1" dst="$2" mode="$3" owner="$4" group="$5" fixture="$6"
+# decide_action <kind> <staged-or-target> <destination> <mode> <owner> <group> <fixture>
+#
+# The one classifier both the install and the plan use, so the plan cannot claim
+# a state the applier will not perform. Prints create|modify|unchanged or
+# `refuse:<reason>`; the reason is the message the applier dies with.
+decide_action() {
+    local kind="$1" staged="$2" dst="$3" mode="$4" owner="$5" group="$6" fixture="$7" current
+    case "${kind}" in
+        link)
+            if [ -L "${dst}" ]; then
+                current="$(readlink "${dst}")"
+                if [ "${current}" = "${staged}" ]; then
+                    printf 'unchanged\n'
+                else
+                    printf 'modify\n'
+                fi
+            elif [ -e "${dst}" ]; then
+                printf 'refuse:%s exists and is not a symlink; a link artifact never replaces a real file\n' "${dst}"
+            else
+                printf 'create\n'
+            fi
+            return 0
+            ;;
+    esac
     if [ -L "${dst}" ]; then
-        printf 'replace-link\n'
+        printf 'refuse:%s is a symlink where a regular file is declared; remove it by hand so the change is explicit\n' "${dst}"
+        return 0
+    fi
+    if [ -d "${dst}" ]; then
+        printf 'refuse:%s is a directory where a file is declared\n' "${dst}"
         return 0
     fi
     if [ ! -e "${dst}" ]; then
@@ -368,22 +630,65 @@ file_action() {
     printf 'unchanged\n'
 }
 
-link_action() {
-    local target="$1" dst="$2" current
-    if [ -L "${dst}" ]; then
-        current="$(readlink "${dst}")"
-        if [ "${current}" = "${target}" ]; then
-            printf 'unchanged\n'
-        else
-            printf 'modify\n'
-        fi
+# --- branch-protection decision ----------------------------------------------
+# protection_state — prints enforced, absent or unknown.
+#
+# `gh api` is the only caller that can prove protection is on; it needs a token.
+# Without one the answer is `unknown`, and the caller must refuse to arm the
+# timer unless the risk is explicitly accepted. This is deliberately not a plan
+# check: it asks the repository, not the account tier the PR described.
+protection_state() {
+    local out
+    if ! command -v gh >/dev/null 2>&1; then
+        printf 'unknown\n'
         return 0
     fi
-    if [ -e "${dst}" ]; then
-        printf 'replace\n'
+    if [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
+        printf 'unknown\n'
         return 0
     fi
-    printf 'create\n'
+    if out="$(gh api "repos/${VPS_REPO_SLUG}/branches/${VPS_PROTECTED_BRANCH}/protection" 2>&1)"; then
+        printf 'enforced\n'
+        return 0
+    fi
+    case "${out}" in
+        *404* | *"Not Found"*) printf 'absent\n' ;;
+        *) printf 'unknown\n' ;;
+    esac
+}
+
+# read_protection_state <state-dir> — the recorded decision, or nothing.
+read_protection_state() {
+    local dir="$1"
+    [ -f "${dir}/protection" ] || return 0
+    sed -n 's/^state=//p' "${dir}/protection" | head -1
+}
+
+# write_protection_state <state-dir> <state> <source>
+write_protection_state() {
+    local dir="$1" state="$2" source="$3" tmp
+    mkdir -p "${dir}"
+    tmp="${dir}/protection.tmp"
+    printf 'state=%s\nsource=%s\nrecorded_at=%s\n' \
+        "${state}" "${source}" "$(date -u +%FT%TZ)" >"${tmp}"
+    chmod 0600 "${tmp}"
+    mv -f "${tmp}" "${dir}/protection"
+}
+
+# explain_unprotected — what `--accept-unprotected` accepts, in one place.
+explain_unprotected() {
+    cat >&2 <<'EOF'
+vps: ACCEPTED RISK: branch protection is not enforced on this repository.
+vps:   merge rights to it equal root on this box: the timer installs whatever
+vps:   the protected branch says on its next tick. A direct push, a merge with
+vps:   red CI, or a forward force-push is applied without review, and
+vps:   CODEOWNERS is inert without protection.
+vps:   Options: (1) enable GitHub branch protection/rulesets (GitHub Pro, ~$4/month);
+vps:   (2) make the repository public, where protection is free;
+vps:   (3) keep this accepted risk: one writer, never push to main directly,
+vps:   always merge a reviewed pull request.
+vps:   Recorded in var/lib/vps/protection; vps-apply --status prints it.
+EOF
 }
 
 # --- checkout guard ----------------------------------------------------------
@@ -402,6 +707,31 @@ configure_git_transport() {
     export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${known_hosts}"
 }
 
+# require_checkout_ownership <repo> <fixture>
+#
+# The applier executes bin/apply, bin/lib.sh and the wrapper out of this
+# checkout as root. A checkout owned by, or writable by, a non-root account is
+# therefore a root escalation: that account could replace the code between the
+# clean check and the exec. Every path must be root-owned and non-writable by
+# group/other, and a symlink anywhere in the tree is refused because its target
+# is not covered by that check. Fixture mode (a throwaway test tree) skips it.
+require_checkout_ownership() {
+    local repo="$1" fixture="$2" path offender=""
+    [ "${fixture}" -eq 0 ] || return 0
+    for path in "${repo}" "${repo}/.git" "${repo}/bin"; do
+        [ -e "${path}" ] || continue
+        if [ "$(stat -c '%U' "${path}")" != "root" ] ||
+            [ "$((8#$(stat -c '%a' "${path}") & 022))" -ne 0 ]; then
+            offender="${path}"
+            break
+        fi
+    done
+    if [ -z "${offender}" ]; then
+        offender="$(find "${repo}" -xdev \( ! -user root -o -perm /022 -o -type l \) -print -quit 2>/dev/null || true)"
+    fi
+    [ -z "${offender}" ] || die "refusing: ${offender} is not root-owned and writable only by root; the applier runs this checkout's code as root (see runbook/BOOTSTRAP.md §3). Fix with: sudo chown -R root:root ${repo} && sudo chmod -R go-w ${repo}"
+}
+
 # verify_checkout <repo> <fixture> <ssh-key>
 #
 # Refuses a checkout that is not the protected branch, is dirty, or carries a
@@ -412,6 +742,7 @@ verify_checkout() {
     local repo="$1" fixture="$2" key="${3:-}" branch dirty local_sha remote_sha
     git -C "${repo}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
         die "${repo} is not a git checkout"
+    require_checkout_ownership "${repo}" "${fixture}"
     branch="$(git -C "${repo}" symbolic-ref --quiet --short HEAD 2>/dev/null)" ||
         die "refusing: the checkout has a detached HEAD; it must be on ${VPS_PROTECTED_BRANCH}"
     [ "${branch}" = "${VPS_PROTECTED_BRANCH}" ] ||

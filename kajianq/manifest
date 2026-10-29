@@ -18,7 +18,12 @@
 #
 # Kinds:  config (verbatim) | render (placeholders) | link (symlink to <source>)
 #         | sudoers (visudo -cf before install)
-# Validators: nginx | systemd | logrotate | sudoers | shell | none
+# Validators: nginx | systemd | logrotate | sudoers | shell | postgres | journald
+# A file row must name the validator its destination requires (the applier
+# derives it: /etc/nginx -> nginx, /etc/systemd/system -> systemd,
+# /etc/logrotate.d -> logrotate, /etc/sudoers.d -> sudoers, /usr/local/sbin ->
+# shell, /etc/postgresql -> postgres, journald.conf.d -> journald). `none` is
+# only valid on a link row, which installs no bytes to validate.
 # Mode: the form `stat -c %a` prints (644, not 0644); a link's is `-`.
 #
 # The destinations, ownership and modes are the host's current truth, migrated
@@ -39,10 +44,10 @@ artifact|link|/etc/nginx/sites-available/kajianq.conf|/etc/nginx/sites-enabled/k
 # --- log rotation and journald retention -------------------------------------
 artifact|config|logrotate/kajianq-proxy|/etc/logrotate.d/kajianq-proxy|root|root|644|logrotate
 artifact|config|logrotate/kajianq-postgres|/etc/logrotate.d/kajianq-postgres|root|root|644|logrotate
-artifact|config|journald/kajianq.conf|/etc/systemd/journald.conf.d/kajianq.conf|root|root|644|none
+artifact|config|journald/kajianq.conf|/etc/systemd/journald.conf.d/kajianq.conf|root|root|644|journald
 
 # --- Postgres posture (the directory carries the server's major version) -----
-artifact|config|postgres/99-kajianq.conf|/etc/postgresql/*/main/conf.d/99-kajianq.conf|root|root|644|none
+artifact|config|postgres/99-kajianq.conf|/etc/postgresql/*/main/conf.d/99-kajianq.conf|root|root|644|postgres
 
 # --- services and schedules --------------------------------------------------
 artifact|config|systemd/kajianq-api.service|/etc/systemd/system/kajianq-api.service|root|root|644|systemd

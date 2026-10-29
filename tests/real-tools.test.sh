@@ -40,8 +40,22 @@ assert_status 0 "the shipped units pass the real systemd validator"
 
 # --- a malformed unit is refused even when the tool exits 0 -----------------
 printf '\nType=bogus\n' >>"${REPO}/kajianq/systemd/kajianq-api.service"
+commit_repo "malformed unit"
 run_apply --check
 assert_ne "${LAST_STATUS}" "0" "a malformed unit is refused"
 assert_contains "${LAST_OUTPUT}" "systemd-analyze reported a defect" "the parse warning is promoted to an error"
+
+# --- the tolerance is narrow: a misspelled ExecStartPre is refused ----------
+# The known pre-install noise (the not-yet-installed marker and /usr/bin/bun)
+# is tolerated above; a typo in the same directive names neither a destination
+# this transaction installs nor an allowlisted host binary, so it must fail.
+git -C "${REPO}" checkout HEAD~1 -- kajianq/systemd/kajianq-api.service
+sed -i 's|ExecStartPre=/usr/local/sbin/kajianq-backup-pending|ExecStartPre=/usr/local/sbin/kajianq-backup-pendng|' \
+    "${REPO}/kajianq/systemd/kajianq-backup.service"
+commit_repo "misspelled ExecStartPre"
+run_apply --check
+assert_ne "${LAST_STATUS}" "0" "a misspelled ExecStartPre is refused"
+assert_contains "${LAST_OUTPUT}" "systemd-analyze verify failed" "the untolerated command failure is reported"
+assert_contains "${LAST_OUTPUT}" "kajianq-backup-pendng" "names the typo"
 
 finish

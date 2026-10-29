@@ -116,4 +116,41 @@ run_apply --rollback
 assert_ne "${LAST_STATUS}" "0" "rollback with no applied transaction is refused"
 assert_contains "${LAST_OUTPUT}" "no applied transaction to roll back" "names the reason"
 
+# --- 4. --rollback recovers a crash-left transaction first ------------------
+# T1 is applied; a fabricated T2 is `applying` and half-modified the same unit.
+# Rolling T1 back without recovering T2 would leave the newer transaction
+# unrolled and the older one undone, so recovery must come first.
+case_dir rollback-applying
+run_apply
+assert_status 0 "baseline apply"
+t1="$(find "${ROOT}/var/lib/vps/transactions" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+crashed="${ROOT}/var/lib/vps/transactions/20200101T000001Z-feedfacecafe-2"
+mkdir -p "${crashed}/previous"
+printf 'status=applying\ncommit=feedfacecafebabe\nstarted=2020-01-01T00:00:01Z\n' >"${crashed}/meta"
+printf 'modify|%s|previous/0\n' "${ROOT}/etc/systemd/system/kajianq-api.service" >"${crashed}/journal"
+cp "${ROOT}/etc/systemd/system/kajianq-api.service" "${crashed}/previous/0"
+printf 'half written by the crash\n' >"${ROOT}/etc/systemd/system/kajianq-api.service"
+
+run_apply --rollback
+assert_status 0 "rollback recovers the interrupted transaction first"
+assert_contains "${LAST_OUTPUT}" "recovering interrupted transaction" "the crash-left transaction is recovered"
+assert_contains "$(cat "${crashed}/meta")" "status=rolled_back" "the newer transaction is rolled back"
+assert_contains "$(cat "${t1}/meta")" "status=rolled_back" "the applied transaction is then rolled back"
+assert_no_file "${ROOT}/etc/systemd/system/kajianq-api.service"
+
+# --- 5. a rollback refuses when recovery cannot trust the crashed journal ---
+case_dir rollback-unrecoverable
+run_apply
+assert_status 0 "baseline apply"
+t1="$(find "${ROOT}/var/lib/vps/transactions" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+crashed="${ROOT}/var/lib/vps/transactions/20200101T000002Z-feedfacecafe-3"
+mkdir -p "${crashed}/previous"
+printf 'status=applying\ncommit=feedfacecafebabe\nstarted=2020-01-01T00:00:02Z\n' >"${crashed}/meta"
+printf 'frobnicate|unknown\n' >"${crashed}/journal"
+run_apply --rollback
+assert_ne "${LAST_STATUS}" "0" "an unrecoverable interrupted transaction refuses the rollback"
+assert_contains "${LAST_OUTPUT}" "cannot recover interrupted transaction" "names the recovery failure"
+assert_contains "$(cat "${t1}/meta")" "status=applied" "the older applied transaction is left alone"
+assert_file_exists "${ROOT}/etc/systemd/system/kajianq-api.service"
+
 finish

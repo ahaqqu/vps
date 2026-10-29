@@ -69,4 +69,26 @@ run_apply --not-a-flag
 assert_ne "${LAST_STATUS}" "0" "unknown argument is refused"
 assert_contains "${LAST_OUTPUT}" "unknown argument" "names the argument"
 
+
+# --- B3: the install refuses a destination-type conflict -------------------
+# A symlink where a regular file is declared (and the reverse) is a refusal, not
+# a silent replace or unlink; the dry-run plan must say so before an install.
+SANDBOX="${SANDBOX}/conflict"
+mkdir -p "${SANDBOX}"
+LOG="${SANDBOX}/apply.log"
+make_root
+make_env
+make_repo
+rm -f "${ROOT}/etc/systemd/system/kajianq-api.service"
+ln -s /dev/null "${ROOT}/etc/systemd/system/kajianq-api.service"
+run_apply --dry-run
+assert_status 0 "dry run reports the conflict without writing"
+assert_contains "${LAST_OUTPUT}" "plan: refuse" "the plan names the refusal"
+assert_contains "${LAST_OUTPUT}" "symlink where a regular file is declared" "the plan names the conflict"
+
+run_apply
+assert_ne "${LAST_STATUS}" "0" "the install refuses the conflicting destination"
+assert_contains "${LAST_OUTPUT}" "symlink where a regular file is declared" "the install names the conflict"
+if [ -L "${ROOT}/etc/systemd/system/kajianq-api.service" ]; then ok; else bad "the conflicting symlink was replaced"; fi
+
 finish

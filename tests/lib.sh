@@ -100,7 +100,9 @@ new_sandbox() {
 
 # make_stubs — a PATH directory whose tools record their invocation and fail on
 # demand. STUB_FAIL_<TOOL>=1 makes that tool exit 1; everything else succeeds,
-# so a test can isolate exactly one validator.
+# so a test can isolate exactly one validator. `postgres --describe-config`
+# prints the parameter list the shipped posture uses: a test that adds a key the
+# list does not carry proves the validator refuses an unknown setting.
 make_stubs() {
     STUB_DIR="${SANDBOX}/stubs"
     mkdir -p "${STUB_DIR}"
@@ -109,11 +111,49 @@ make_stubs() {
 name=$(basename "$0")
 echo "${name} $*" >>"${STUB_LOG:-/dev/null}"
 case "${name}" in
-    nginx) key=STUB_FAIL_NGINX ;;
+    nginx)
+        if [ "${STUB_ECHO_INCLUDED:-0}" = "1" ]; then
+            inc=$(sed -n 's/^[[:space:]]*include[[:space:]]*//p' "$2" 2>/dev/null | head -1)
+            [ -n "$inc" ] && cat "$inc"
+        fi
+        key=STUB_FAIL_NGINX
+        ;;
     systemd-analyze) key=STUB_FAIL_SYSTEMD ;;
     logrotate) key=STUB_FAIL_LOGROTATE ;;
     visudo) key=STUB_FAIL_VISUDO ;;
     shellcheck) key=STUB_FAIL_SHELLCHECK ;;
+    postgres)
+        if [ "${STUB_FAIL_POSTGRES:-0}" = "1" ]; then
+            echo "postgres: injected failure" >&2
+            exit 1
+        fi
+        if [ "${1:-}" = "--describe-config" ]; then
+            printf '%s\n' \
+                listen_addresses log_destination logging_collector log_directory \
+                log_filename log_rotation_age log_rotation_size log_truncate_on_rotation \
+                log_line_prefix log_connections log_disconnections log_statement \
+                log_min_duration_statement shared_buffers max_connections
+            exit 0
+        fi
+        exit 0
+        ;;
+    pg_lsclusters) printf '%s\n' "${PG_LSCLUSTERS_OUTPUT:-}" ; exit 0 ;;
+    gh)
+        case "${STUB_GH_PROTECTION:-}" in
+            enforced)
+                echo '{"required_status_checks":{}}'
+                exit 0
+                ;;
+            absent)
+                echo "gh: Not Found (HTTP 404)" >&2
+                exit 1
+                ;;
+            *)
+                echo "gh: HTTP 403: Resource not accessible by integration" >&2
+                exit 1
+                ;;
+        esac
+        ;;
     *) key=STUB_FAIL_NONE ;;
 esac
 eval "fail=\${${key}:-0}"
@@ -125,10 +165,62 @@ exit 0
 STUB
     chmod +x "${STUB_DIR}/stub"
     local tool
-    for tool in nginx systemd-analyze logrotate visudo shellcheck; do
+    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters gh; do
         ln -sf stub "${STUB_DIR}/${tool}"
     done
     export PATH="${STUB_DIR}:${PATH}"
+}
+
+# make_fake_systemctl — a systemctl that tracks enable/active state in a
+# directory, so the applier's service actions are exercised rather than logged.
+# SYSTEMCTL_FAIL_MATCH fails any invocation whose argument line contains it.
+make_fake_systemctl() {
+    SYSTEMCTL_STATE_DIR="${SANDBOX}/systemctl-state"
+    mkdir -p "${SYSTEMCTL_STATE_DIR}"
+    cat >"${STUB_DIR}/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >>"${STUB_LOG:-/dev/null}"
+state="${SYSTEMCTL_STATE_DIR:?}"
+mkdir -p "$state"
+if [ -n "${SYSTEMCTL_FAIL_MATCH:-}" ]; then
+    case "$*" in
+        *"${SYSTEMCTL_FAIL_MATCH}"*)
+            echo "systemctl: injected failure: $*" >&2
+            exit 1
+            ;;
+    esac
+fi
+cmd="$1"
+shift
+case "$cmd" in
+    is-enabled)
+        if [ -f "$state/$1.enabled" ]; then echo enabled; exit 0; else echo disabled; exit 1; fi
+        ;;
+    is-active)
+        if [ -f "$state/$1.active" ]; then echo active; exit 0; else echo inactive; exit 1; fi
+        ;;
+    enable)
+        if [ "${1:-}" = "--now" ]; then
+            shift
+            : >"$state/$1.enabled"
+            : >"$state/$1.active"
+        else
+            : >"$state/$1.enabled"
+        fi
+        exit 0
+        ;;
+    disable) rm -f "$state/$1.enabled"; exit 0 ;;
+    start) : >"$state/$1.active"; exit 0 ;;
+    stop) rm -f "$state/$1.active"; exit 0 ;;
+    daemon-reload | reload | restart) exit 0 ;;
+    reset-failed) exit 0 ;;
+    show) echo "${SYSTEMCTL_RESULT:-success}"; exit 0 ;;
+    *) exit 0 ;;
+esac
+STUB
+    chmod +x "${STUB_DIR}/systemctl"
+    export SYSTEMCTL_STATE_DIR
+    export VPS_SYSTEMCTL="${STUB_DIR}/systemctl"
 }
 
 # make_root — the fixture tree the applier installs into. It mirrors the
@@ -150,6 +242,11 @@ make_root() {
         "${ROOT}/certs"
     printf 'fixture certificate\n' >"${ROOT}/certs/fullchain.pem"
     printf 'fixture key\n' >"${ROOT}/certs/privkey.pem"
+    # A bootstrapped box records the branch-protection decision before the first
+    # apply, because the vps manifest arms vps-apply.timer. Tests that do not
+    # exercise C1 start from that state.
+    printf 'state=enforced\nsource=fixture\n' >"${ROOT}/var/lib/vps/protection"
+    chmod 600 "${ROOT}/var/lib/vps/protection"
 }
 
 # make_env — the root-only render env file the applier sources. Mode 0600 with
@@ -172,7 +269,7 @@ make_repo() {
     ORIGIN="${SANDBOX}/origin.git"
     mkdir -p "${REPO}"
     cp -a "${REPO_UNDER_TEST}/bin" "${REPO_UNDER_TEST}/kajianq" \
-        "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/systemd" "${REPO}/"
+        "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/vps" "${REPO}/"
     git -C "${REPO}" init -q -b main
     git -C "${REPO}" add -A
     git -C "${REPO}" -c user.name=test -c user.email=test@example.org commit -qm "fixture: initial"

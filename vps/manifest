@@ -1,0 +1,18 @@
+# vps/manifest — the applier's own installed files.
+#
+# These are ordinary manifest rows on purpose: the wrapper, the unit and the
+# timer are executed by root, so a pull request that edits any of them must be
+# applied by the applier like every other artifact. Installing them only once
+# from bin/bootstrap would leave later edits reviewed but never deployed.
+#
+# `enable_now` keeps the timer armed: a pass over a box whose timer was stopped
+# or disabled re-arms it. The first bootstrap still starts the first apply
+# through systemd, so the timer is only ever armed by an apply that succeeded.
+
+project|vps
+
+artifact|config|bin/vps-apply|/usr/local/sbin/vps-apply|root|root|755|shell
+artifact|config|systemd/vps-apply.service|/etc/systemd/system/vps-apply.service|root|root|644|systemd
+artifact|config|systemd/vps-apply.timer|/etc/systemd/system/vps-apply.timer|root|root|644|systemd
+
+enable_now|vps-apply.timer

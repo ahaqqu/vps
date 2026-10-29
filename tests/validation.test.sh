@@ -102,9 +102,67 @@ assert_ne "${LAST_STATUS}" "0" "a shell syntax error refuses the apply"
 assert_contains "${LAST_OUTPUT}" "bash -n failed" "names the shell failure"
 assert_nothing_installed "shell syntax failure"
 
+# --- A6: the validator is derived from the destination, not chosen ----------
+case_dir wrong-validator
+sed -i 's#|/etc/systemd/journald.conf.d/kajianq.conf|root|root|644|journald#|/etc/systemd/journald.conf.d/kajianq.conf|root|root|644|nginx#' \
+    "${REPO}/kajianq/manifest"
+commit_repo "journald file gated by the wrong validator"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a validator that does not match the destination is refused"
+assert_contains "${LAST_OUTPUT}" "must use validator journald" "names the required validator"
+assert_nothing_installed "validator mismatch"
+
+case_dir no-validator
+sed -i 's#|/etc/logrotate.d/kajianq-proxy|root|root|644|logrotate#|/etc/logrotate.d/kajianq-proxy|root|root|644|none#' \
+    "${REPO}/kajianq/manifest"
+commit_repo "logrotate file with no validator"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a file row with validator none is refused"
+assert_contains "${LAST_OUTPUT}" "declares validator none" "names the mandatory-validation rule"
+assert_nothing_installed "validator none"
+
+# --- A6: postgres is checked against the server's own parameter list -------
+case_dir postgres-key
+printf '\nlog_conections = on\n' >>"${REPO}/kajianq/postgres/99-kajianq.conf"
+commit_repo "postgres typo"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "an unknown postgres parameter refuses the apply"
+assert_contains "${LAST_OUTPUT}" "unknown postgres parameter log_conections" "names the parameter"
+assert_nothing_installed "postgres typo"
+
+case_dir postgres-tool
+printf '\nlog_connections = on\n' >>"${REPO}/kajianq/postgres/99-kajianq.conf"
+commit_repo "postgres change"
+export STUB_FAIL_POSTGRES=1
+run_apply
+unset STUB_FAIL_POSTGRES
+assert_ne "${LAST_STATUS}" "0" "a postgres validator that cannot run refuses the apply"
+assert_contains "${LAST_OUTPUT}" "postgres --describe-config failed" "names the validator failure"
+assert_nothing_installed "postgres validator failure"
+
+# --- A6: journald has a grammar check, not a 'none' row --------------------
+case_dir journald-key
+printf '\nBogusKey=yes\n' >>"${REPO}/kajianq/journald/kajianq.conf"
+commit_repo "journald typo"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "an unknown journald key refuses the apply"
+assert_contains "${LAST_OUTPUT}" "unknown journald key BogusKey" "names the key"
+assert_nothing_installed "journald typo"
+
+case_dir journald-value
+sed -i 's/^Storage=persistent$/Storage=forever/' "${REPO}/kajianq/journald/kajianq.conf"
+commit_repo "journald bad value"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "an invalid journald value refuses the apply"
+assert_contains "${LAST_OUTPUT}" "Storage=forever is not volatile|persistent|auto|none" "names the value rule"
+assert_nothing_installed "journald bad value"
+
 # --- check mode is the same gate, without the git guard ---------------------
+# The candidate is the committed tree: an uncommitted edit is not validated
+# because it is not what an apply would install (A1).
 case_dir check
 printf '\n# __KAJIANQ_FUTURE_TOKEN__\n' >>"${REPO}/kajianq/nginx/kajianq.conf"
+commit_repo "unrendered token in the site"
 run_apply --check
 assert_ne "${LAST_STATUS}" "0" "check mode refuses a bad render"
 assert_contains "${LAST_OUTPUT}" "left unrendered" "check mode names the cause"

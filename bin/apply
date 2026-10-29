@@ -3,39 +3,52 @@
 # owns on the box.
 #
 # It runs as root from a checkout of the protected branch — on a timer through
-# systemd/vps-apply.service, or by hand for a dry run. Its contract, in order:
+# vps/systemd/vps-apply.service, or by hand for a dry run. Its contract, in order:
 #
-#   1. Refuse to run unless the checkout is the protected branch, clean, and
-#      byte-identical to origin/<protected> after a fetch. A local commit that
-#      is not on the protected branch is refused, never applied.
-#   2. Render every placeholder from the project's root-only env file and fail
-#      on a token left unrendered.
-#   3. Validate every candidate BEFORE anything is installed: `nginx -t` on the
-#      rendered site, `systemd-analyze verify` on the units, `logrotate
-#      --debug`, `visudo -cf`, `bash -n` (+ shellcheck when present).
-#   4. Install as one transaction: the previous bytes of every changed file are
-#      recorded under var/lib/vps/transactions first, every write goes through a
-#      same-directory temp file and an atomic rename, and any failure — a
-#      validation error is caught earlier, but a write, a reload or a service
-#      action can still fail — rolls the whole transaction back.
-#   5. Restart nothing that did not change. The applier runs on a timer, so a
-#      no-op pass must not bounce Postgres, nginx or journald.
+#   1. Refuse to run unless the checkout is the protected branch, clean, owned
+#      by root and byte-identical to origin/<protected> after a fetch. A local
+#      commit that is not on the protected branch is refused, never applied.
+#   2. Read manifests and source bytes from the verified commit, never from the
+#      working tree. A source that is not tracked, a symlink blob or a gitlink
+#      is refused, so ignored content cannot be installed as root.
+#   3. Render every placeholder from the project's root-only env file and fail
+#      on a token left unrendered; validator output is redacted of those values.
+#   4. Validate every candidate BEFORE anything is installed. A row cannot opt
+#      out: the validator is derived from the destination (`nginx`, `systemd`,
+#      `logrotate`, `sudoers`, `postgres`, `journald`, `shell`) and a `none` on
+#      a file row is refused.
+#   5. Install as one transaction: previous bytes, journal and the applied-set
+#      snapshot are fsynced before each rewrite, every write goes through a
+#      same-directory temp file plus atomic rename, and any failure rolls the
+#      whole transaction back — files, removals and the enable/active side
+#      effects it performed.
+#   6. Removals converge: a destination the previous applied set names and this
+#      manifest no longer declares is journaled with its bytes and deleted, so
+#      a deleted or renamed manifest row actually leaves the box.
+#   7. Restart nothing that did not change. The applier runs on a timer, so a
+#      no-op pass writes no installed file, creates no transaction and reloads
+#      no service (it records the pass in last_pass).
 #
 # The state directory under <root>/var/lib/vps is the evidence: one directory
 # per transaction with a write-ahead journal, the previous state it may restore,
-# and a final status. A transaction left `applying` by a crash is rolled back by
-# the next run before anything else happens.
+# a snapshot of the applied set it replaces, and a final status. A transaction
+# left `applying` by a crash is rolled back by the next run — and before an
+# explicit --rollback — so a newer half-applied transaction is never skipped in
+# favour of an older one.
 #
 # Testability: `--root <dir>` runs the whole thing against a fixture tree (no
-# ownership is applied, service actions are logged not run), `--dry-run` stops
-# after validation and the plan, and `--check` does the same with no git guard
-# so CI can validate a pull-request checkout. VPS_APPLY_FAIL_AFTER=<n> injects a
-# failure after n changes and is honored only under --root, never on the box.
+# ownership is applied; service actions are logged, or driven through
+# VPS_SYSTEMCTL when a test installs a fake systemctl). `--dry-run` stops after
+# validation and the plan; `--check` does the same with no git guard so CI can
+# validate a pull-request checkout. VPS_APPLY_FAIL_AFTER=<n> injects a failure
+# after n changes and is honored only under --root. VPS_FSYNC_SPY=<file> records
+# the durability barriers instead of running them, also only under --root.
 #
 # Usage:
 #   bin/apply [--repo <dir>] [--root <dir>] [--dry-run|--check]
 #   bin/apply [--repo <dir>] [--root <dir>] --rollback
 #   bin/apply [--repo <dir>] [--root <dir>] --status
+#   bin/apply [--repo <dir>] [--accept-unprotected]
 #   bin/apply --help
 
 set -Eeuo pipefail
@@ -48,12 +61,13 @@ SSH_KEY=""
 COMMIT=""
 STAGE_DIR=""
 TXN_DIR=""
+ACCEPT_UNPROTECTED=0
 
 # shellcheck source=bin/lib.sh
 . "${SCRIPT_DIR}/lib.sh"
 
 usage() {
-    sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,52p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -87,6 +101,10 @@ while [ $# -gt 0 ]; do
             SSH_KEY="${2:?--ssh-key needs a file}"
             shift 2
             ;;
+        --accept-unprotected)
+            ACCEPT_UNPROTECTED=1
+            shift
+            ;;
         --help | -h)
             usage 0
             ;;
@@ -106,18 +124,18 @@ if [ "${TARGET_ROOT}" = "/" ]; then
     FIXTURE=0
 fi
 STATE_DIR="${TARGET_ROOT}/${VPS_STATE_DIR_NAME}"
+APPLIED_TSV="${STATE_DIR}/applied.tsv"
+APPLIED_COMMIT="${STATE_DIR}/applied"
 
 # --- modes that never install ------------------------------------------------
-require_root() {
-    [ "$(id -u)" -eq 0 ] ||
-        die "must run as root: it writes /etc, /usr/local/sbin, and enables units"
-}
-
 # The state file is readable without root so `--status` works from a normal
 # session; everything that writes needs root on the real root.
 show_status() {
+    local protection
+    protection="$(read_protection_state "${STATE_DIR}")"
     if [ ! -d "${STATE_DIR}/transactions" ]; then
         log "no transaction has been applied under ${TARGET_ROOT}"
+        printf 'vps: branch protection: %s\n' "${protection:-not recorded}"
         return 0
     fi
     local dir meta status commit
@@ -128,9 +146,17 @@ show_status() {
         commit="$(printf '%s\n' "${meta}" | sed -n 's/^commit=//p')"
         printf 'vps: %s %s %s\n' "$(basename "${dir}")" "${status}" "${commit:0:12}"
     done
-    if [ -f "${STATE_DIR}/applied" ]; then
+    if [ -f "${APPLIED_COMMIT}" ]; then
         printf 'vps: applied state:\n'
-        sed 's/^/vps:   /' "${STATE_DIR}/applied"
+        sed 's/^/vps:   /' "${APPLIED_COMMIT}"
+    fi
+    if [ -f "${APPLIED_TSV}" ]; then
+        printf 'vps: applied artifacts:\n'
+        sed 's/^/vps:   /' "${APPLIED_TSV}"
+    fi
+    printf 'vps: branch protection: %s\n' "${protection:-not recorded}"
+    if [ "${protection}" = "accepted-unprotected" ]; then
+        printf 'vps:   merge=deploy has NO enforced review on this box (accepted risk)\n'
     fi
 }
 
@@ -165,8 +191,11 @@ load_project_envs() {
     done
 }
 
+# stage_artifacts — materialize every declared source from COMMIT. The working
+# tree is not read, so a modified, ignored or symlinked checkout cannot change
+# what is installed after the clean check.
 stage_artifacts() {
-    local i project kind staged
+    local i project kind staged status
     for i in $(seq 0 $((ART_COUNT - 1))); do
         ART_SKIP[i]=0
         project="${ART_PROJECT[i]}"
@@ -175,7 +204,13 @@ stage_artifacts() {
             ART_RESOLVED_DST[i]="${TARGET_ROOT}${ART_DST[i]}"
             continue
         fi
-        if ! ART_RESOLVED_DST[i]="$(resolve_destination "${TARGET_ROOT}" "${ART_DST[i]}")"; then
+        if ART_RESOLVED_DST[i]="$(resolve_destination "${TARGET_ROOT}" "${ART_DST[i]}")"; then
+            :
+        else
+            status=$?
+            if [ "${status}" -eq 2 ]; then
+                die "refusing to install ${ART_DST[i]}: the destination is ambiguous (see above)"
+            fi
             ART_SKIP[i]=1
             log "skip: ${ART_DST[i]} — no matching directory under ${TARGET_ROOT}"
             continue
@@ -184,8 +219,11 @@ stage_artifacts() {
         # verify` resolves a unit by suffix and rejects a file it cannot name.
         staged="${STAGE_DIR}/${i}-$(basename "${ART_DST[i]}")"
         case "${kind}" in
-            render) render_file "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" "${project}" ;;
-            config | sudoers) cp -- "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" ;;
+            render)
+                materialize_source "${REPO}" "${COMMIT}" "${project}" "${ART_SRC[i]}" "${STAGE_DIR}/${i}-source"
+                render_file "${STAGE_DIR}/${i}-source" "${staged}" "${project}"
+                ;;
+            config | sudoers) materialize_source "${REPO}" "${COMMIT}" "${project}" "${ART_SRC[i]}" "${staged}" ;;
         esac
         chmod "${ART_MODE[i]}" "${staged}"
         ART_STAGED[i]="${staged}"
@@ -208,12 +246,36 @@ http {
 }
 EOF
     if ! output="$(nginx -t -c "${prefix}/nginx.conf" -p "${prefix}" -e stderr 2>&1)"; then
-        die "${label}: nginx -t rejected the rendered config: ${output}"
+        die "$(redact_values "${label}: nginx -t rejected the rendered config: ${output}")"
     fi
 }
 
+# A unit's Exec* command can be tolerated as "not executable" only when the
+# path is one this transaction installs (the marker, the applier wrapper) or a
+# host binary that lives outside the validator's isolated root (bun). A typo in
+# any Exec* line names neither, so it is a real failure.
+systemd_exec_tolerated() {
+    local cmd="$1" i
+    case " ${SYSTEMD_EXEC_ALLOWLIST} " in
+        *" ${cmd} "*) return 0 ;;
+    esac
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        [ "${ART_RESOLVED_DST[i]}" = "${TARGET_ROOT}${cmd}" ] && return 0
+    done
+    return 1
+}
+
+systemd_unit_tolerated() {
+    local unit="$1"
+    case " ${SYSTEMD_UNIT_ALLOWLIST} " in
+        *" ${unit} "*) return 0 ;;
+    esac
+    return 1
+}
+
 validate_systemd() {
-    local staged="$1" label="$2" name="$3" root output status=0 residual
+    local staged="$1" label="$2" name="$3" root output status=0 residual="" line cmd unit
     command -v systemd-analyze >/dev/null 2>&1 ||
         die "${label}: systemd-analyze is not installed, so the unit cannot be validated"
     # Verify against a private root holding only this unit. A plain verify loads
@@ -228,20 +290,32 @@ validate_systemd() {
     # systemd-analyze reports a malformed directive as a warning and exits 0 in
     # some versions, so parse errors are promoted to failures here rather than
     # trusting the exit code.
-    if printf '%s' "${output}" |
-        grep -qiE 'failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'; then
-        die "${label}: systemd-analyze reported a defect: ${output}"
+    if printf '%s' "${output}" | grep -qiE "${SYSTEMD_DEFECT_RE}"; then
+        die "$(redact_values "${label}: systemd-analyze reported a defect: ${output}")"
     fi
     # A candidate is validated BEFORE its transaction is installed, so the
-    # dependency and executable it names may legitimately not exist yet
-    # (`postgresql.service` on a fresh box, the backup marker installed later in
-    # the same transaction). Those are the only failures tolerated; anything
-    # else that made the tool exit nonzero is a real error.
-    residual="$(printf '%s\n' "${output}" |
-        grep -viE 'Command .* is not executable|Failed to create .*: Unit .* not found\.?|Unit .* not found\.?' |
-        grep -v '^$' || true)"
+    # dependency and executable it names may legitimately not exist yet. Those
+    # two classes are tolerated only for a known unit dependency and for a
+    # command this transaction installs (or a host binary in the allowlist);
+    # anything else that made the tool exit nonzero is a real error.
+    while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        case "${line}" in
+            *"Command "*" is not executable"*)
+                cmd="${line#*Command }"
+                cmd="${cmd%% is not executable*}"
+                systemd_exec_tolerated "${cmd}" && continue
+                ;;
+            *"Unit "*" not found"*)
+                unit="${line#*Unit }"
+                unit="${unit%% not found*}"
+                systemd_unit_tolerated "${unit}" && continue
+                ;;
+        esac
+        residual="${residual}${line}"$'\n'
+    done <<<"${output}"
     if [ "${status}" -ne 0 ] && [ -n "${residual}" ]; then
-        die "${label}: systemd-analyze verify failed: ${residual}"
+        die "$(redact_values "${label}: systemd-analyze verify failed: ${residual}")"
     fi
 }
 
@@ -250,14 +324,14 @@ validate_logrotate() {
     command -v logrotate >/dev/null 2>&1 ||
         die "${label}: logrotate is not installed, so the config cannot be validated"
     if ! output="$(logrotate --debug "${staged}" 2>&1)"; then
-        die "${label}: logrotate --debug failed: ${output}"
+        die "$(redact_values "${label}: logrotate --debug failed: ${output}")"
     fi
     # logrotate exits 0 after ignoring a config it will not read (a file owned
     # by a non-root user is the common case), so a bare exit status is not a
     # verdict. The staged copy is root-owned, and a future change that moves
     # staging somewhere else must fail here rather than pass vacuously.
     if printf '%s' "${output}" | grep -qE 'Ignoring |^error:'; then
-        die "${label}: logrotate did not read the config: ${output}"
+        die "$(redact_values "${label}: logrotate did not read the config: ${output}")"
     fi
 }
 
@@ -266,22 +340,157 @@ validate_sudoers() {
     command -v visudo >/dev/null 2>&1 ||
         die "${label}: visudo is not installed, so the grant cannot be validated"
     if ! output="$(visudo -cf "${staged}" 2>&1)"; then
-        die "${label}: visudo -cf failed: ${output}"
+        die "$(redact_values "${label}: visudo -cf failed: ${output}")"
     fi
 }
 
 validate_shell() {
     local staged="$1" label="$2" output
     if ! output="$(bash -n "${staged}" 2>&1)"; then
-        die "${label}: bash -n failed: ${output}"
+        die "$(redact_values "${label}: bash -n failed: ${output}")"
     fi
     if command -v shellcheck >/dev/null 2>&1; then
         if ! output="$(shellcheck --severity=warning -- "${staged}" 2>&1)"; then
-            die "${label}: shellcheck failed: ${output}"
+            die "$(redact_values "${label}: shellcheck failed: ${output}")"
         fi
     else
         warn "${label}: shellcheck not installed; bash -n passed, CI runs the full lint"
     fi
+}
+
+# find_postgres_bin — the server binary, not the client. Debian keeps it out of
+# PATH, so pg_config and the versioned lib dir are consulted as well.
+find_postgres_bin() {
+    local version dir candidate
+    if command -v postgres >/dev/null 2>&1; then
+        command -v postgres
+        return 0
+    fi
+    if command -v pg_config >/dev/null 2>&1; then
+        candidate="$(pg_config --bindir 2>/dev/null || true)/postgres"
+        [ -x "${candidate}" ] && {
+            printf '%s\n' "${candidate}"
+            return 0
+        }
+    fi
+    version=""
+    for dir in /usr/lib/postgresql/*/bin/postgres; do
+        [ -x "${dir}" ] || continue
+        candidate="${dir}"
+    done
+    [ -n "${candidate:-}" ] && {
+        printf '%s\n' "${candidate}"
+        return 0
+    }
+    return 1
+}
+
+# validate_postgres — check a candidate drop-in with the server's own parameter
+# list. The key set comes from `postgres --describe-config`, which is allowed to
+# run as root and does not need a data directory. A misspelled setting (the
+# malformation the restart used to find) is refused before the transaction.
+validate_postgres() {
+    local staged="$1" label="$2" bin list line key lineno=0
+    local -A known=()
+    bin="$(find_postgres_bin)" ||
+        die "${label}: no postgres server binary is available, so the config cannot be validated"
+    list="$("${bin}" --describe-config 2>/dev/null)" ||
+        die "${label}: postgres --describe-config failed; cannot read the parameter list"
+    while IFS= read -r line; do
+        [ -n "${line}" ] || continue
+        key="${line%%[[:space:]]*}"
+        [ -n "${key}" ] && known[${key}]=1
+    done <<<"${list}"
+    [ "${#known[@]}" -gt 0 ] ||
+        die "${label}: postgres --describe-config returned no parameters"
+    while IFS= read -r line || [ -n "${line}" ]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        case "${line}" in
+            '' | '#'*) continue ;;
+        esac
+        [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+        if ! [[ "${line}" =~ ^[[:space:]]*([a-z_][a-z0-9_.]*)[[:space:]]*=[[:space:]]*(.+)$ ]]; then
+            die "${label}: line ${lineno} is not a key = value setting: ${line}"
+        fi
+        key="${BASH_REMATCH[1]}"
+        if [ -z "${known[${key}]:-}" ]; then
+            die "${label}: unknown postgres parameter ${key} (line ${lineno}); the server would ignore it"
+        fi
+    done <"${staged}"
+}
+
+# validate_journald — systemd has no config-test mode for journald.conf, so the
+# drop-in is checked against systemd's own grammar here: one section, known
+# keys, and a value of the type the key expects. A misspelled key or value is a
+# refusal, not a config journald silently ignores.
+validate_journald() {
+    local staged="$1" label="$2" line key value section="" lineno=0
+    while IFS= read -r line || [ -n "${line}" ]; do
+        lineno=$((lineno + 1))
+        line="${line%$'\r'}"
+        case "${line}" in
+            '' | '#'*) continue ;;
+        esac
+        if [[ "${line}" =~ ^[[:space:]]*\[([A-Za-z0-9_.-]+)\][[:space:]]*$ ]]; then
+            section="${BASH_REMATCH[1]}"
+            [ "${section}" = "Journal" ] ||
+                die "${label}: line ${lineno}: unknown section [${section}] (journald reads [Journal])"
+            continue
+        fi
+        if ! [[ "${line}" =~ ^[[:space:]]*([A-Za-z][A-Za-z0-9]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+            die "${label}: line ${lineno} is not a Key=Value setting: ${line}"
+        fi
+        key="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        [ "${section}" = "Journal" ] ||
+            die "${label}: line ${lineno}: ${key} appears before the [Journal] section"
+        [ -n "${value}" ] || die "${label}: line ${lineno}: ${key} has an empty value"
+        case "${key}" in
+            Storage)
+                case "${value}" in
+                    volatile | persistent | auto | none) ;;
+                    *) die "${label}: line ${lineno}: Storage=${value} is not volatile|persistent|auto|none" ;;
+                esac
+                ;;
+            SplitMode)
+                case "${value}" in
+                    none | uid) ;;
+                    *) die "${label}: line ${lineno}: SplitMode=${value} is not none|uid" ;;
+                esac
+                ;;
+            Compress | Seal | ReadKMsg | Audit | ForwardToSyslog | ForwardToKMsg | ForwardToConsole | ForwardToWall)
+                case "${value}" in
+                    yes | no | true | false | 1 | 0) ;;
+                    *) die "${label}: line ${lineno}: ${key}=${value} is not a boolean" ;;
+                esac
+                ;;
+            SystemMaxUse | SystemKeepFree | SystemMaxFileSize | RuntimeMaxUse | RuntimeKeepFree | RuntimeMaxFileSize | LineMax)
+                case "${value}" in
+                    '' | *[!0-9KMGTPEkiBsm]*) die "${label}: line ${lineno}: ${key}=${value} is not a size" ;;
+                esac
+                ;;
+            SystemMaxFiles | RuntimeMaxFiles | RateLimitBurst)
+                case "${value}" in
+                    '' | *[!0-9]*) die "${label}: line ${lineno}: ${key}=${value} is not a number" ;;
+                esac
+                ;;
+            MaxRetentionSec | MaxFileSec | SyncIntervalSec | RateLimitIntervalSec)
+                case "${value}" in
+                    '' | *[!0-9smhdw]*) die "${label}: line ${lineno}: ${key}=${value} is not a time span" ;;
+                esac
+                ;;
+            MaxLevelStore | MaxLevelSyslog | MaxLevelKMsg | MaxLevelConsole | MaxLevelWall)
+                case "${value}" in
+                    emerg | alert | crit | err | warning | notice | info | debug | [0-7]) ;;
+                    *) die "${label}: line ${lineno}: ${key}=${value} is not a log level" ;;
+                esac
+                ;;
+            *)
+                die "${label}: line ${lineno}: unknown journald key ${key}; journald would ignore it"
+                ;;
+        esac
+    done <"${staged}"
 }
 
 validate_all() {
@@ -296,39 +505,80 @@ validate_all() {
             logrotate) validate_logrotate "${ART_STAGED[i]}" "${label}" ;;
             sudoers) validate_sudoers "${ART_STAGED[i]}" "${label}" ;;
             shell) validate_shell "${ART_STAGED[i]}" "${label}" ;;
-            none) ;;
+            postgres) validate_postgres "${ART_STAGED[i]}" "${label}" ;;
+            journald) validate_journald "${ART_STAGED[i]}" "${label}" ;;
+            none) die "${label}: validator none reached the install loop" ;;
         esac
     done
 }
 
 print_plan() {
-    local i action
+    local i action path unit
     for i in $(seq 0 $((ART_COUNT - 1))); do
         if [ "${ART_SKIP[i]}" -ne 0 ]; then
             printf 'vps: plan: %-10s %s (no matching directory)\n' "skip" "${ART_DST[i]}"
             continue
         fi
         if [ "${ART_KIND[i]}" = "link" ]; then
-            action="$(link_action "${ART_SRC[i]}" "${ART_RESOLVED_DST[i]}")"
+            action="$(decide_action "link" "${ART_SRC[i]}" "${ART_RESOLVED_DST[i]}" "-" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
         else
-            action="$(file_action "${ART_STAGED[i]}" "${ART_RESOLVED_DST[i]}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
+            action="$(decide_action "${ART_KIND[i]}" "${ART_STAGED[i]}" "${ART_RESOLVED_DST[i]}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
         fi
-        printf 'vps: plan: %-10s %s (%s)\n' "${action}" "${ART_DST[i]}" "${ART_PROJECT[i]}"
+        case "${action}" in
+            refuse:*)
+                printf 'vps: plan: %-10s %s (%s: %s)\n' "refuse" "${ART_RESOLVED_DST[i]}" "${ART_PROJECT[i]}" "${action#refuse:}"
+                ;;
+            *)
+                printf 'vps: plan: %-10s %s (%s, %s)\n' "${action}" "${ART_RESOLVED_DST[i]}" "${ART_PROJECT[i]}" "${ART_KIND[i]}"
+                ;;
+        esac
+    done
+    for path in "${REMOVE_PATHS[@]}"; do
+        printf 'vps: plan: %-10s %s (no longer declared)\n' "remove" "${path}"
+    done
+    for unit in "${REMOVE_UNITS[@]}"; do
+        printf 'vps: plan: %-10s %s (no longer declared)\n' "disable" "${unit}"
     done
 }
 
 # --- transaction -------------------------------------------------------------
+# Durability barriers. A process crash leaves the journal on disk already; a
+# power loss does not, so each journal append, previous-bytes copy and rename is
+# flushed before the next step can make it unrecoverable. Fixture mode records
+# the barriers instead of running them so the ordering is testable.
+fsync_file() {
+    local path="$1"
+    if [ "${FIXTURE}" -eq 1 ]; then
+        [ -n "${VPS_FSYNC_SPY:-}" ] && printf 'file %s\n' "${path}" >>"${VPS_FSYNC_SPY}"
+        return 0
+    fi
+    sync -d -- "${path}" 2>/dev/null || sync
+}
+
+fsync_dir() {
+    local dir="$1"
+    if [ "${FIXTURE}" -eq 1 ]; then
+        [ -n "${VPS_FSYNC_SPY:-}" ] && printf 'dir %s\n' "${dir}" >>"${VPS_FSYNC_SPY}"
+        return 0
+    fi
+    sync -f -- "${dir}" 2>/dev/null || sync
+}
+
 set_status() {
     local status="$1" dir="$2"
     {
         grep -v '^status=' "${dir}/meta" 2>/dev/null || true
         printf 'status=%s\n' "${status}"
     } >"${dir}/meta.tmp"
+    fsync_file "${dir}/meta.tmp"
     mv "${dir}/meta.tmp" "${dir}/meta"
+    fsync_dir "${dir}"
 }
 
 journal() {
     printf '%s\n' "$*" >>"${TXN_DIR}/journal"
+    fsync_file "${TXN_DIR}/journal"
+    fsync_dir "${TXN_DIR}"
 }
 
 new_transaction() {
@@ -344,6 +594,22 @@ new_transaction() {
     : >"${TXN_DIR}/journal"
     printf 'status=applying\ncommit=%s\nstarted=%s\n' \
         "${COMMIT}" "$(date -u +%FT%TZ)" >"${TXN_DIR}/meta"
+    fsync_file "${TXN_DIR}/journal"
+    fsync_file "${TXN_DIR}/meta"
+    fsync_dir "${TXN_DIR}/previous"
+    fsync_dir "${TXN_DIR}"
+    fsync_dir "${STATE_DIR}/transactions"
+    # The applied set this transaction replaces: --rollback restores it as the
+    # state description, and recovery uses it to undo a half-finished change.
+    if [ -f "${APPLIED_TSV}" ]; then
+        cp -a -- "${APPLIED_TSV}" "${TXN_DIR}/applied.tsv.before"
+        fsync_file "${TXN_DIR}/applied.tsv.before"
+    fi
+    if [ -f "${APPLIED_COMMIT}" ]; then
+        cp -a -- "${APPLIED_COMMIT}" "${TXN_DIR}/applied.before"
+        fsync_file "${TXN_DIR}/applied.before"
+    fi
+    fsync_dir "${TXN_DIR}"
 }
 
 ensure_parent() {
@@ -352,6 +618,17 @@ ensure_parent() {
     [ -d "${parent}" ] && return 0
     journal "mkdir|${parent}"
     mkdir -p "${parent}" || return 1
+    fsync_dir "$(dirname "${parent}")"
+    fsync_dir "${parent}"
+}
+
+# save_previous <source> <previous-path> — copy bytes and flush them before the
+# journal can claim the modification.
+save_previous() {
+    local src="$1" prev="$2"
+    cp -a -- "${src}" "${prev}" || return 1
+    fsync_file "${prev}"
+    fsync_dir "$(dirname "${prev}")"
 }
 
 install_file() {
@@ -363,7 +640,9 @@ install_file() {
     else
         install -m "${mode}" "${staged}" "${tmp}" || return 1
     fi
+    fsync_file "${tmp}"
     mv -f "${tmp}" "${dst}" || return 1
+    fsync_dir "$(dirname "${dst}")"
 }
 
 # Test-only failure injection. It is ignored unless the target is a fixture
@@ -381,74 +660,215 @@ inject_failure() {
 }
 
 declare -a CHANGED_PATHS=()
+CHANGES=0
 
 record_changed_path() {
     CHANGED_PATHS+=("$1")
 }
 
-INSTALL_CHANGES=0
-
 install_all() {
-    local i kind dst action current prev changes=0
+    local i kind dst action current prev
     for i in $(seq 0 $((ART_COUNT - 1))); do
         [ "${ART_SKIP[i]}" -eq 0 ] || continue
         kind="${ART_KIND[i]}"
         dst="${ART_RESOLVED_DST[i]}"
         if [ "${kind}" = "link" ]; then
-            action="$(link_action "${ART_SRC[i]}" "${dst}")"
-            if [ "${action}" = "unchanged" ]; then
+            action="$(decide_action "link" "${ART_SRC[i]}" "${dst}" "-" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
+        else
+            action="$(decide_action "${kind}" "${ART_STAGED[i]}" "${dst}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
+        fi
+        case "${action}" in
+            unchanged)
                 log "unchanged: ${dst}"
                 continue
-            fi
-            if [ -e "${dst}" ] && [ ! -L "${dst}" ]; then
-                apply_failed 1 "refusing: ${dst} exists and is not a symlink; a link artifact never replaces a real file"
-            fi
-            ensure_parent "${dst}" || return 1
+                ;;
+            refuse:*)
+                apply_failed 1 "${action#refuse:}"
+                ;;
+        esac
+        ensure_parent "${dst}" || return 1
+        if [ "${kind}" = "link" ]; then
             current="$(readlink "${dst}" 2>/dev/null || true)"
             journal "link|${dst}|${current}"
             record_changed_path "${dst}"
             ln -sfn "${ART_SRC[i]}" "${dst}" || return 1
+            fsync_dir "$(dirname "${dst}")"
             log "linked: ${dst} -> ${ART_SRC[i]}"
-            changes=$((changes + 1))
-            inject_failure "${changes}" || apply_failed 1 "injected failure after ${changes} change(s)"
-            continue
-        fi
-        action="$(file_action "${ART_STAGED[i]}" "${dst}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
-        if [ "${action}" = "unchanged" ]; then
-            log "unchanged: ${dst}"
-            continue
-        fi
-        if [ -L "${dst}" ]; then
-            apply_failed 1 "refusing: ${dst} is a symlink where a regular file is declared; remove it by hand so the change is explicit"
-        fi
-        if [ -d "${dst}" ]; then
-            apply_failed 1 "refusing: ${dst} is a directory where a file is declared"
-        fi
-        ensure_parent "${dst}" || return 1
-        if [ -e "${dst}" ]; then
-            prev="${TXN_DIR}/previous/${i}"
-            # The copy is taken before the journal claims a modification: a
-            # failed copy must leave a journal a rollback can trust.
-            cp -a -- "${dst}" "${prev}" || return 1
-            journal "modify|${dst}|previous/${i}"
         else
-            journal "create|${dst}"
+            if [ -e "${dst}" ]; then
+                prev="${TXN_DIR}/previous/${i}"
+                # The copy is taken before the journal claims a modification: a
+                # failed copy must leave a journal a rollback can trust.
+                save_previous "${dst}" "${prev}" || return 1
+                journal "modify|${dst}|previous/${i}"
+            else
+                journal "create|${dst}"
+            fi
+            record_changed_path "${dst}"
+            install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
+            log "${action}: ${dst}"
         fi
-        record_changed_path "${dst}"
-        install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
-        log "${action}: ${dst}"
-        changes=$((changes + 1))
-        inject_failure "${changes}" || apply_failed 1 "injected failure after ${changes} change(s)"
+        CHANGES=$((CHANGES + 1))
+        inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
     done
-    INSTALL_CHANGES="${changes}"
-    log "installed ${changes} change(s)"
+}
+
+# --- removals ----------------------------------------------------------------
+declare -a REMOVE_PATHS=()
+declare -a REMOVE_UNITS=()
+
+# plan_removals — the applied set is authoritative. A destination the previous
+# successful transaction recorded and this manifest no longer declares is a
+# removal (a deleted row or a rename); an enable the manifest no longer declares
+# is a disable.
+plan_removals() {
+    local line project kind declared resolved hash unit i
+    local -A declared_paths=() declared_units=()
+    [ -f "${APPLIED_TSV}" ] || return 0
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        declared_paths["${ART_RESOLVED_DST[i]}"]=1
+        declared_paths["${ART_DST[i]}"]=1
+    done
+    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+        declared_units[${unit}]=1
+    done
+    while IFS='|' read -r project kind declared resolved hash; do
+        [ -n "${kind}" ] || continue
+        case "${kind}" in
+            file | link)
+                [ -n "${declared_paths[${resolved}]:-}" ] || REMOVE_PATHS+=("${resolved}")
+                ;;
+            enable | enable-now)
+                [ -n "${declared_units[${declared}]:-}" ] || REMOVE_UNITS+=("${declared}")
+                ;;
+        esac
+    done <"${APPLIED_TSV}"
+}
+
+remove_all() {
+    local path prev unit n=0
+    for unit in "${REMOVE_UNITS[@]}"; do
+        svc_disable_orphan "${unit}" || apply_failed 1 "cannot disable ${unit}"
+    done
+    for path in "${REMOVE_PATHS[@]}"; do
+        case "${path}" in
+            */etc/systemd/system/*) svc_disable_orphan "${path##*/}" || apply_failed 1 "cannot disable ${path##*/}" ;;
+        esac
+        if [ ! -e "${path}" ] && [ ! -L "${path}" ]; then
+            log "already absent: ${path}"
+            continue
+        fi
+        prev="${TXN_DIR}/previous/remove-${n}"
+        save_previous "${path}" "${prev}" || return 1
+        journal "remove|${path}|previous/remove-${n}"
+        record_changed_path "${path}"
+        rm -f -- "${path}" || return 1
+        fsync_dir "$(dirname "${path}")"
+        n=$((n + 1))
+        CHANGES=$((CHANGES + 1))
+        log "removed: ${path}"
+        inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+    done
 }
 
 # --- service actions ---------------------------------------------------------
 # Paths, not artifact names, decide what has to happen: a project may add a
-# unit or a site without the applier learning about the project. Only a path
-# that actually changed is acted on, so a timer pass over an unchanged tree
-# touches no service.
+# unit or a site without the applier learning about the project. Only a side
+# effect that is not already in place runs, and every one is journaled with the
+# pre-state so a rollback can put the box back — not just its files.
+SVC_CHANGES=0
+declare -A SVC_PRE_DONE=()
+declare -A SVC_PRE_ENABLED=()
+declare -A SVC_PRE_ACTIVE=()
+
+# run_systemctl executes the real tool on the box; fixture mode uses the fake
+# a test installs (VPS_SYSTEMCTL), never the host's systemd.
+run_systemctl() {
+    if [ "${FIXTURE}" -eq 0 ]; then
+        systemctl "$@"
+    elif [ -n "${VPS_SYSTEMCTL:-}" ]; then
+        "${VPS_SYSTEMCTL}" "$@"
+    else
+        log "fixture: would run: systemctl $*"
+        return 0
+    fi
+}
+
+svc_query() {
+    local verb="$1" state
+    if [ "${FIXTURE}" -eq 0 ]; then
+        state="$(systemctl "${verb}" "$2" 2>/dev/null || true)"
+    elif [ -n "${VPS_SYSTEMCTL:-}" ]; then
+        state="$("${VPS_SYSTEMCTL}" "${verb}" "$2" 2>/dev/null || true)"
+    else
+        state="unknown"
+    fi
+    [ -n "${state}" ] || state="unknown"
+    printf '%s\n' "${state}"
+}
+
+svc_pre() {
+    local unit="$1" enabled active
+    [ -z "${SVC_PRE_DONE[${unit}]:-}" ] || return 0
+    enabled="$(svc_query is-enabled "${unit}")"
+    active="$(svc_query is-active "${unit}")"
+    SVC_PRE_DONE[${unit}]=1
+    SVC_PRE_ENABLED[${unit}]="${enabled}"
+    SVC_PRE_ACTIVE[${unit}]="${active}"
+    journal "svc-pre|${unit}|${enabled}|${active}"
+}
+
+svc_enable() {
+    local unit="$1" now="$2" enabled active
+    svc_pre "${unit}"
+    enabled="${SVC_PRE_ENABLED[${unit}]}"
+    active="${SVC_PRE_ACTIVE[${unit}]}"
+    # Fixture mode without a fake systemctl cannot observe the state; record
+    # the would-run line without claiming a change, so a no-op fixture pass
+    # stays a no-op.
+    if [ "${enabled}" = "unknown" ]; then
+        if [ "${now}" -eq 1 ]; then
+            run_systemctl enable --now "${unit}" || return 1
+        else
+            run_systemctl enable "${unit}" || return 1
+        fi
+        return 0
+    fi
+    if [ "${enabled}" = "enabled" ] || [ "${enabled}" = "enabled-runtime" ]; then
+        if [ "${now}" -eq 0 ] || [ "${active}" = "active" ]; then
+            log "already enabled: ${unit}"
+            return 0
+        fi
+    fi
+    if [ "${now}" -eq 1 ]; then
+        run_systemctl enable --now "${unit}" || return 1
+        journal "svc|enable-now|${unit}"
+        log "enabled --now: ${unit}"
+    else
+        run_systemctl enable "${unit}" || return 1
+        journal "svc|enable|${unit}"
+        log "enabled: ${unit}"
+    fi
+    SVC_CHANGES=$((SVC_CHANGES + 1))
+}
+
+svc_disable_orphan() {
+    local unit="$1" enabled
+    svc_pre "${unit}"
+    enabled="${SVC_PRE_ENABLED[${unit}]}"
+    case "${enabled}" in
+        enabled | enabled-runtime)
+            run_systemctl disable "${unit}" || return 1
+            journal "svc|disable|${unit}"
+            log "disabled: ${unit}"
+            SVC_CHANGES=$((SVC_CHANGES + 1))
+            ;;
+        unknown) log "fixture: would run: systemctl disable ${unit}" ;;
+        *) log "not enabled: ${unit}" ;;
+    esac
+}
+
 action_nginx() {
     if [ "${FIXTURE}" -eq 0 ]; then
         nginx -t || return 1
@@ -473,7 +893,7 @@ run_service_actions() {
         if [ "${FIXTURE}" -eq 0 ]; then
             systemctl daemon-reload || return 1
         else
-            log "fixture: would run: systemctl daemon-reload"
+            run_systemctl daemon-reload || return 1
         fi
     fi
     if [ "${need_nginx}" -eq 1 ]; then
@@ -483,50 +903,41 @@ run_service_actions() {
         if [ "${FIXTURE}" -eq 0 ]; then
             systemctl restart systemd-journald || return 1
         else
-            log "fixture: would run: systemctl restart systemd-journald"
+            run_systemctl restart systemd-journald || return 1
         fi
     fi
     if [ "${need_postgres}" -eq 1 ]; then
         if [ "${FIXTURE}" -eq 0 ]; then
             systemctl restart postgresql || return 1
         else
-            log "fixture: would run: systemctl restart postgresql"
+            run_systemctl restart postgresql || return 1
         fi
     fi
-    # A rollback restores files only: it must not enable a unit the rolled-back
-    # transaction did not declare. Enabling on an apply is idempotent and does
-    # not restart anything, so it runs on every pass.
+    # A rollback restores files and reverses the enable journal itself; it must
+    # not enable anything the rolled-back transaction did not declare.
     [ "${phase}" = "apply" ] || return 0
     for unit in "${ENABLES[@]}"; do
-        if [ "${FIXTURE}" -eq 0 ]; then
-            systemctl enable "${unit}" || return 1
-        else
-            log "fixture: would run: systemctl enable ${unit}"
-        fi
+        svc_enable "${unit}" 0 || return 1
     done
     for unit in "${ENABLE_NOWS[@]}"; do
-        if [ "${FIXTURE}" -eq 0 ]; then
-            systemctl enable --now "${unit}" || return 1
-        else
-            log "fixture: would run: systemctl enable --now ${unit}"
-        fi
+        svc_enable "${unit}" 1 || return 1
     done
     for unit in "${RESET_FAILED_UNITS[@]}"; do
         # Clear a recorded failure only when the unit's definition changed this
         # pass: clearing it on every timer tick would hide a genuinely failing
         # backup behind a green applier.
-        local unit_path=""
+        local unit_path="" found=0
         for path in "${CHANGED_PATHS[@]}"; do
             case "${path}" in
-                *"/etc/systemd/system/${unit}") unit_path="${path}" ;;
+                *"/etc/systemd/system/${unit}") found=1; unit_path="${path}" ;;
             esac
         done
-        [ -n "${unit_path}" ] || continue
-        if [ "${FIXTURE}" -eq 0 ]; then
-            systemctl reset-failed "${unit}" || return 1
-        else
-            log "fixture: would run: systemctl reset-failed ${unit}"
-        fi
+        [ "${found}" -eq 1 ] || continue
+        svc_pre "${unit}"
+        run_systemctl reset-failed "${unit}" || return 1
+        journal "svc|reset-failed|${unit}"
+        SVC_CHANGES=$((SVC_CHANGES + 1))
+        log "reset-failed: ${unit} (${unit_path})"
     done
 }
 
@@ -536,22 +947,101 @@ restore_file() {
     local tmp="${dst}.vps-apply-new"
     rm -f "${tmp}"
     cp -a -- "${previous}" "${tmp}" || return 1
+    fsync_file "${tmp}"
     mv -f "${tmp}" "${dst}" || return 1
+    fsync_dir "$(dirname "${dst}")"
+}
+
+rollback_service_action() {
+    local action="$1" unit="$2" enabled active
+    enabled="${SVC_PRE_ENABLED[${unit}]:-unknown}"
+    active="${SVC_PRE_ACTIVE[${unit}]:-unknown}"
+    case "${action}" in
+        enable)
+            case "${enabled}" in
+                enabled | enabled-runtime) ;;
+                unknown) warn "rollback: could not determine whether ${unit} was enabled before this transaction" ;;
+                *)
+                    run_systemctl disable "${unit}" || warn "rollback: could not disable ${unit}"
+                    log "rollback: disabled ${unit}"
+                    ;;
+            esac
+            ;;
+        enable-now)
+            case "${active}" in
+                active) ;;
+                unknown) warn "rollback: could not determine whether ${unit} was active before this transaction" ;;
+                *)
+                    run_systemctl stop "${unit}" || warn "rollback: could not stop ${unit}"
+                    log "rollback: stopped ${unit}"
+                    ;;
+            esac
+            case "${enabled}" in
+                enabled | enabled-runtime) ;;
+                unknown) ;;
+                *)
+                    run_systemctl disable "${unit}" || warn "rollback: could not disable ${unit}"
+                    log "rollback: disabled ${unit}"
+                    ;;
+            esac
+            ;;
+        disable)
+            case "${enabled}" in
+                enabled | enabled-runtime)
+                    run_systemctl enable "${unit}" || warn "rollback: could not re-enable ${unit}"
+                    log "rollback: re-enabled ${unit}"
+                    ;;
+                *) ;;
+            esac
+            ;;
+        reset-failed) ;;
+        *) warn "rollback: unknown service action ${action} for ${unit}" ;;
+    esac
+}
+
+restore_applied_snapshot() {
+    local dir="$1"
+    if [ -f "${dir}/applied.tsv.before" ]; then
+        cp -a -- "${dir}/applied.tsv.before" "${APPLIED_TSV}"
+        fsync_file "${APPLIED_TSV}"
+        fsync_dir "${STATE_DIR}"
+    else
+        rm -f "${APPLIED_TSV}"
+    fi
+    if [ -f "${dir}/applied.before" ]; then
+        cp -a -- "${dir}/applied.before" "${APPLIED_COMMIT}"
+        fsync_file "${APPLIED_COMMIT}"
+        fsync_dir "${STATE_DIR}"
+    else
+        rm -f "${APPLIED_COMMIT}"
+    fi
 }
 
 rollback_transaction() {
     local dir="$1"
-    local journal_file="${dir}/journal" line op path extra i
+    local journal_file="${dir}/journal" line op path extra i unit
     local -a lines
+    local -A pre_enabled=() pre_active=()
     [ -f "${journal_file}" ] || return 0
     mapfile -t lines <"${journal_file}"
     CHANGED_PATHS=()
-    for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+    # The pre-state is recorded before the action, so a reverse pass needs the
+    # whole journal first: the action line comes before the values it restores.
+    for i in "${!lines[@]}"; do
+        IFS='|' read -r op path extra unit <<<"${lines[i]}"
+        if [ "${op}" = "svc-pre" ]; then
+            pre_enabled[${path}]="${extra}"
+            pre_active[${path}]="${unit}"
+        fi
+    done
+    for i in "${!lines[@]}"; do
         line="${lines[i]}"
         [ -n "${line}" ] || continue
         IFS='|' read -r op path extra <<<"${line}"
+        SVC_PRE_ENABLED=()
+        SVC_PRE_ACTIVE=()
         case "${op}" in
-            modify)
+            modify | remove)
                 restore_file "${dir}/${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
@@ -570,6 +1060,13 @@ rollback_transaction() {
             mkdir)
                 rmdir "${path}" 2>/dev/null || true
                 ;;
+            svc)
+                # svc|<action>|<unit>; the pre-state prepass indexed by unit.
+                SVC_PRE_ENABLED[${extra}]="${pre_enabled[${extra}]:-unknown}"
+                SVC_PRE_ACTIVE[${extra}]="${pre_active[${extra}]:-unknown}"
+                rollback_service_action "${path}" "${extra}"
+                ;;
+            svc-pre) ;;
             *)
                 warn "rollback: unknown journal op ${op} in ${journal_file}"
                 return 1
@@ -579,6 +1076,7 @@ rollback_transaction() {
     # Best effort: the previous state is on disk even if a reload fails, and a
     # failed reload must not mask the failure that triggered the rollback.
     run_service_actions restore || warn "rollback: a service action failed; the files are restored but a reload is still needed"
+    restore_applied_snapshot "${dir}"
     return 0
 }
 
@@ -591,7 +1089,7 @@ apply_failed() {
         warn "rolling back transaction $(basename "${TXN_DIR}")"
         if rollback_transaction "${TXN_DIR}"; then
             set_status rolled_back "${TXN_DIR}"
-            warn "rollback complete — the box is back to its previous files"
+            warn "rollback complete — the box is back to its previous files and service enable state"
         else
             printf 'vps: ERROR: rollback FAILED; the box may be partially applied. Inspect %s\n' \
                 "${TXN_DIR}" >&2
@@ -613,22 +1111,42 @@ recover_interrupted() {
     done
 }
 
+# --- applied state -----------------------------------------------------------
 write_state() {
-    local i project hash tmp="${STATE_DIR}/applied.tsv.tmp"
+    local i project hash tmp="${APPLIED_TSV}.tmp" idx
     : >"${tmp}"
+    local state_kind
     for i in $(seq 0 $((ART_COUNT - 1))); do
         [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        # The applied set records what was installed (a file or a link), not the
+        # manifest's rendering kind: the diff that removes it only needs to know
+        # whether to delete a file or a symlink.
         if [ "${ART_KIND[i]}" = "link" ]; then
+            state_kind="link"
             hash="link:${ART_SRC[i]}"
         else
+            state_kind="file"
             hash="$(sha256sum "${ART_RESOLVED_DST[i]}" | cut -d' ' -f1)"
         fi
-        printf '%s|%s|%s|%s\n' \
-            "${ART_PROJECT[i]}" "${ART_DST[i]}" "${hash}" "${ART_MODE[i]}" >>"${tmp}"
+        printf '%s|%s|%s|%s|%s\n' \
+            "${ART_PROJECT[i]}" "${state_kind}" "${ART_DST[i]}" \
+            "${ART_RESOLVED_DST[i]}" "${hash}" >>"${tmp}"
     done
-    mv "${tmp}" "${STATE_DIR}/applied.tsv"
+    for idx in "${!ENABLES[@]}"; do
+        printf '%s|enable|%s|%s|-\n' "${ENABLE_PROJECTS[idx]}" "${ENABLES[idx]}" "${ENABLES[idx]}" >>"${tmp}"
+    done
+    for idx in "${!ENABLE_NOWS[@]}"; do
+        printf '%s|enable-now|%s|%s|-\n' "${ENABLE_NOW_PROJECTS[idx]}" "${ENABLE_NOWS[idx]}" "${ENABLE_NOWS[idx]}" >>"${tmp}"
+    done
+    fsync_file "${tmp}"
+    mv "${tmp}" "${APPLIED_TSV}"
+    fsync_dir "${STATE_DIR}"
+    local commit_tmp="${APPLIED_COMMIT}.tmp"
     printf 'commit=%s\napplied_at=%s\nartifacts=%s\n' \
-        "${COMMIT}" "$(date -u +%FT%TZ)" "${ART_COUNT}" >"${STATE_DIR}/applied"
+        "${COMMIT}" "$(date -u +%FT%TZ)" "$(wc -l <"${APPLIED_TSV}")" >"${commit_tmp}"
+    fsync_file "${commit_tmp}"
+    mv "${commit_tmp}" "${APPLIED_COMMIT}"
+    fsync_dir "${STATE_DIR}"
 }
 
 # A pass that changed nothing is recorded as a pass, not as a transaction. If
@@ -636,8 +1154,12 @@ write_state() {
 # directory, and — worse — make `--rollback` step back over an empty pass
 # instead of over the change the operator meant to undo.
 write_pass() {
+    local tmp="${STATE_DIR}/last_pass.tmp"
     printf 'commit=%s\nchecked_at=%s\nchanges=0\n' \
-        "${COMMIT}" "$(date -u +%FT%TZ)" >"${STATE_DIR}/last_pass"
+        "${COMMIT}" "$(date -u +%FT%TZ)" >"${tmp}"
+    fsync_file "${tmp}"
+    mv -f "${tmp}" "${STATE_DIR}/last_pass"
+    fsync_dir "${STATE_DIR}"
 }
 
 latest_applied_transaction() {
@@ -657,15 +1179,57 @@ latest_applied_transaction() {
 
 do_rollback() {
     local txn
+    # A crash-left transaction is newer than any applied one. Rolling back the
+    # older transaction first would restore bytes the next recovery then
+    # overwrites, leaving a newer half-applied change and an older rolled-back
+    # one — so recovery always happens first, under the lock.
+    recover_interrupted
     txn="$(latest_applied_transaction)"
     [ -n "${txn}" ] || die "no applied transaction to roll back"
     warn "rolling back $(basename "${txn}")"
     rollback_transaction "${txn}" || die "rollback failed; inspect ${txn}/journal"
     set_status rolled_back "${txn}"
-    rm -f "${STATE_DIR}/applied.tsv"
     printf 'rolled_back_transaction=%s\nrolled_back_at=%s\n' \
-        "$(basename "${txn}")" "$(date -u +%FT%TZ)" >"${STATE_DIR}/applied"
-    log "rollback complete; the previous files are restored"
+        "$(basename "${txn}")" "$(date -u +%FT%TZ)" >"${APPLIED_COMMIT}"
+    fsync_file "${APPLIED_COMMIT}"
+    log "rollback complete; the previous files, removals and enable state are restored"
+}
+
+# --- branch-protection gate --------------------------------------------------
+# require_protection_decision — refuse to arm the applier's own timer unless a
+# protection decision is recorded. bin/bootstrap records `enforced` after asking
+# the repository, or `accepted-unprotected` after the operator passes
+# --accept-unprotected and reads what that accepts. The timer cannot pass a flag,
+# so the decision is state; a missing record is a refusal, not a default.
+require_protection_decision() {
+    local arming=0 unit state
+    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+        [ "${unit}" = "vps-apply.timer" ] && arming=1
+    done
+    [ "${arming}" -eq 1 ] || return 0
+    if [ "${ACCEPT_UNPROTECTED}" -eq 1 ]; then
+        state="$(protection_state)"
+        [ "${state}" = "enforced" ] || state="accepted-unprotected"
+        write_protection_state "${STATE_DIR}" "${state}" "--accept-unprotected"
+        if [ "${state}" = "accepted-unprotected" ]; then
+            explain_unprotected
+        fi
+        return 0
+    fi
+    state="$(read_protection_state "${STATE_DIR}")"
+    case "${state}" in
+        enforced | accepted-unprotected) return 0 ;;
+    esac
+    printf '%s\n' \
+        "vps: refusing to arm vps-apply.timer: no branch-protection decision is recorded." \
+        "vps:   Merge rights to this repository equal root on this box, so arming the" \
+        "vps:   timer without an enforced review gate needs an explicit decision." \
+        "vps:   Run bin/bootstrap (it asks the repository with GH_TOKEN) or pass" \
+        "vps:   --accept-unprotected after reading what that accepts." \
+        "vps:   Options: GitHub Pro branch protection; make the repository public" \
+        "vps:   (protection is free there); or accept the risk with one writer who" \
+        "vps:   never pushes to main directly." >&2
+    exit 1
 }
 
 # --- main --------------------------------------------------------------------
@@ -679,6 +1243,11 @@ fi
 if [ "${MODE}" = "install" ] || [ "${MODE}" = "dry-run" ]; then
     verify_checkout "${REPO}" "${FIXTURE}" "${SSH_KEY}"
     COMMIT="${CHECKOUT_COMMIT}"
+else
+    git -C "${REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
+        die "${REPO} is not a git checkout; --check and --rollback read the commit, not the tree"
+    COMMIT="$(git -C "${REPO}" rev-parse HEAD)" ||
+        die "cannot resolve HEAD in ${REPO}"
 fi
 
 # A mutating pass is serialized: two timers racing over one file would each
@@ -694,14 +1263,18 @@ if [ "${MODE}" = "rollback" ]; then
     exit 0
 fi
 
-parse_manifests "${REPO}"
+parse_manifests "${REPO}" "${COMMIT}"
 [ "${ART_COUNT}" -gt 0 ] || die "${REPO}: no project manifest declares an artifact"
+if [ "${MODE}" = "install" ]; then
+    require_protection_decision
+fi
 load_project_envs
 
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vps-apply.XXXXXX")"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 stage_artifacts
 validate_all
+plan_removals
 print_plan
 
 if [ "${MODE}" = "dry-run" ] || [ "${MODE}" = "check" ]; then
@@ -710,11 +1283,13 @@ if [ "${MODE}" = "dry-run" ] || [ "${MODE}" = "check" ]; then
 fi
 
 recover_interrupted
+plan_removals
 new_transaction
 trap 'apply_failed "$?" "${BASH_COMMAND}"' ERR
 install_all
+remove_all
 run_service_actions apply
-if [ "${INSTALL_CHANGES}" -eq 0 ]; then
+if [ "$((CHANGES + SVC_CHANGES))" -eq 0 ]; then
     rm -rf "${TXN_DIR}"
     TXN_DIR=""
     write_pass
