@@ -4,10 +4,10 @@
 #
 # The tests drive bin/apply against a throwaway fixture root and a throwaway
 # git checkout with a local bare origin. The host's own nginx, systemd-analyze,
-# logrotate, visudo and shellcheck are replaced by stubs on PATH, so the tests
-# assert what the applier does with a validator's verdict without depending on
-# the tools being installed. CI runs the real tools against the real configs in
-# a second job.
+# logrotate, visudo, shellcheck, postgres, pg_lsclusters and pg_config are
+# replaced by stubs on PATH, so the tests assert what the applier does with a
+# validator's verdict without depending on the tools being installed. CI runs
+# the real tools against the real configs in a second job.
 #
 # Assertions never abort the file: every failed expectation is reported and the
 # file's exit status is nonzero at the end, so one run shows the whole picture.
@@ -138,6 +138,12 @@ case "${name}" in
         exit 0
         ;;
     pg_lsclusters) printf '%s\n' "${PG_LSCLUSTERS_OUTPUT:-}" ; exit 0 ;;
+    pg_config)
+        case "${1:-}" in
+            --version) printf '%s\n' "${PG_CONFIG_VERSION_OUTPUT:-}" ;;
+            *) exit 0 ;;
+        esac
+        ;;
     gh)
         case "${STUB_GH_PROTECTION:-}" in
             enforced)
@@ -165,7 +171,7 @@ exit 0
 STUB
     chmod +x "${STUB_DIR}/stub"
     local tool
-    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters gh; do
+    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters pg_config gh; do
         ln -sf stub "${STUB_DIR}/${tool}"
     done
     export PATH="${STUB_DIR}:${PATH}"

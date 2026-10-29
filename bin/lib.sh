@@ -481,22 +481,26 @@ render_file() {
 # postgres_online_clusters <target-root>
 #
 # Prints the conf.d directories of the online Postgres clusters, one per line.
-# `pg_lsclusters` is Debian's own view of which cluster is running; when it is
-# absent, `pg_config` names the installed major version. An ambiguous glob with
-# several version directories is exactly the state a major upgrade leaves
-# behind, and the first directory is not necessarily the running one.
+# `pg_lsclusters` is Debian's own view of which cluster is running and, when it
+# is installed, its answer is authoritative: no online cluster is a refusal, not
+# a cue to guess from `pg_config`, which names what is installed rather than
+# what is running. Only when the Debian tool is absent does the installed major
+# version become the best available answer. An ambiguous glob with several
+# version directories is exactly the state a major upgrade leaves behind, and
+# the first directory is not necessarily the running one.
 postgres_online_clusters() {
-    local root="$1" line version cluster status rest found=0
+    local root="$1" line version cluster status
     if command -v pg_lsclusters >/dev/null 2>&1; then
         while IFS= read -r line; do
             [ -n "${line}" ] || continue
             # version cluster port status owner data-dir log-file
             read -r version cluster _ status _ <<<"${line}"
             [ "${status}" = "online" ] || continue
-            found=1
             printf '%s/etc/postgresql/%s/%s/conf.d\n' "${root}" "${version}" "${cluster}"
         done < <(pg_lsclusters -h 2>/dev/null || true)
-        [ "${found}" -eq 1 ] && return 0
+        # The tool answered and named nothing online: return nothing so the
+        # caller refuses the ambiguity instead of resolving an installed version.
+        return 0
     fi
     if command -v pg_config >/dev/null 2>&1; then
         version="$(pg_config --version 2>/dev/null || true)"

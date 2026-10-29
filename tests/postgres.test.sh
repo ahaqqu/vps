@@ -4,9 +4,11 @@
 # Invariant under test: the Postgres drop-in lands in the RUNNING cluster's
 # version directory, not the first one the glob matches. Adversarial fixture: a
 # box with 16 and 17 installed and 17 online — the old code installed the file
-# into 16. Also: an ambiguous glob with no online answer is refused, and a
-# major-version upgrade moves the file (the old version directory is removed by
-# the applied-set diff).
+# into 16. Also: an ambiguous glob with no online answer is refused even when
+# pg_config names an installed version (pg_lsclusters is authoritative once it
+# answers), and a major-version upgrade moves the file (the old version
+# directory is removed by the applied-set diff). When pg_lsclusters is absent,
+# pg_config's installed major is the fallback and is expected to resolve.
 
 # shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
@@ -64,12 +66,43 @@ unset PG_LSCLUSTERS_OUTPUT
 case_dir ambiguous
 mkdir -p "${ROOT}/etc/postgresql/17/main/conf.d"
 PG_LSCLUSTERS_OUTPUT=""
-export PG_LSCLUSTERS_OUTPUT
+# A matching installed version must not be used to resolve the ambiguity: the
+# stub would make the applier install into 16 if it consulted pg_config.
+PG_CONFIG_VERSION_OUTPUT="PostgreSQL 16.4"
+export PG_LSCLUSTERS_OUTPUT PG_CONFIG_VERSION_OUTPUT
 run_apply
 assert_ne "${LAST_STATUS}" "0" "an ambiguous postgres destination is refused"
 assert_contains "${LAST_OUTPUT}" "cannot tell which Postgres cluster is running" "names the ambiguity"
+assert_contains "$(cat "${STUB_LOG}")" "pg_lsclusters -h" "the online-cluster probe ran"
+assert_not_contains "$(cat "${STUB_LOG}")" "pg_config --version"     "pg_config is not consulted once pg_lsclusters has answered"
 assert_no_file "${ROOT}/etc/postgresql/16/main/conf.d/99-kajianq.conf"
 assert_no_file "${ROOT}/etc/postgresql/17/main/conf.d/99-kajianq.conf"
 assert_no_file "${ROOT}/var/lib/vps/applied"
+unset PG_LSCLUSTERS_OUTPUT PG_CONFIG_VERSION_OUTPUT
+
+# --- 4. without pg_lsclusters, pg_config resolves the installed major ------
+case_dir pg-config-fallback
+# Earlier cases prepended their own stub directories to PATH; this case needs
+# the Debian tool genuinely absent, so keep only the newest stubs.
+rm -f "${STUB_DIR}/pg_lsclusters"
+clean_path=""
+IFS=':' read -r -a path_parts <<<"${PATH}"
+for part in "${path_parts[@]}"; do
+    case "${part}" in
+        */vps-test.*/stubs) continue ;;
+    esac
+    clean_path="${clean_path:+${clean_path}:}${part}"
+done
+PATH="${STUB_DIR}:${clean_path}"
+export PATH
+mkdir -p "${ROOT}/etc/postgresql/17/main/conf.d"
+PG_CONFIG_VERSION_OUTPUT="PostgreSQL 17.4"
+export PG_CONFIG_VERSION_OUTPUT
+run_apply
+assert_status 0 "the pg_config fallback resolves when pg_lsclusters is absent"
+assert_file_exists "${ROOT}/etc/postgresql/17/main/conf.d/99-kajianq.conf"
+assert_no_file "${ROOT}/etc/postgresql/16/main/conf.d/99-kajianq.conf"
+assert_contains "$(cat "${STUB_LOG}")" "pg_config --version" "pg_config supplied the only available version"
+unset PG_CONFIG_VERSION_OUTPUT
 
 finish
