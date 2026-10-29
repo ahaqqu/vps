@@ -82,18 +82,27 @@ unset PG_LSCLUSTERS_OUTPUT PG_CONFIG_VERSION_OUTPUT
 
 # --- 4. without pg_lsclusters, pg_config resolves the installed major ------
 case_dir pg-config-fallback
-# Earlier cases prepended their own stub directories to PATH; this case needs
-# the Debian tool genuinely absent, so keep only the newest stubs.
+# Earlier cases prepended their own stub directories to PATH, and a CI runner
+# ships a real pg_lsclusters; this case needs the tool genuinely absent. Keep
+# the newest stubs and rebuild the rest of PATH as symlinks without any
+# pg_lsclusters executable.
 rm -f "${STUB_DIR}/pg_lsclusters"
-clean_path=""
+clean_bin="${SANDBOX}/clean-bin"
+mkdir -p "${clean_bin}"
 IFS=':' read -r -a path_parts <<<"${PATH}"
 for part in "${path_parts[@]}"; do
     case "${part}" in
         */vps-test.*/stubs) continue ;;
     esac
-    clean_path="${clean_path:+${clean_path}:}${part}"
+    [ -d "${part}" ] || continue
+    for exe in "${part}"/*; do
+        [ -e "${exe}" ] || continue
+        name="${exe##*/}"
+        [ "${name}" = "pg_lsclusters" ] && continue
+        [ -e "${clean_bin}/${name}" ] || ln -s "${exe}" "${clean_bin}/${name}"
+    done
 done
-PATH="${STUB_DIR}:${clean_path}"
+PATH="${STUB_DIR}:${clean_bin}"
 export PATH
 mkdir -p "${ROOT}/etc/postgresql/17/main/conf.d"
 PG_CONFIG_VERSION_OUTPUT="PostgreSQL 17.4"
