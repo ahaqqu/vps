@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# bin/plan — render a checkout's artifacts with the example env values and print
+# a plan/diff against a base checkout. Read-only; CI runs it on pull requests.
+#
+# The point is review depth: a reviewer sees the exact rendered bytes that will
+# land on the box — not a diff of a template with placeholders in it — and sees
+# artifacts added or removed by a manifest change, not just files edited.
+#
+# Usage:
+#   bin/plan [--repo <dir>] [--base <dir>] [--format markdown|text]
+#
+# Rendering uses each project's committed `env_example` file, so no root-only
+# value is needed and nothing here can read a real env file. A placeholder the
+# example does not define is a plan failure, exactly as it is an apply failure.
+
+# Markdown backticks in the output are literal text, not an expansion.
+# shellcheck disable=SC2016
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
+BASE=""
+FORMAT="markdown"
+
+# shellcheck source=bin/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
+usage() {
+    sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo)
+            REPO="${2:?--repo needs a directory}"
+            shift 2
+            ;;
+        --base)
+            BASE="${2:?--base needs a directory}"
+            shift 2
+            ;;
+        --format)
+            FORMAT="${2:?--format needs markdown or text}"
+            shift 2
+            ;;
+        --help | -h)
+            usage 0
+            ;;
+        *)
+            printf 'vps: unknown argument: %s\n' "$1" >&2
+            usage 2
+            ;;
+    esac
+done
+
+[ -d "${REPO}" ] || die "${REPO} is not a directory"
+REPO="$(cd "${REPO}" && pwd)"
+if [ -n "${BASE}" ]; then
+    [ -d "${BASE}" ] || die "${BASE} is not a directory"
+    BASE="$(cd "${BASE}" && pwd)"
+fi
+case "${FORMAT}" in
+    markdown | text) ;;
+    *) die "--format must be markdown or text, not ${FORMAT}" ;;
+esac
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/vps-plan.XXXXXX")"
+trap 'rm -rf "${WORK}"' EXIT
+
+# render_tree <repo> <outdir>
+#
+# Writes <outdir>/manifest (one `project|kind|destination|file-or-target` line
+# per artifact) and <outdir>/files/<n> for the rendered bytes. Runs in a
+# subshell so two checkouts' env values never mix.
+render_tree() {
+    local repo="$1" out="$2" project i kind dst staged file name
+    mkdir -p "${out}/files"
+    : >"${out}/manifest"
+    if [ -z "$(manifest_files "${repo}")" ]; then
+        return 0
+    fi
+    (
+        parse_manifests "${repo}"
+        for project in "${MANIFEST_PROJECTS[@]}"; do
+            if [ -n "${ENV_EXAMPLE[${project}]:-}" ]; then
+                name="${PROJECT_DIR[${project}]}/${ENV_EXAMPLE[${project}]}"
+                [ -f "${name}" ] ||
+                    die "${project}: env_example ${ENV_EXAMPLE[${project}]} does not exist"
+                # shellcheck disable=SC1090
+                . "${name}"
+            elif [ -n "${ENV_FILE[${project}]:-}" ]; then
+                die "${project}: renders placeholders but declares no env_example, so no plan can be rendered"
+            fi
+            require_env_values "${project}"
+            for i in $(seq 0 $((ART_COUNT - 1))); do
+                [ "${ART_PROJECT[i]}" = "${project}" ] || continue
+                kind="${ART_KIND[i]}"
+                dst="${ART_DST[i]}"
+                if [ "${kind}" = "link" ]; then
+                    printf '%s|link|%s|%s\n' "${project}" "${dst}" "${ART_SRC[i]}" >>"${out}/manifest"
+                    continue
+                fi
+                file="files/${i}"
+                staged="${out}/${file}"
+                case "${kind}" in
+                    render) render_file "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" "${project}" ;;
+                    config | sudoers) cp -- "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" ;;
+                esac
+                printf '%s|file|%s|%s\n' "${project}" "${dst}" "${file}" >>"${out}/manifest"
+            done
+        done
+    )
+}
+
+render_tree "${REPO}" "${WORK}/head"
+if [ -n "${BASE}" ]; then
+    render_tree "${BASE}" "${WORK}/base"
+fi
+
+declare -A H_KIND=() H_REF=() B_KIND=() B_REF=()
+declare -A PROJECT_OF=()
+while IFS='|' read -r project kind dst ref; do
+    [ -n "${dst}" ] || continue
+    H_KIND[${dst}]="${kind}"
+    H_REF[${dst}]="${ref}"
+    PROJECT_OF[${dst}]="${project}"
+done <"${WORK}/head/manifest"
+if [ -n "${BASE}" ]; then
+    while IFS='|' read -r project kind dst ref; do
+        [ -n "${dst}" ] || continue
+        B_KIND[${dst}]="${kind}"
+        B_REF[${dst}]="${ref}"
+        PROJECT_OF[${dst}]="${project:-${PROJECT_OF[${dst}]:-}}"
+    done <"${WORK}/base/manifest"
+fi
+
+# Every destination either side declares, ordered so the summary is stable.
+mapfile -t DESTS < <(
+    {
+        for dst in "${!H_KIND[@]}"; do printf '%s\n' "${dst}"; done
+        for dst in "${!B_KIND[@]}"; do printf '%s\n' "${dst}"; done
+    } | sort -u
+)
+
+action_for() {
+    local dst="$1" in_head=0 in_base=0
+    if [ -n "${H_KIND[${dst}]+x}" ]; then in_head=1; fi
+    if [ -n "${B_KIND[${dst}]+x}" ]; then in_base=1; fi
+    if [ "${in_head}" -eq 1 ] && [ "${in_base}" -eq 0 ]; then
+        printf 'added\n'
+        return 0
+    fi
+    if [ "${in_head}" -eq 0 ] && [ "${in_base}" -eq 1 ]; then
+        printf 'removed\n'
+        return 0
+    fi
+    if [ "${H_KIND[${dst}]}" != "${B_KIND[${dst}]}" ]; then
+        printf 'modified\n'
+        return 0
+    fi
+    if [ "${H_KIND[${dst}]}" = "link" ]; then
+        if [ "${H_REF[${dst}]}" = "${B_REF[${dst}]}" ]; then
+            printf 'unchanged\n'
+        else
+            printf 'modified\n'
+        fi
+        return 0
+    fi
+    if cmp -s "${WORK}/head/${H_REF[${dst}]}" "${WORK}/base/${B_REF[${dst}]}"; then
+        printf 'unchanged\n'
+    else
+        printf 'modified\n'
+    fi
+}
+
+changed=0
+for dst in "${DESTS[@]}"; do
+    action="$(action_for "${dst}")"
+    [ "${action}" = "unchanged" ] || changed=$((changed + 1))
+    printf '%s|%s|%s|%s\n' "${action}" "${PROJECT_OF[${dst}]:-?}" "${dst}" "${H_KIND[${dst}]:-${B_KIND[${dst}]}}" >>"${WORK}/summary"
+done
+
+printf '## VPS configuration plan\n\n'
+if [ -n "${BASE}" ]; then
+    printf 'Rendered with the committed example values; `%s` → `%s`.\n\n' \
+        "$(basename "${BASE}")" "$(basename "${REPO}")"
+fi
+if [ "${FORMAT}" = "markdown" ]; then
+    printf '| Action | Project | Destination | Kind |\n'
+    printf '| --- | --- | --- | --- |\n'
+fi
+while IFS='|' read -r action project dst kind; do
+    if [ "${FORMAT}" = "markdown" ]; then
+        printf '| %s | %s | `%s` | %s |\n' "${action}" "${project}" "${dst}" "${kind}"
+    else
+        printf '%-10s %-10s %s (%s)\n' "${action}" "${project}" "${dst}" "${kind}"
+    fi
+done <"${WORK}/summary"
+
+if [ "${changed}" -eq 0 ]; then
+    printf '\nNo rendered changes.\n'
+    exit 0
+fi
+
+if [ -z "${BASE}" ]; then
+    printf '\n'
+    for dst in "${DESTS[@]}"; do
+        printf '### `%s` (%s)\n\n' "${dst}" "${H_KIND[${dst}]}"
+        if [ "${H_KIND[${dst}]}" = "link" ]; then
+            printf 'symlink → `%s`\n\n' "${H_REF[${dst}]}"
+        else
+            printf '```\n'
+            cat "${WORK}/head/${H_REF[${dst}]}"
+            printf '```\n\n'
+        fi
+    done
+    exit 0
+fi
+
+printf '\n<details><summary>Rendered diff (%s destination(s) changed)</summary>\n\n' "${changed}"
+for dst in "${DESTS[@]}"; do
+    action="$(action_for "${dst}")"
+    [ "${action}" = "unchanged" ] || case "${action}" in
+        added)
+            printf '### `%s` (added)\n\n```diff\n' "${dst}"
+            diff -u --label "/dev/null" --label "head:${dst}" /dev/null \
+                "${WORK}/head/${H_REF[${dst}]}" || true
+            printf '```\n\n'
+            ;;
+        removed)
+            printf '### `%s` (removed)\n\n```diff\n' "${dst}"
+            diff -u --label "base:${dst}" --label "/dev/null" \
+                "${WORK}/base/${B_REF[${dst}]}" /dev/null || true
+            printf '```\n\n'
+            ;;
+        modified)
+            if [ "${H_KIND[${dst}]}" = "link" ]; then
+                printf '### `%s` (link retargeted)\n\n`%s` → `%s`\n\n' \
+                    "${dst}" "${B_REF[${dst}]}" "${H_REF[${dst}]}"
+                continue
+            fi
+            printf '### `%s` (modified)\n\n```diff\n' "${dst}"
+            diff -u --label "base:${dst}" --label "head:${dst}" \
+                "${WORK}/base/${B_REF[${dst}]}" "${WORK}/head/${H_REF[${dst}]}" || true
+            printf '```\n\n'
+            ;;
+    esac
+done
+printf '</details>\n'

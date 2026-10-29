@@ -1,0 +1,61 @@
+# kajianq/manifest — the host artifacts the root applier installs for KajianQ.
+#
+# One directive per line, `|`-separated, no spaces inside a field; blank lines
+# and lines starting with `#` are ignored. Read by bin/apply and bin/plan — no
+# other file decides what gets installed.
+#
+# Directives
+#   project|<name>        first line; must equal this directory's name
+#   env|<abs path>        root-only env file the render placeholders read
+#   env_example|<rel>     placeholder env file bin/plan renders with
+#   requires|<VARS>       variables env must define and that the renderer
+#                         substitutes as __VARS__; a missing or multi-line one
+#                         refuses the whole apply
+#   artifact|<kind>|<source>|<destination>|<owner>|<group>|<mode>|<validator>
+#   enable|<unit>         systemctl enable after a successful install
+#   enable_now|<unit>     systemctl enable --now after a successful install
+#   reset_failed|<unit>   systemctl reset-failed when this unit's file changed
+#
+# Kinds:  config (verbatim) | render (placeholders) | link (symlink to <source>)
+#         | sudoers (visudo -cf before install)
+# Validators: nginx | systemd | logrotate | sudoers | shell | none
+# Mode: the form `stat -c %a` prints (644, not 0644); a link's is `-`.
+#
+# The destinations, ownership and modes are the host's current truth, migrated
+# unchanged from KajianQ's provision/vps/apply.sh. Changing any of them is a
+# host change: it needs the owner's review (CODEOWNERS), because a destination
+# outside this project's name is how one project would reach another project's
+# files.
+
+project|kajianq
+env|/etc/kajianq/proxy.env
+env_example|env/proxy.env.example
+requires|KAJIANQ_DOMAIN KAJIANQ_TLS_CERT KAJIANQ_TLS_KEY KAJIANQ_API_UPSTREAM
+
+# --- reverse proxy -----------------------------------------------------------
+artifact|render|nginx/kajianq.conf|/etc/nginx/sites-available/kajianq.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/kajianq.conf|/etc/nginx/sites-enabled/kajianq.conf|root|root|-|none
+
+# --- log rotation and journald retention -------------------------------------
+artifact|config|logrotate/kajianq-proxy|/etc/logrotate.d/kajianq-proxy|root|root|644|logrotate
+artifact|config|logrotate/kajianq-postgres|/etc/logrotate.d/kajianq-postgres|root|root|644|logrotate
+artifact|config|journald/kajianq.conf|/etc/systemd/journald.conf.d/kajianq.conf|root|root|644|none
+
+# --- Postgres posture (the directory carries the server's major version) -----
+artifact|config|postgres/99-kajianq.conf|/etc/postgresql/*/main/conf.d/99-kajianq.conf|root|root|644|none
+
+# --- services and schedules --------------------------------------------------
+artifact|config|systemd/kajianq-api.service|/etc/systemd/system/kajianq-api.service|root|root|644|systemd
+artifact|config|systemd/kajianq-cron.service|/etc/systemd/system/kajianq-cron.service|root|root|644|systemd
+artifact|config|systemd/kajianq-cron.timer|/etc/systemd/system/kajianq-cron.timer|root|root|644|systemd
+artifact|config|systemd/kajianq-backup.service|/etc/systemd/system/kajianq-backup.service|root|root|644|systemd
+artifact|config|systemd/kajianq-backup.timer|/etc/systemd/system/kajianq-backup.timer|root|root|644|systemd
+artifact|config|backup/kajianq-backup-pending.sh|/usr/local/sbin/kajianq-backup-pending|root|root|755|shell
+
+# --- the deploy identity's grant ---------------------------------------------
+artifact|sudoers|sudoers/kajianq-deploy|/etc/sudoers.d/kajianq-deploy|root|root|440|sudoers
+
+enable|kajianq-api.service
+enable|kajianq-cron.timer
+enable_now|kajianq-backup.timer
+reset_failed|kajianq-backup.service

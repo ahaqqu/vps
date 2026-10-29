@@ -1,0 +1,704 @@
+#!/usr/bin/env bash
+# bin/apply — the host applier: the only writer of the files this repository
+# owns on the box.
+#
+# It runs as root from a checkout of the protected branch — on a timer through
+# systemd/vps-apply.service, or by hand for a dry run. Its contract, in order:
+#
+#   1. Refuse to run unless the checkout is the protected branch, clean, and
+#      byte-identical to origin/<protected> after a fetch. A local commit that
+#      is not on the protected branch is refused, never applied.
+#   2. Render every placeholder from the project's root-only env file and fail
+#      on a token left unrendered.
+#   3. Validate every candidate BEFORE anything is installed: `nginx -t` on the
+#      rendered site, `systemd-analyze verify` on the units, `logrotate
+#      --debug`, `visudo -cf`, `bash -n` (+ shellcheck when present).
+#   4. Install as one transaction: the previous bytes of every changed file are
+#      recorded under var/lib/vps/transactions first, every write goes through a
+#      same-directory temp file and an atomic rename, and any failure — a
+#      validation error is caught earlier, but a write, a reload or a service
+#      action can still fail — rolls the whole transaction back.
+#   5. Restart nothing that did not change. The applier runs on a timer, so a
+#      no-op pass must not bounce Postgres, nginx or journald.
+#
+# The state directory under <root>/var/lib/vps is the evidence: one directory
+# per transaction with a write-ahead journal, the previous state it may restore,
+# and a final status. A transaction left `applying` by a crash is rolled back by
+# the next run before anything else happens.
+#
+# Testability: `--root <dir>` runs the whole thing against a fixture tree (no
+# ownership is applied, service actions are logged not run), `--dry-run` stops
+# after validation and the plan, and `--check` does the same with no git guard
+# so CI can validate a pull-request checkout. VPS_APPLY_FAIL_AFTER=<n> injects a
+# failure after n changes and is honored only under --root, never on the box.
+#
+# Usage:
+#   bin/apply [--repo <dir>] [--root <dir>] [--dry-run|--check]
+#   bin/apply [--repo <dir>] [--root <dir>] --rollback
+#   bin/apply [--repo <dir>] [--root <dir>] --status
+#   bin/apply --help
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
+TARGET_ROOT="/"
+MODE="install"
+SSH_KEY=""
+COMMIT=""
+STAGE_DIR=""
+TXN_DIR=""
+
+# shellcheck source=bin/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
+usage() {
+    sed -n '3,40p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --repo)
+            REPO="${2:?--repo needs a directory}"
+            shift 2
+            ;;
+        --root)
+            TARGET_ROOT="${2:?--root needs a directory}"
+            shift 2
+            ;;
+        --dry-run)
+            MODE="dry-run"
+            shift
+            ;;
+        --check)
+            MODE="check"
+            shift
+            ;;
+        --rollback)
+            MODE="rollback"
+            shift
+            ;;
+        --status)
+            MODE="status"
+            shift
+            ;;
+        --ssh-key)
+            SSH_KEY="${2:?--ssh-key needs a file}"
+            shift 2
+            ;;
+        --help | -h)
+            usage 0
+            ;;
+        *)
+            printf 'vps: unknown argument: %s\n' "$1" >&2
+            usage 2
+            ;;
+    esac
+done
+
+[ -d "${REPO}" ] || die "${REPO} is not a directory"
+REPO="$(cd "${REPO}" && pwd)"
+[ -d "${TARGET_ROOT}" ] || die "${TARGET_ROOT} is not a directory"
+TARGET_ROOT="$(cd "${TARGET_ROOT}" && pwd)"
+FIXTURE=1
+if [ "${TARGET_ROOT}" = "/" ]; then
+    FIXTURE=0
+fi
+STATE_DIR="${TARGET_ROOT}/${VPS_STATE_DIR_NAME}"
+
+# --- modes that never install ------------------------------------------------
+require_root() {
+    [ "$(id -u)" -eq 0 ] ||
+        die "must run as root: it writes /etc, /usr/local/sbin, and enables units"
+}
+
+# The state file is readable without root so `--status` works from a normal
+# session; everything that writes needs root on the real root.
+show_status() {
+    if [ ! -d "${STATE_DIR}/transactions" ]; then
+        log "no transaction has been applied under ${TARGET_ROOT}"
+        return 0
+    fi
+    local dir meta status commit
+    for dir in "${STATE_DIR}"/transactions/*/; do
+        [ -f "${dir}meta" ] || continue
+        meta="$(cat "${dir}meta")"
+        status="$(printf '%s\n' "${meta}" | sed -n 's/^status=//p')"
+        commit="$(printf '%s\n' "${meta}" | sed -n 's/^commit=//p')"
+        printf 'vps: %s %s %s\n' "$(basename "${dir}")" "${status}" "${commit:0:12}"
+    done
+    if [ -f "${STATE_DIR}/applied" ]; then
+        printf 'vps: applied state:\n'
+        sed 's/^/vps:   /' "${STATE_DIR}/applied"
+    fi
+}
+
+if [ "${MODE}" = "status" ]; then
+    show_status
+    exit 0
+fi
+
+# --- rendering and validation ------------------------------------------------
+declare -a ART_RESOLVED_DST=()
+declare -a ART_STAGED=()
+declare -a ART_SKIP=()
+
+load_project_envs() {
+    local project env_path resolved
+    local -A sourced=()
+    for project in "${MANIFEST_PROJECTS[@]}"; do
+        [ -n "${ENV_FILE[${project}]:-}" ] || continue
+        env_path="${ENV_FILE[${project}]}"
+        resolved="${TARGET_ROOT}${env_path}"
+        check_env_permissions "${resolved}" "${FIXTURE}"
+        if [ -z "${sourced[${resolved}]:-}" ]; then
+            # The file is root-owned and 0600, checked immediately above; it is
+            # sourced rather than parsed so a value may use shell quoting.
+            # shellcheck disable=SC1090
+            . "${resolved}"
+            sourced[${resolved}]=1
+        fi
+    done
+    for project in "${MANIFEST_PROJECTS[@]}"; do
+        require_env_values "${project}"
+    done
+}
+
+stage_artifacts() {
+    local i project kind staged
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        ART_SKIP[i]=0
+        project="${ART_PROJECT[i]}"
+        kind="${ART_KIND[i]}"
+        if [ "${kind}" = "link" ]; then
+            ART_RESOLVED_DST[i]="${TARGET_ROOT}${ART_DST[i]}"
+            continue
+        fi
+        if ! ART_RESOLVED_DST[i]="$(resolve_destination "${TARGET_ROOT}" "${ART_DST[i]}")"; then
+            ART_SKIP[i]=1
+            log "skip: ${ART_DST[i]} — no matching directory under ${TARGET_ROOT}"
+            continue
+        fi
+        staged="${STAGE_DIR}/${i}"
+        case "${kind}" in
+            render) render_file "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" "${project}" ;;
+            config | sudoers) cp -- "${PROJECT_DIR[${project}]}/${ART_SRC[i]}" "${staged}" ;;
+        esac
+        chmod "${ART_MODE[i]}" "${staged}"
+        ART_STAGED[i]="${staged}"
+    done
+}
+
+validate_nginx() {
+    local staged="$1" label="$2" prefix output
+    command -v nginx >/dev/null 2>&1 ||
+        die "${label}: nginx is not installed, so the rendered site cannot be validated"
+    prefix="${STAGE_DIR}/nginx-${label//[^a-zA-Z0-9]/_}"
+    mkdir -p "${prefix}/logs"
+    cat >"${prefix}/nginx.conf" <<EOF
+worker_processes 1;
+pid nginx.pid;
+error_log stderr;
+events {}
+http {
+    include ${staged};
+}
+EOF
+    if ! output="$(nginx -t -c "${prefix}/nginx.conf" -p "${prefix}" -e stderr 2>&1)"; then
+        die "${label}: nginx -t rejected the rendered config: ${output}"
+    fi
+}
+
+validate_systemd() {
+    local staged="$1" label="$2" output
+    command -v systemd-analyze >/dev/null 2>&1 ||
+        die "${label}: systemd-analyze is not installed, so the unit cannot be validated"
+    if ! output="$(systemd-analyze verify "${staged}" 2>&1)"; then
+        die "${label}: systemd-analyze verify failed: ${output}"
+    fi
+    # systemd-analyze reports a malformed directive as a warning and exits 0 in
+    # some versions, so the parse errors are promoted to failures here. Missing
+    # executables and unknown unit dependencies are deliberately tolerated: an
+    # artifact this transaction has not installed yet is legitimately absent,
+    # and the units only start after the whole transaction is in place.
+    if printf '%s' "${output}" |
+        grep -qiE 'failed to parse|unknown (key|lvalue|section)|invalid (section|setting)|refusing|not a valid|failed to load'; then
+        die "${label}: systemd-analyze reported a defect: ${output}"
+    fi
+}
+
+validate_logrotate() {
+    local staged="$1" label="$2" output
+    command -v logrotate >/dev/null 2>&1 ||
+        die "${label}: logrotate is not installed, so the config cannot be validated"
+    if ! output="$(logrotate --debug "${staged}" 2>&1)"; then
+        die "${label}: logrotate --debug failed: ${output}"
+    fi
+}
+
+validate_sudoers() {
+    local staged="$1" label="$2" output
+    command -v visudo >/dev/null 2>&1 ||
+        die "${label}: visudo is not installed, so the grant cannot be validated"
+    if ! output="$(visudo -cf "${staged}" 2>&1)"; then
+        die "${label}: visudo -cf failed: ${output}"
+    fi
+}
+
+validate_shell() {
+    local staged="$1" label="$2" output
+    if ! output="$(bash -n "${staged}" 2>&1)"; then
+        die "${label}: bash -n failed: ${output}"
+    fi
+    if command -v shellcheck >/dev/null 2>&1; then
+        if ! output="$(shellcheck --severity=warning -- "${staged}" 2>&1)"; then
+            die "${label}: shellcheck failed: ${output}"
+        fi
+    else
+        warn "${label}: shellcheck not installed; bash -n passed, CI runs the full lint"
+    fi
+}
+
+validate_all() {
+    local i label
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        [ "${ART_KIND[i]}" = "link" ] && continue
+        label="${ART_PROJECT[i]}/${ART_SRC[i]}"
+        case "${ART_VALIDATOR[i]}" in
+            nginx) validate_nginx "${ART_STAGED[i]}" "${label}" ;;
+            systemd) validate_systemd "${ART_STAGED[i]}" "${label}" ;;
+            logrotate) validate_logrotate "${ART_STAGED[i]}" "${label}" ;;
+            sudoers) validate_sudoers "${ART_STAGED[i]}" "${label}" ;;
+            shell) validate_shell "${ART_STAGED[i]}" "${label}" ;;
+            none) ;;
+        esac
+    done
+}
+
+print_plan() {
+    local i action
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        if [ "${ART_SKIP[i]}" -ne 0 ]; then
+            printf 'vps: plan: %-10s %s (no matching directory)\n' "skip" "${ART_DST[i]}"
+            continue
+        fi
+        if [ "${ART_KIND[i]}" = "link" ]; then
+            action="$(link_action "${ART_SRC[i]}" "${ART_RESOLVED_DST[i]}")"
+        else
+            action="$(file_action "${ART_STAGED[i]}" "${ART_RESOLVED_DST[i]}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
+        fi
+        printf 'vps: plan: %-10s %s (%s)\n' "${action}" "${ART_DST[i]}" "${ART_PROJECT[i]}"
+    done
+}
+
+# --- transaction -------------------------------------------------------------
+set_status() {
+    local status="$1" dir="$2"
+    {
+        grep -v '^status=' "${dir}/meta" 2>/dev/null || true
+        printf 'status=%s\n' "${status}"
+    } >"${dir}/meta.tmp"
+    mv "${dir}/meta.tmp" "${dir}/meta"
+}
+
+journal() {
+    printf '%s\n' "$*" >>"${TXN_DIR}/journal"
+}
+
+new_transaction() {
+    local id
+    mkdir -p "${STATE_DIR}/transactions"
+    # Nanoseconds keep the directory name ordered when two applies land in the
+    # same second — `--rollback` picks the lexicographically last applied
+    # transaction, so a second-resolution name could pick the older one after a
+    # commit whose short sha sorts lower.
+    id="$(date -u +%Y%m%dT%H%M%S%NZ)-${COMMIT:0:12}-$$"
+    TXN_DIR="${STATE_DIR}/transactions/${id}"
+    mkdir -p "${TXN_DIR}/previous"
+    : >"${TXN_DIR}/journal"
+    printf 'status=applying\ncommit=%s\nstarted=%s\n' \
+        "${COMMIT}" "$(date -u +%FT%TZ)" >"${TXN_DIR}/meta"
+}
+
+ensure_parent() {
+    local dst="$1" parent
+    parent="$(dirname "${dst}")"
+    [ -d "${parent}" ] && return 0
+    journal "mkdir|${parent}"
+    mkdir -p "${parent}" || return 1
+}
+
+install_file() {
+    local staged="$1" dst="$2" owner="$3" group="$4" mode="$5"
+    local tmp="${dst}.vps-apply-new"
+    rm -f "${tmp}"
+    if [ "${FIXTURE}" -eq 0 ]; then
+        install -o "${owner}" -g "${group}" -m "${mode}" "${staged}" "${tmp}" || return 1
+    else
+        install -m "${mode}" "${staged}" "${tmp}" || return 1
+    fi
+    mv -f "${tmp}" "${dst}" || return 1
+}
+
+# Test-only failure injection. It is ignored unless the target is a fixture
+# root, so a production pass can never be made to fail by an environment value
+# left over from a test run.
+inject_failure() {
+    local changes="$1"
+    [ "${FIXTURE}" -eq 1 ] || return 0
+    [ "${VPS_APPLY_FAIL_AFTER:-0}" -gt 0 ] || return 0
+    if [ "${changes}" -ge "${VPS_APPLY_FAIL_AFTER}" ]; then
+        warn "fixture failure injection: ${VPS_APPLY_FAIL_AFTER} change(s) applied"
+        return 1
+    fi
+    return 0
+}
+
+declare -a CHANGED_PATHS=()
+
+record_changed_path() {
+    CHANGED_PATHS+=("$1")
+}
+
+INSTALL_CHANGES=0
+
+install_all() {
+    local i kind dst action current prev changes=0
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        kind="${ART_KIND[i]}"
+        dst="${ART_RESOLVED_DST[i]}"
+        if [ "${kind}" = "link" ]; then
+            action="$(link_action "${ART_SRC[i]}" "${dst}")"
+            if [ "${action}" = "unchanged" ]; then
+                log "unchanged: ${dst}"
+                continue
+            fi
+            if [ -e "${dst}" ] && [ ! -L "${dst}" ]; then
+                apply_failed 1 "refusing: ${dst} exists and is not a symlink; a link artifact never replaces a real file"
+            fi
+            ensure_parent "${dst}" || return 1
+            current="$(readlink "${dst}" 2>/dev/null || true)"
+            journal "link|${dst}|${current}"
+            record_changed_path "${dst}"
+            ln -sfn "${ART_SRC[i]}" "${dst}" || return 1
+            log "linked: ${dst} -> ${ART_SRC[i]}"
+            changes=$((changes + 1))
+            inject_failure "${changes}" || apply_failed 1 "injected failure after ${changes} change(s)"
+            continue
+        fi
+        action="$(file_action "${ART_STAGED[i]}" "${dst}" "${ART_MODE[i]}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${FIXTURE}")"
+        if [ "${action}" = "unchanged" ]; then
+            log "unchanged: ${dst}"
+            continue
+        fi
+        if [ -L "${dst}" ]; then
+            apply_failed 1 "refusing: ${dst} is a symlink where a regular file is declared; remove it by hand so the change is explicit"
+        fi
+        if [ -d "${dst}" ]; then
+            apply_failed 1 "refusing: ${dst} is a directory where a file is declared"
+        fi
+        ensure_parent "${dst}" || return 1
+        if [ -e "${dst}" ]; then
+            prev="${TXN_DIR}/previous/${i}"
+            # The copy is taken before the journal claims a modification: a
+            # failed copy must leave a journal a rollback can trust.
+            cp -a -- "${dst}" "${prev}" || return 1
+            journal "modify|${dst}|previous/${i}"
+        else
+            journal "create|${dst}"
+        fi
+        record_changed_path "${dst}"
+        install_file "${ART_STAGED[i]}" "${dst}" "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" || return 1
+        log "${action}: ${dst}"
+        changes=$((changes + 1))
+        inject_failure "${changes}" || apply_failed 1 "injected failure after ${changes} change(s)"
+    done
+    INSTALL_CHANGES="${changes}"
+    log "installed ${changes} change(s)"
+}
+
+# --- service actions ---------------------------------------------------------
+# Paths, not artifact names, decide what has to happen: a project may add a
+# unit or a site without the applier learning about the project. Only a path
+# that actually changed is acted on, so a timer pass over an unchanged tree
+# touches no service.
+action_nginx() {
+    if [ "${FIXTURE}" -eq 0 ]; then
+        nginx -t || return 1
+        systemctl reload nginx || return 1
+    else
+        log "fixture: would run: nginx -t; systemctl reload nginx"
+    fi
+}
+
+run_service_actions() {
+    local phase="${1:-apply}" path unit
+    local need_nginx=0 need_systemd=0 need_journald=0 need_postgres=0
+    for path in "${CHANGED_PATHS[@]}"; do
+        case "${path}" in
+            *"/etc/nginx/"*) need_nginx=1 ;;
+            *"/etc/systemd/system/"*) need_systemd=1 ;;
+            *"/etc/systemd/journald.conf.d/"*) need_journald=1 ;;
+            *"/etc/postgresql/"*) need_postgres=1 ;;
+        esac
+    done
+    if [ "${need_systemd}" -eq 1 ]; then
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl daemon-reload || return 1
+        else
+            log "fixture: would run: systemctl daemon-reload"
+        fi
+    fi
+    if [ "${need_nginx}" -eq 1 ]; then
+        action_nginx || return 1
+    fi
+    if [ "${need_journald}" -eq 1 ]; then
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl restart systemd-journald || return 1
+        else
+            log "fixture: would run: systemctl restart systemd-journald"
+        fi
+    fi
+    if [ "${need_postgres}" -eq 1 ]; then
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl restart postgresql || return 1
+        else
+            log "fixture: would run: systemctl restart postgresql"
+        fi
+    fi
+    # A rollback restores files only: it must not enable a unit the rolled-back
+    # transaction did not declare. Enabling on an apply is idempotent and does
+    # not restart anything, so it runs on every pass.
+    [ "${phase}" = "apply" ] || return 0
+    for unit in "${ENABLES[@]}"; do
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl enable "${unit}" || return 1
+        else
+            log "fixture: would run: systemctl enable ${unit}"
+        fi
+    done
+    for unit in "${ENABLE_NOWS[@]}"; do
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl enable --now "${unit}" || return 1
+        else
+            log "fixture: would run: systemctl enable --now ${unit}"
+        fi
+    done
+    for unit in "${RESET_FAILED_UNITS[@]}"; do
+        # Clear a recorded failure only when the unit's definition changed this
+        # pass: clearing it on every timer tick would hide a genuinely failing
+        # backup behind a green applier.
+        local unit_path=""
+        for path in "${CHANGED_PATHS[@]}"; do
+            case "${path}" in
+                *"/etc/systemd/system/${unit}") unit_path="${path}" ;;
+            esac
+        done
+        [ -n "${unit_path}" ] || continue
+        if [ "${FIXTURE}" -eq 0 ]; then
+            systemctl reset-failed "${unit}" || return 1
+        else
+            log "fixture: would run: systemctl reset-failed ${unit}"
+        fi
+    done
+}
+
+# --- rollback ----------------------------------------------------------------
+restore_file() {
+    local previous="$1" dst="$2"
+    local tmp="${dst}.vps-apply-new"
+    rm -f "${tmp}"
+    cp -a -- "${previous}" "${tmp}" || return 1
+    mv -f "${tmp}" "${dst}" || return 1
+}
+
+rollback_transaction() {
+    local dir="$1"
+    local journal_file="${dir}/journal" line op path extra i
+    local -a lines
+    [ -f "${journal_file}" ] || return 0
+    mapfile -t lines <"${journal_file}"
+    CHANGED_PATHS=()
+    for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+        line="${lines[i]}"
+        [ -n "${line}" ] || continue
+        IFS='|' read -r op path extra <<<"${line}"
+        case "${op}" in
+            modify)
+                restore_file "${dir}/${extra}" "${path}" || return 1
+                record_changed_path "${path}"
+                ;;
+            create)
+                rm -f "${path}" "${path}.vps-apply-new" || return 1
+                record_changed_path "${path}"
+                ;;
+            link)
+                if [ -n "${extra}" ]; then
+                    ln -sfn "${extra}" "${path}" || return 1
+                else
+                    rm -f "${path}" || return 1
+                fi
+                record_changed_path "${path}"
+                ;;
+            mkdir)
+                rmdir "${path}" 2>/dev/null || true
+                ;;
+            *)
+                warn "rollback: unknown journal op ${op} in ${journal_file}"
+                return 1
+                ;;
+        esac
+    done
+    # Best effort: the previous state is on disk even if a reload fails, and a
+    # failed reload must not mask the failure that triggered the rollback.
+    run_service_actions restore || warn "rollback: a service action failed; the files are restored but a reload is still needed"
+    return 0
+}
+
+apply_failed() {
+    local code="$1" command="$2"
+    trap - ERR
+    set +e
+    printf 'vps: ERROR: install step failed: %s\n' "${command}" >&2
+    if [ -n "${TXN_DIR}" ] && [ -d "${TXN_DIR}" ]; then
+        warn "rolling back transaction $(basename "${TXN_DIR}")"
+        if rollback_transaction "${TXN_DIR}"; then
+            set_status rolled_back "${TXN_DIR}"
+            warn "rollback complete — the box is back to its previous files"
+        else
+            printf 'vps: ERROR: rollback FAILED; the box may be partially applied. Inspect %s\n' \
+                "${TXN_DIR}" >&2
+        fi
+    fi
+    exit "${code}"
+}
+
+recover_interrupted() {
+    local dir status
+    for dir in "${STATE_DIR}"/transactions/*/; do
+        [ -f "${dir}meta" ] || continue
+        status="$(sed -n 's/^status=//p' "${dir}meta")"
+        [ "${status}" = "applying" ] || continue
+        warn "recovering interrupted transaction $(basename "${dir}")"
+        rollback_transaction "${dir}" ||
+            die "cannot recover interrupted transaction $(basename "${dir}"); refusing to apply on top of it"
+        set_status rolled_back "${dir}"
+    done
+}
+
+write_state() {
+    local i project hash tmp="${STATE_DIR}/applied.tsv.tmp"
+    : >"${tmp}"
+    for i in $(seq 0 $((ART_COUNT - 1))); do
+        [ "${ART_SKIP[i]}" -eq 0 ] || continue
+        if [ "${ART_KIND[i]}" = "link" ]; then
+            hash="link:${ART_SRC[i]}"
+        else
+            hash="$(sha256sum "${ART_RESOLVED_DST[i]}" | cut -d' ' -f1)"
+        fi
+        printf '%s|%s|%s|%s\n' \
+            "${ART_PROJECT[i]}" "${ART_DST[i]}" "${hash}" "${ART_MODE[i]}" >>"${tmp}"
+    done
+    mv "${tmp}" "${STATE_DIR}/applied.tsv"
+    printf 'commit=%s\napplied_at=%s\nartifacts=%s\n' \
+        "${COMMIT}" "$(date -u +%FT%TZ)" "${ART_COUNT}" >"${STATE_DIR}/applied"
+}
+
+# A pass that changed nothing is recorded as a pass, not as a transaction. If
+# it wrote a transaction, every timer tick would add one, fill the state
+# directory, and — worse — make `--rollback` step back over an empty pass
+# instead of over the change the operator meant to undo.
+write_pass() {
+    printf 'commit=%s\nchecked_at=%s\nchanges=0\n' \
+        "${COMMIT}" "$(date -u +%FT%TZ)" >"${STATE_DIR}/last_pass"
+}
+
+latest_applied_transaction() {
+    local dir status last=""
+    for dir in "${STATE_DIR}"/transactions/*/; do
+        [ -f "${dir}meta" ] || continue
+        status="$(sed -n 's/^status=//p' "${dir}meta")"
+        if [ "${status}" = "applied" ]; then
+            last="${dir%/}"
+        fi
+    done
+    if [ -n "${last}" ]; then
+        printf '%s\n' "${last}"
+    fi
+    return 0
+}
+
+do_rollback() {
+    local txn
+    txn="$(latest_applied_transaction)"
+    [ -n "${txn}" ] || die "no applied transaction to roll back"
+    warn "rolling back $(basename "${txn}")"
+    rollback_transaction "${txn}" || die "rollback failed; inspect ${txn}/journal"
+    set_status rolled_back "${txn}"
+    rm -f "${STATE_DIR}/applied.tsv"
+    printf 'rolled_back_transaction=%s\nrolled_back_at=%s\n' \
+        "$(basename "${txn}")" "$(date -u +%FT%TZ)" >"${STATE_DIR}/applied"
+    log "rollback complete; the previous files are restored"
+}
+
+# --- main --------------------------------------------------------------------
+# A fixture root is a throwaway tree owned by the test user; the real root is
+# written only as root. `--check` on the real root reads root-only env files, so
+# it is as privileged as an apply even though it writes nothing.
+if [ "${FIXTURE}" -eq 0 ]; then
+    require_root
+fi
+
+if [ "${MODE}" = "install" ] || [ "${MODE}" = "dry-run" ]; then
+    verify_checkout "${REPO}" "${FIXTURE}" "${SSH_KEY}"
+    COMMIT="${CHECKOUT_COMMIT}"
+fi
+
+# A mutating pass is serialized: two timers racing over one file would each
+# snapshot the other's half-written state and the rollback would restore a mix.
+if [ "${MODE}" = "install" ] || [ "${MODE}" = "rollback" ]; then
+    mkdir -p "${STATE_DIR}"
+    exec 9>"${STATE_DIR}/lock"
+    flock -n 9 || die "another apply is running (lock ${STATE_DIR}/lock)"
+fi
+
+if [ "${MODE}" = "rollback" ]; then
+    do_rollback
+    exit 0
+fi
+
+parse_manifests "${REPO}"
+[ "${ART_COUNT}" -gt 0 ] || die "${REPO}: no project manifest declares an artifact"
+load_project_envs
+
+STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vps-apply.XXXXXX")"
+trap 'rm -rf "${STAGE_DIR}"' EXIT
+stage_artifacts
+validate_all
+print_plan
+
+if [ "${MODE}" = "dry-run" ] || [ "${MODE}" = "check" ]; then
+    log "no changes made (${MODE})"
+    exit 0
+fi
+
+recover_interrupted
+new_transaction
+trap 'apply_failed "$?" "${BASH_COMMAND}"' ERR
+install_all
+run_service_actions apply
+if [ "${INSTALL_CHANGES}" -eq 0 ]; then
+    rm -rf "${TXN_DIR}"
+    TXN_DIR=""
+    write_pass
+    trap - ERR
+    log "no changes to apply for ${COMMIT:0:12}"
+    exit 0
+fi
+set_status applied "${TXN_DIR}"
+write_state
+trap - ERR
+log "applied ${COMMIT:0:12} in transaction $(basename "${TXN_DIR}")"

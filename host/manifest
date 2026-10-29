@@ -1,0 +1,9 @@
+# host/manifest — shared host files. One directive per line; see kajianq/manifest
+# for the field-by-field format.
+#
+# Phase 1 carries no shared artifacts: KajianQ's configuration moved first and
+# a box-wide file arrives with the project that first needs it. The project
+# declaration is required by the parser and is what exempts this directory from
+# the basename namespace rule.
+
+project|host

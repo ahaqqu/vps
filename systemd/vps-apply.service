@@ -1,0 +1,43 @@
+# systemd/vps-apply.service — the root applier's unit.
+#
+# Installed by bin/bootstrap as /etc/systemd/system/vps-apply.service and run by
+# vps-apply.timer. It is a oneshot with no restart: a failed apply has already
+# rolled itself back, and the next timer tick retries the same commit.
+#
+# Protections are deliberately asymmetric. This unit writes /etc (nginx sites,
+# systemd units, logrotate, postgres, sudoers), so ProtectSystem must stay off;
+# what is protected is everything an apply never needs: /root, the home
+# directory, the kernel knobs and modules, devices, and the clock. HOME points
+# at the state directory so root has a writable home for git without /root.
+
+[Unit]
+Description=Apply the protected VPS configuration
+Documentation=https://github.com/ahaqqu/vps
+Wants=network-online.target
+After=network-online.target
+# A manual bootstrap starts this unit directly; the timer owns the schedule.
+RefuseManualStop=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vps-apply
+User=root
+Environment=HOME=/var/lib/vps
+UMask=0077
+# The applier validates with systemd-analyze and nginx -t and then talks to
+# systemctl; those need the live host, not a sandbox, but nothing here needs
+# /root, devices or kernel tuning.
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# A hung git fetch must not leave the lock held forever; the transaction is
+# journaled, so a timeout is recoverable by the next pass.
+TimeoutStartSec=10min
+StandardOutput=journal
+StandardError=journal

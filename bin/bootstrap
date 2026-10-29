@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# bin/bootstrap — the one-time sudo step that installs the applier and its timer.
+#
+# Run it once, as root, from the canonical checkout after the deploy key, the
+# pinned host key and the root-only env files are in place. It does four things
+# and then gets out of the way:
+#
+#   1. verifies the checkout is the protected branch, clean, and identical to
+#      origin after a fetch (the same guard bin/apply uses);
+#   2. installs /usr/local/sbin/vps-apply and the applier unit, then runs the
+#      FIRST apply through systemd — so the first write proves the unit works,
+#      not only the script;
+#   3. verifies the result (unit result, applied state, nginx config);
+#   4. installs and arms the timer, which is what removes every future sudo.
+#
+# The timer is installed only after the first apply succeeds: a box whose first
+# config failed must not get an automated retry loop over a broken transaction.
+#
+# Usage: bin/bootstrap [--dry-run]
+#
+# See runbook/BOOTSTRAP.md — it is written to be followed literally, once.
+
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
+CANONICAL_REPO="/var/lib/vps/repo"
+CANONICAL_KEY="/etc/vps/deploy.key"
+CANONICAL_KNOWN_HOSTS="/var/lib/vps/known_hosts"
+DRY_RUN=0
+
+# shellcheck source=bin/lib.sh
+. "${SCRIPT_DIR}/lib.sh"
+
+usage() {
+    sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
+    exit "${1:-0}"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --help | -h)
+            usage 0
+            ;;
+        *)
+            printf 'vps: unknown argument: %s\n' "$1" >&2
+            usage 2
+            ;;
+    esac
+done
+
+step() {
+    if [ "${DRY_RUN}" -eq 1 ]; then
+        log "would: $*"
+    else
+        log "$*"
+        "$@"
+    fi
+}
+
+if [ "${DRY_RUN}" -eq 0 ]; then
+    require_root
+fi
+
+[ "${REPO}" = "${CANONICAL_REPO}" ] || die "run the bootstrap from ${CANONICAL_REPO}; the installed
+vps-apply wrapper and the unit name that one path only. Clone there first:
+  git clone <remote> ${CANONICAL_REPO}"
+
+if [ "${DRY_RUN}" -eq 0 ]; then
+    [ -f "${CANONICAL_KEY}" ] ||
+        die "deploy key ${CANONICAL_KEY} is missing — create it and add it to the repository as a read-only deploy key (runbook step 1)"
+    [ -f "${CANONICAL_KNOWN_HOSTS}" ] ||
+        die "${CANONICAL_KNOWN_HOSTS} is missing — pin the forge's host key there first (runbook step 2)"
+fi
+
+# The first apply is proof the unit works, so it must be the last thing checked
+# before the timer is armed. The guard also fast-forwards a checkout that is
+# behind, which keeps the bootstrap's own source and the applied commit aligned.
+verify_checkout "${REPO}" 0 ""
+log "bootstrap commit ${CHECKOUT_COMMIT:0:12}"
+
+step install -d -o root -g root -m 0755 /var/lib/vps
+step install -o root -g root -m 0755 "${REPO}/bin/vps-apply" /usr/local/sbin/vps-apply
+step install -o root -g root -m 0644 "${REPO}/systemd/vps-apply.service" /etc/systemd/system/vps-apply.service
+step systemctl daemon-reload
+
+if [ "${DRY_RUN}" -eq 1 ]; then
+    log "would: systemctl start vps-apply.service  (the first apply)"
+    log "would: install and enable vps-apply.timer after that succeeds"
+    exit 0
+fi
+
+log "running the first apply through systemd"
+if ! systemctl start vps-apply.service; then
+    printf 'vps: ERROR: the first apply failed. The journal holds the validation or install error:\n' >&2
+    printf '  journalctl -u vps-apply.service -n 100 --no-pager\n' >&2
+    printf '  %s/bin/apply --status\n' "${REPO}" >&2
+    printf 'vps: the timer is NOT installed. Fix the config, merge it, and re-run this bootstrap.\n' >&2
+    exit 1
+fi
+
+result="$(systemctl show -p Result --value vps-apply.service)"
+[ "${result}" = "success" ] ||
+    die "the first apply unit reports Result=${result}; not arming the timer"
+
+"${REPO}/bin/apply" --status
+if [ -d /etc/nginx ]; then
+    nginx -t || die "nginx -t fails after the first apply; not arming the timer"
+fi
+
+step install -o root -g root -m 0644 "${REPO}/systemd/vps-apply.timer" /etc/systemd/system/vps-apply.timer
+step systemctl daemon-reload
+step systemctl enable --now vps-apply.timer
+systemctl list-timers vps-apply.timer --no-pager
+
+cat <<EOF
+
+vps: bootstrap complete — the timer now applies the protected branch every 15 minutes.
+
+vps: rollback drill (run it once now, then again after a real change):
+  systemctl stop vps-apply.timer
+  /usr/local/sbin/vps-apply --rollback
+  journalctl -u vps-apply.service -n 20 --no-pager
+  nginx -t && systemctl is-active nginx
+  /usr/local/sbin/vps-apply
+  systemctl start vps-apply.timer
+
+vps: what was NOT installed: the service account, /srv trees and the sudoers
+vps: grant come from the project's own provisioning (KajianQ's provision/vps/)
+vps: until the phase-2 switchover. The applier owns the files its manifests
+vps: declare and nothing else.
+EOF

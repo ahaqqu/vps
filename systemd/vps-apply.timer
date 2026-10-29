@@ -1,0 +1,20 @@
+# systemd/vps-apply.timer — the schedule that removes future sudo.
+#
+# Installed by bin/bootstrap after the first apply has succeeded. Every tick
+# fetches the protected branch and applies it if it moved; an unchanged branch
+# is a no-op pass (recorded in var/lib/vps/last_pass, not as a transaction).
+# Persistent=true means a missed tick during downtime is caught up at boot, so a
+# merged change cannot sit unapplied until someone notices.
+
+[Unit]
+Description=Periodically apply the protected VPS configuration
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:0/15
+Persistent=true
+AccuracySec=30s
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target
