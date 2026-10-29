@@ -113,9 +113,11 @@ assert_contains "${LAST_OUTPUT}" "must use validator journald" "names the requir
 assert_nothing_installed "validator mismatch"
 
 case_dir no-validator
-sed -i 's#|/etc/logrotate.d/kajianq-proxy|root|root|644|logrotate#|/etc/logrotate.d/kajianq-proxy|root|root|644|none#' \
-    "${REPO}/kajianq/manifest"
-commit_repo "logrotate file with no validator"
+# A destination the derivation rules do not know: without the explicit none
+# refusal this row would pass the manifest and install unvalidated.
+printf 'artifact|config|systemd/kajianq-api.service|/etc/kajianq/kajianq-generic.conf|root|root|644|none\n' \
+    >>"${REPO}/kajianq/manifest"
+commit_repo "an unknown destination with no validator"
 run_apply
 assert_ne "${LAST_STATUS}" "0" "a file row with validator none is refused"
 assert_contains "${LAST_OUTPUT}" "declares validator none" "names the mandatory-validation rule"
