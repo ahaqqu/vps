@@ -96,8 +96,8 @@ itself consumes no box resources.
 | `/etc/rumaq-scraper/render.env` | env file | canonical ingest URL | rumaq | `rumaq/env/render.env.example` | Root-only 0600; the repair helper's source |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | KajianQ's legacy grant | kajianq | `kajianq/sudoers/kajianq-deploy` | Byte-identical in phase 2; not switched |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit |
-| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync |
-| `/etc/sudoers.d/rumaq-scraper-deploy` | sudoers grant | `vps-deploy rumaq` + diagnostics | rumaq | `rumaq/sudoers/rumaq-scraper-deploy` | No raw systemctl/rsync |
+| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` only | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync |
+| `/etc/sudoers.d/rumaq-scraper-deploy` | sudoers grant | `vps-deploy rumaq` only | rumaq | `rumaq/sudoers/rumaq-scraper-deploy` | No raw systemctl/rsync |
 | `/etc/logrotate.d/vps-nginx-logs` | logrotate stanza | nginx access/error + gunbatte/homepage vhosts | host | `host/logrotate/vps-nginx-logs` | Shared by homepage and gunbatte; one owner per log file; 14-day window |
 | `/etc/logrotate.d/kajianq-proxy` | logrotate stanza | `kajianq.access.log`, `kajianq.error.log` | kajianq | `kajianq/logrotate/kajianq-proxy` | Personal-data retention: 14 days |
 | `/etc/logrotate.d/kajianq-postgres` | logrotate stanza | `/var/log/postgresql/*.log` | kajianq | `kajianq/logrotate/kajianq-postgres` | `su postgres postgres` |
