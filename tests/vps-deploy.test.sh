@@ -237,6 +237,7 @@ assert_contains "$(cat "${FAKE_LOG}")" "curl -fsS -m 5 http://127.0.0.1:9/health
 assert_contains "$(cat "${FAKE_LOG}")" "logger -t vps-deploy" "the helper journaled through logger"
 assert_contains "${LAST_OUTPUT}" "deployed demo" "the helper reported success"
 assert_no_file "${STAGING}/demo.incoming" "the staging tree is removed"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "the deployed target has the contract's exact mode"
 
 # --- 7. a second deploy keeps state and the previous tree -----------------
 printf 'best score\n' >"${TARGET}/ladder.db"
@@ -252,15 +253,25 @@ assert_contains "$(cat "${TARGET}.previous/index.html")" "v1" "the previous tree
 assert_no_file "${TARGET}.previous/ladder.db" "state moved into the new tree, not the previous slot"
 
 # --- 8. --rollback restores the previous tree and keeps the undone tree --
+# A legacy previous tree can carry 2775; rollback applies the contract's 755
+# exactly, not coreutils' 3-digit form that preserves a directory's setgid.
+chmod 2775 "${TARGET}.previous"
 run_helper demo rollback
 assert_status 0 "a rollback succeeds"
 assert_state "v1" "the previous tree is back"
 assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state survives the rollback"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "rollback clears a setgid bit from the restored target"
 assert_file_exists "${TARGET}.failed/index.html" "the undone tree is kept for inspection"
 assert_no_file "${TARGET}.previous" "the previous slot is consumed"
 assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted after rollback"
 
 # --- 9. a failed health check undoes the swap and the state --------------
+# The live tree can still be a legacy 2775 target (the homepage case before its
+# first apply). The automatic rollback restores the previous tree and must
+# apply the contract's exact owner/group/mode to it, not only the newer tree's
+# mode at swap time; the mode assertion below is the non-root half, the
+# root-only half is tests/vps-deploy-root.test.sh.
+chmod 2775 "${TARGET}"
 build_artifact v3
 touch "${FAKE_DIR}/curl-fail"
 run_helper demo
@@ -270,6 +281,7 @@ assert_contains "${LAST_OUTPUT}" "rolling the swap back" "the helper rolled back
 assert_state "v1" "the previous tree is restored on health failure"
 assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state is restored on health failure"
 assert_contains "$(cat "${TARGET}/replays/r1")" "replay" "the preserve directory is restored"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "a failed-health rollback clears a legacy setgid bit from the restored target"
 rm -f "${FAKE_DIR}/curl-fail"
 
 # --- 10. a failed publish also rolls back --------------------------------

@@ -5,9 +5,8 @@
 # The identity is `homepage-deploy`, created by bin/bootstrap for the homepage
 # repository only (docs/ACCESS.md maps the repository key to it). Its one
 # privileged operation is to run the root-installed vps-deploy helper for THIS
-# app. The legacy content rsync still runs as `kajianq-deploy` against the
-# group-writable /srv/homepage until the homepage deploy switches to the
-# helper; this grant does not cover that account.
+# app. The deploy target is root-owned, and the retired content rsync as
+# `kajianq-deploy` cannot write it; this grant covers only `homepage-deploy`.
 #
 # The two read-only diagnostics ride the same NOPASSWD rules because every
 # app's deploy ends with the shared doctor gate, which runs `nginx -t` and

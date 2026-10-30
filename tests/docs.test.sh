@@ -128,11 +128,30 @@ assert_not_contains "$(cat "${OWNERS}")" "/systemd/ @" "CODEOWNERS has no dead t
 assert_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775" \
     "ops keeps the group-writable phase-2 directory"
 assert_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "doctor.sh|kajianq-deploy|kajianq-deploy|755" \
-    "the doctor is owned by the publishing identity in phase 2"
-assert_contains "$(cat "${DEPLOY}")" "the cutover order" \
-    "DEPLOY names the ops cutover"
-assert_contains "$(cat "${DEPLOY}")" "never run \`homepage deploy.sh --bootstrap\`" \
-    "DEPLOY forbids re-running the old bootstrap after the flip"
+    "the doctor keeps its transitional phase-2 ownership"
+assert_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "homepage no longer publishes a copy" \
+    "ops/manifest states homepage no longer publishes the doctor"
+assert_not_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "still publishes" \
+    "ops/manifest no longer claims a live homepage publish"
+assert_contains "$(cat "${DEPLOY}")" "Homepage no longer copies the file" \
+    "DEPLOY states homepage no longer publishes doctor.sh"
+assert_contains "$(cat "${DEPLOY}")" "no homepage step to wait" \
+    "DEPLOY's cutover has no stale homepage publish step"
+assert_contains "$(cat "${RESOURCES}")" "Homepage no longer publishes" \
+    "RESOURCES states homepage no longer publishes doctor.sh"
+assert_contains "$(cat "${REPO_UNDER_TEST}/ops/README.md")" "Homepage no longer publishes a copy" \
+    "the ops README states homepage no longer publishes doctor.sh"
+
+# --- A2: the homepage key switch is not a rollback fallback -----------------
+RUNBOOK="${REPO_UNDER_TEST}/runbook/BOOTSTRAP.md"
+assert_not_contains "$(cat "${RUNBOOK}")" "without a lockout" \
+    "the runbook no longer promises the retired rsync as a fallback"
+assert_contains "$(cat "${RUNBOOK}")" "fails closed (permission denied" \
+    "the runbook states exactly how the legacy homepage rsync fails"
+assert_contains "$(cat "${RUNBOOK}")" "vps-deploy homepage --rollback" \
+    "the runbook names homepage's helper rollback"
+assert_contains "$(cat "${RUNBOOK}")" "and your own key if you deploy by" \
+    "the runbook authorizes the owner's key for manual deploys"
 
 # --- every sudoers grant is documented in ACCESS -------------------------
 grant_count=0
@@ -266,7 +285,28 @@ assert_contains "$(cat "${DEPLOY}")" "7. Only then point each project's deploy" 
 assert_not_contains "$(cat "${DEPLOY}")" "6. Only then point" \
     "DEPLOY has no second step six"
 assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "legacy rsync" \
-    "the homepage manifest describes the current content deploy"
+    "the homepage manifest names the legacy content deploy"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "is not a writer" \
+    "the homepage manifest states the legacy rsync is not a writer"
+
+# --- D9: the homepage target has no deploy-identity writer ----------------
+# A1: the docs, the contract and the manifest's dir row must tell the same
+# story. The first apply converges the legacy 2775 tree to root:root 0755; from
+# then on only vps-deploy writes it, and the retired rsync fails closed.
+assert_contains "$(cat "${ACCESS}")" "root:root 0755" \
+    "ACCESS states the post-apply homepage target posture"
+assert_contains "$(cat "${ACCESS}")" "fails closed" \
+    "ACCESS states the legacy homepage rsync fails closed"
+assert_contains "$(cat "${DEPLOY}")" 'root:root` 755' \
+    "DEPLOY's per-app table states the homepage target owner and mode"
+assert_contains "$(cat "${RESOURCES}")" 'root:root` 0755' \
+    "RESOURCES states the homepage target owner and mode"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/README.md")" "not a writer" \
+    "the homepage README states the legacy rsync is not a writer"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/deploy.conf")" "target_mode=755" \
+    "the homepage contract declares mode 755"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "dir|/srv/homepage|root|root|755" \
+    "the homepage manifest declares the same root-owned target"
 
 # --- D5: the gunbatte unit is a render row ---------------------------------
 assert_contains "$(cat "${RUNBOOK}")" "gunbatte.service is a \`render\`" \

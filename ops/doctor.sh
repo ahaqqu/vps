@@ -2,11 +2,11 @@
 # ops/doctor.sh — read-only health sweep for the ahaqqu.com VPS.
 #
 # The canonical copy. The applier installs it at /srv/vps-ops/doctor.sh
-# (root:root 0755 after the phase-3 cutover; the directory's phase-2 posture is
-# documented in docs/DEPLOY.md so homepage's publisher keeps working); every
-# app's post-deploy gate runs that one file, so there are no vendored
-# duplicates to drift. docs/RESOURCES.md is the host inventory — including the
-# DNS zone table — this sweep checks against.
+# (root:root 0755 after the phase-3 cutover; the current phase-2 posture is
+# documented in docs/DEPLOY.md and no app publishes a copy); every app's
+# post-deploy gate runs that one file, so there are no vendored duplicates to
+# drift. docs/RESOURCES.md is the host inventory — including the DNS zone
+# table — this sweep checks against.
 #
 # It checks the SHARED machinery — nginx config, sites-enabled hygiene, failed
 # units, certificates, public DNS, disk, expected listeners — without changing

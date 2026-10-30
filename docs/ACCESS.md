@@ -97,13 +97,18 @@ grant exists but that key cannot use it.
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + rollback + diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | KajianQ's **legacy** grant is byte-identical in phase 2 and has four commands: `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and `certbot certificates`. Both rsyncs are unprivileged and not granted. It has **no** `vps-deploy` grant; that arrives with the phase-3 switch. |
 
-The homepage repository's **current** content deploy still authenticates as
-`kajianq-deploy` and rsyncs into the group-writable `/srv/homepage`; its
-`homepage-deploy` key is appended at the switch to `vps-deploy`. Gunbatte's and
-RumaQ's current deploys also still authenticate as `kajianq-deploy`; their new
-identities' grants fail closed until each project changes to `vps-deploy`. Old
-key lines on `kajianq-deploy` are removed when each project switches, not
-before — revoking one repository's line affects only that repository.
+The homepage repository deploys through `vps-deploy` as `homepage-deploy`.
+The owner's switch: append the homepage repository's public key
+to `/home/homepage-deploy/.ssh/authorized_keys`, then point its CI at
+`homepage-deploy` (the repository's variable, or the workflow default) and
+prove one deploy; only then remove the retired homepage line from
+`/home/kajianq-deploy/.ssh/authorized_keys` (the order is in
+`runbook/BOOTSTRAP.md` § 8a). The first apply also converges `/srv/homepage`
+from its legacy `ahaqqu:kajianq-deploy 2775` posture to `root:root 0755`, so
+the legacy homepage rsync as `kajianq-deploy` fails closed at the filesystem:
+no group write, no setgid, and no helper involved. Gunbatte's and RumaQ's
+current deploys still authenticate as `kajianq-deploy`; their new identities'
+grants fail closed until each project changes to `vps-deploy`.
 
 Before the first apply the box carries a fifth fragment, RumaQ's
 `/etc/sudoers.d/rumaq-scraper-deploy`, written by RumaQ's old installer. It
@@ -161,10 +166,17 @@ bash /srv/vps-ops/doctor.sh
   `ProtectHome=read-only`, `ReadWritePaths=` its own dir, no new privileges)
   bounds the process; moving gunbatte to its own service account is the revisit
   trigger.
-- `/srv/homepage` stays `ahaqqu:kajianq-deploy 2775` until the homepage deploy
-  switches (phase 3), so the legacy rsync can still write the site tree. After
-  the switch the target becomes root-owned. The helper is the only *privileged*
-  writer; it is not the only writer while a legacy deploy is live.
+- `/srv/homepage` is `root:root 0755` after the first apply, so no deploy
+  identity owns the target directory and the retired homepage rsync as
+  `kajianq-deploy` cannot create, replace or remove entries. The applier's
+  `dir` row is metadata-converging, not create-only: the first apply compares
+  the existing path with `root:root 0755` and runs `chown`/`chmod` when either
+  differs; the mode is applied exactly, so the legacy setgid bit does not
+  survive (the applier journal records the old mode). Files already inside keep
+  their previous owners until the first helper deploy, which replaces every
+  entry root-owned — run `vps-deploy homepage` promptly after the key switch.
+  From that swap on, `vps-deploy` is the only writer; nginx reads the tree
+  world-readable.
 - `/srv/rumaq-scraper` is owned by the service user `rumaq-scraper` so the code
   tree cannot be rewritten directly by the deploy identity; only the
   `browsers/` cache is `rumaq-deploy`-owned. The helper still owns the swap.

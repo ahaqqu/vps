@@ -170,10 +170,10 @@ What is enforced versus review-enforced is stated precisely in
 sudoers fragment naming one account and one `vps-deploy <app>`; a root-only
 config; an artifact owned by the contract's `upload_user`; the path denylist;
 the root-created staging tree. Review-enforced: which file a manifest row
-targets, the owner/mode it declares, and the tree ownership a legacy deploy
-still relies on (homepage's group-writable target until phase 3). The helper is
-the only *privileged* writer of an app tree, not a write barrier against the
-service identity that owns its own state directory.
+targets and the owner/mode it declares. The helper is the only writer of a
+deployed tree whose contract declares `root:root` (the homepage target is one;
+the applier converges an existing legacy `2775` directory on the first apply),
+and a service identity still owns its own state directory.
 
 - `CODEOWNERS` routes each directory to its reviewer (KajianQ's configuration
   to the KajianQ maintainer, shared files and the applier to the host owner).

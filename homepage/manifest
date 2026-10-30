@@ -4,10 +4,10 @@
 #
 # The homepage is a static site with no process of its own. What it needs from
 # the box is an nginx server block, its root-only render env file, the deploy
-# contract, the deploy grant and a deploy target. The content itself is still
-# deployed by the legacy rsync as `kajianq-deploy` until the project switches to
-# `vps-deploy` (phase 3; the deploy-target row below states it); this manifest
-# owns the host configuration around it.
+# contract, the deploy grant and a deploy target. The content is deployed
+# through `vps-deploy` by `homepage-deploy`; the legacy rsync as `kajianq-deploy`
+# is not a writer after this manifest's first apply (the deploy-target row below
+# states it). This manifest owns the host configuration around it.
 #
 # The nginx site is `once-render`, not `render`: the first install is HTTP-only
 # and certbot (`certbot --nginx`) edits the live file in place to add the 443
@@ -39,11 +39,14 @@ artifact|render|deploy.conf|/etc/vps/deploy/homepage.conf|root|root|600|deploy
 artifact|sudoers|sudoers/homepage-deploy|/etc/sudoers.d/homepage-deploy|root|root|440|sudoers
 
 # --- deploy target -----------------------------------------------------------
-# Live ownership is the admin login plus `kajianq-deploy`'s group: homepage's
-# current content deploy is still an rsync as that shared account, so the 2775
-# group write stays until the project switches to `vps-deploy` (phase 3). The
-# helper is the only *privileged* writer of this tree; it is not a write
-# barrier while that legacy rsync is live. Phase 3 flips the target to
-# root:root 0755, once no deploy writes it directly. `docs/ACCESS.md` states
-# the same residual risk.
-dir|/srv/homepage|ahaqqu|kajianq-deploy|2775
+# Root-owned and world-readable: nginx workers read the site, and no deploy
+# identity owns the live tree, so the retired rsync as `kajianq-deploy` cannot
+# write it (phase 3's target flip completes with the owner's first apply).
+# `vps-deploy` replaces the whole tree with a root-owned one on each deploy and
+# is the only writer; this `dir` row is metadata-converging, not create-only:
+# on the first apply the applier compares the existing path with the row and
+# runs chown/chmod when either differs (applying the mode exactly, so the
+# legacy setgid bit does not survive), so an existing 2775 tree becomes
+# root:root 0755 instead of being silently skipped. That is the one-time
+# convergence `docs/ACCESS.md` and `docs/DEPLOY.md` describe.
+dir|/srv/homepage|root|root|755

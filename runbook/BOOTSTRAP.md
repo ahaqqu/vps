@@ -320,9 +320,10 @@ Accept the bootstrap only when:
 - `nginx -t` is green and the API answers its health check;
 - `/usr/local/sbin/vps-deploy` and its
   `/usr/local/lib/vps-deploy-config.sh` grammar exist and are root-owned;
-- `/srv/vps-ops/doctor.sh` exists and runs (phase 2: `kajianq-deploy`-owned in
-  the 2775 directory; the phase-3 cutover flips both to root:root — see
-  `docs/DEPLOY.md` § `/srv/vps-ops`);
+- `/srv/vps-ops/doctor.sh` exists and runs (the applier installs it; the
+  phase-2 `kajianq-deploy`-owned file in the 2775 directory is transitional,
+  and homepage no longer publishes a copy — the phase-3 cutover flips both to
+  root:root, see `docs/DEPLOY.md` § `/srv/vps-ops`);
 - `/etc/vps/deploy/{homepage,gunbatte,rumaq}.conf` are root:root 0600;
 - `/etc/sudoers.d/{homepage,gunbatte,rumaq}-deploy` each name only their own
   identity and app (the per-app grants), and `kajianq-deploy` gained no
@@ -381,8 +382,9 @@ switched:
   one-time `restic init` (KajianQ's setup path);
 - application deploys and secrets (`/etc/*/env`, `/etc/vps/deploy.key`);
 - certificates (`certbot --nginx` / `certbot certonly`);
-- the `/srv/vps-ops` phase-3 cutover (root-owned dir + doctor), which needs the
-  homepage publish removed first — `docs/DEPLOY.md` § `/srv/vps-ops`;
+- the `/srv/vps-ops` phase-3 cutover (root-owned dir + doctor): homepage no
+  longer publishes the file, so the flip is a separate applier change when the
+  owner is ready — `docs/DEPLOY.md` § `/srv/vps-ops`;
 - the live RumaQ timer and `RUMAQ_PUBLISH=true`: already on, and the apply must
   preserve them (never reset from the template);
 - enabling branch protection (step 0) — until then the recorded decision lives
@@ -399,16 +401,26 @@ The example is homepage; repeat with gunbatte or RumaQ, the identity, key path
 and account from `docs/ACCESS.md`.
 
 ```sh
-# 1. append the repository's public key to its own identity
+# 1. append the repository's public key — and your own key if you deploy by
+#    hand — to its own identity. The grant covers this app only, so a manual
+#    deploy needs your key on that account too.
 sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/homepage.pub
+sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/id_ed25519.pub
 
 # 2. in the homepage repository, switch the CI deploy to `homepage-deploy` and
 #    `vps-deploy homepage`, merge, and prove one deploy through that identity.
-#    The old key still works as kajianq-deploy until step 3, so the change can
-#    be reverted without a lockout.
+#    There is no old-path fallback left: the first apply has already made
+#    /srv/homepage root:root 0755, so the retired homepage rsync as
+#    `kajianq-deploy` fails closed (permission denied creating or replacing an
+#    entry), and that account has no `vps-deploy` grant. Keeping the old key
+#    line would not keep the old deploy working.
 
-# 3. remove ONLY that key's line from the shared account. Match on the key
-#    fingerprint, never on the comment or a line number.
+# 3. remove ONLY that key's line from the shared account. This is safe and
+#    expected once step 2's deploy is proven: homepage authenticates as
+#    `homepage-deploy`, and the retired rsync cannot write the target anyway.
+#    The account itself stays for KajianQ's legacy commands until phase 3;
+#    only the homepage fingerprint line goes. Match on the key fingerprint,
+#    never on the comment or a line number.
 fp="$(ssh-keygen -lf ~/.ssh/homepage.pub | awk '{print $2}')"
 sudo sh -s -- "$fp" <<'EOS'
 set -eu
@@ -441,6 +453,16 @@ fi
 echo "removed $fp from $file"
 EOS
 ```
+
+Homepage's rollback is the helper's, not the retired rsync's:
+
+```sh
+ssh homepage-deploy@62.83.35.220 'sudo -n /usr/local/sbin/vps-deploy homepage --rollback'
+```
+
+The old `kajianq-deploy` key remains authentication for KajianQ's legacy
+commands only; it is not a homepage deploy or rollback path. Repeat the same
+order for gunbatte and RumaQ, with each project's step-2 proof as its gate.
 
 Then prove each key is in exactly one account. Run it after every switch; it
 prints `OK` only when no fingerprint appears twice:

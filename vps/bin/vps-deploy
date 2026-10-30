@@ -20,8 +20,9 @@
 #             state paths across, rename the new tree into place
 #   restart   the app's units (none for a static app)
 #   health    an HTTP URL or a declared systemd unit started without a shell;
-#             on failure undo the swap (state included), restart, re-publish,
-#             and exit non-zero
+#             on failure undo the swap (state included), restore the contract's
+#             owner/group/mode on the previous tree, restart, re-publish, and
+#             exit non-zero
 #   publish   optional <relative-source>:<absolute-destination> copy for a
 #             static web root (gunbatte's website)
 #
@@ -92,6 +93,19 @@ die() {
 
 usage() {
     sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+# set_target_mode <path> — apply target_mode exactly. GNU chmod keeps a
+# directory's setuid/setgid bits when given a three- or four-digit mode, so a
+# bare `chmod 755` on a legacy 2775 tree (a rollback restores one) would leave
+# 2755. A five-digit mode is explicit; the contract's declared mode is the
+# whole posture, so the helper never relies on the shorter form.
+set_target_mode() {
+    local mode="${CFG_TARGET_MODE}" path="$1"
+    while [ "${#mode}" -lt 5 ]; do
+        mode="0${mode}"
+    done
+    chmod "${mode}" "${path}"
 }
 
 # Ownership is applied only by the real root entry point. The fixture suite
@@ -434,6 +448,20 @@ rollback_swap() {
             log "could not restore ${CFG_TARGET} from its previous slot"
             return 1
         }
+        # The restored tree carries the metadata it had before the swap: a
+        # legacy target can be 2775 and owned by another identity. The
+        # contract's posture is part of the deploy, so this automatic path
+        # applies it exactly as an explicit --rollback does. set_target_mode
+        # pads to five digits, so a restored 2775 tree becomes 755 rather than
+        # coreutils' 2755.
+        set_tree_ownership "${CFG_TARGET}" || {
+            log "could not restore the owner/group on the previous tree"
+            return 1
+        }
+        set_target_mode "${CFG_TARGET}" || {
+            log "could not restore the mode on the previous tree"
+            return 1
+        }
     fi
     restart_units || log "a unit restart failed while rolling back"
     publish_tree "${CFG_TARGET}" || log "re-publishing failed while rolling back"
@@ -484,7 +512,7 @@ do_deploy() {
     # never asked for. Strip those bits before the rename, not after.
     find "${STAGE}" -type d -exec chmod go-w {} + || die "cannot normalise staged directory modes"
     find "${STAGE}" -type f -exec chmod go-w {} + || die "cannot normalise staged file modes"
-    chmod "${CFG_TARGET_MODE}" "${STAGE}"
+    set_target_mode "${STAGE}"
 
     trap on_error ERR
     if [ -e "${CFG_TARGET}" ] || [ -L "${CFG_TARGET}" ]; then
@@ -532,7 +560,7 @@ do_rollback() {
         fi
     done
     set_tree_ownership "${CFG_TARGET}" || die "cannot restore ownership"
-    chmod "${CFG_TARGET_MODE}" "${CFG_TARGET}"
+    set_target_mode "${CFG_TARGET}"
     restart_units || die "a unit restart failed after rollback"
     publish_tree "${CFG_TARGET}" || die "publishing failed after rollback"
     health_check || die "health check failed after rollback; the previous tree is in place, inspect it"

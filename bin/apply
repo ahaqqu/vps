@@ -48,6 +48,8 @@
 # validate a pull-request checkout. VPS_APPLY_FAIL_AFTER=<n> injects a failure
 # after n changes and is honored only under --root. VPS_FSYNC_SPY=<file> records
 # the durability barriers instead of running them, also only under --root.
+# VPS_DIR_CHOWN=<command> substitutes the directory chown under --root, so a
+# test can record the exact owner:group a fixture apply would apply.
 #
 # Usage:
 #   bin/apply [--repo <dir>] [--root <dir>] [--dry-run|--check]
@@ -726,6 +728,22 @@ record_changed_path() {
     CHANGED_PATHS+=("$1")
 }
 
+# dir_chown <path> <owner> <group>
+#
+# Apply a directory row's declared owner/group. A fixture root is a throwaway
+# tree owned by the test user, so the chown cannot be applied there; the suite
+# substitutes VPS_DIR_CHOWN with a recorder and asserts the exact argv, which
+# keeps the owner half of the convergence testable without root. The production
+# path always executes chown; VPS_DIR_CHOWN is honored only under --root.
+dir_chown() {
+    local path="$1" owner="$2" group="$3" cmd="chown"
+    if [ "${FIXTURE}" -eq 1 ]; then
+        [ -n "${VPS_DIR_CHOWN:-}" ] || return 0
+        cmd="${VPS_DIR_CHOWN}"
+    fi
+    "${cmd}" "${owner}:${group}" "${path}"
+}
+
 # install_dirs — directory rows first, so an artifact's parent exists with the
 # declared owner and mode before a file is written into it. A directory row is
 # created or its metadata converged; it is never removed by a later pass.
@@ -752,6 +770,9 @@ install_dirs() {
                 else
                     install -d -m "${DIR_MODE[d]}" "${path}" || return 1
                 fi
+                # A setgid parent makes install -d inherit the bit; force the
+                # declared mode exactly, like the modify branch below.
+                chmod_exact "${DIR_MODE[d]}" "${path}" || return 1
                 fsync_dir "$(dirname "${path}")"
                 record_changed_path "${path}"
                 CHANGES=$((CHANGES + 1))
@@ -762,10 +783,8 @@ install_dirs() {
                 old_mode="$(stat -c '%a' "${path}")"
                 old_owner="$(stat -c '%U:%G' "${path}")"
                 journal "dirmeta|${path}|${old_mode}|${old_owner}"
-                if [ "${FIXTURE}" -eq 0 ]; then
-                    chown "${DIR_OWNER[d]}:${DIR_GROUP[d]}" "${path}" || return 1
-                fi
-                chmod "${DIR_MODE[d]}" "${path}" || return 1
+                dir_chown "${path}" "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" || return 1
+                chmod_exact "${DIR_MODE[d]}" "${path}" || return 1
                 fsync_dir "$(dirname "${path}")"
                 record_changed_path "${path}"
                 CHANGES=$((CHANGES + 1))
@@ -1295,14 +1314,14 @@ rollback_transaction() {
                 record_changed_path "${path}"
                 ;;
             chmod)
-                chmod "${extra}" "${path}" || return 1
+                chmod_exact "${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
             dirmeta)
                 if [ "${FIXTURE}" -eq 0 ] && [ -n "${fourth}" ]; then
                     chown "${fourth}" "${path}" || return 1
                 fi
-                chmod "${extra}" "${path}" || return 1
+                chmod_exact "${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
             link)

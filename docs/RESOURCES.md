@@ -69,7 +69,7 @@ itself consumes no box resources.
 | Database `kajianq` / role `kajianq` | database + role | `postgres://kajianq@localhost:5432/kajianq` | kajianq | `kajianq/env/api.env.example` | Password root-only; no shared database |
 | `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | Owned by `kajianq-deploy`; read-only to the API |
 | `/srv/kajianq-src` | checkout | re-render KajianQ provisioning | kajianq | `kajianq/README.md` | Retired at the phase-3 switchover |
-| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | Owner `ahaqqu`, group `kajianq-deploy`, 2775; the legacy rsync keeps group write until phase 3 |
+| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; `vps-deploy` is the only writer (its first swap makes every entry root-owned), nginx reads it world-readable, and the retired legacy rsync as `kajianq-deploy` fails closed |
 | `/srv/gunbatte/website` | published tree | static marketing site | gunbatte | `gunbatte/manifest` | World-readable; published from the app tree |
 | `/home/kajianq-deploy/gunbatte` | deployed tree + state | binary, viewer, website, `ladder.db`, `replays/` | gunbatte | `gunbatte/deploy.conf` | State paths preserved across a swap |
 | `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `rumaq-scraper` 0755; the deploy identity can write only `browsers/` |
@@ -183,11 +183,11 @@ are the executable copy of the two name lists.
    `/usr/local/sbin` that this box needs is declared in exactly one
    `*/manifest` at the verified commit. Each app's deploy identity runs only
    its own `vps-deploy <app>`, and the helper never writes `/etc`. The helper
-   is the only *privileged* writer of an app tree; it is not a write barrier
-   against the identity that owns that tree — `/srv/homepage` stays
-   group-writable for the legacy rsync until phase 3, and a service identity
-   owns its own state directory. `docs/ACCESS.md` states the residual risk per
-   identity.
+   is the only *privileged* writer of an app tree; a service identity still
+   owns its own state directory. Deployed trees themselves are root-owned or
+   service-user-owned as their contract declares — `/srv/homepage` is
+   `root:root 0755`, so no deploy identity owns it and the retired legacy
+   rsync fails closed. `docs/ACCESS.md` states the residual risk per identity.
 8. **`once` files have one writer after the first install.** homepage's and
    gunbatte's nginx sites belong to certbot after the HTTP-only first install;
    the applier records them, never rewrites them, and never removes them.
@@ -199,12 +199,13 @@ are the executable copy of the two name lists.
 ## Runbooks
 
 - **`doctor.sh` (the shared gate)** — canonical in `ops/doctor.sh`, installed
-  by the applier at `/srv/vps-ops/doctor.sh`. In phase 2 it is
-  `kajianq-deploy:kajianq-deploy 0755` inside the 2775 directory because
-  homepage's publish still runs; the flip to `root:root 0755` is the documented
-  phase-3 cutover in `docs/DEPLOY.md`. Every app's post-deploy gate runs that
-  one file; there are no vendored duplicates. The file is world-readable, so
-  the standing rule: **never put a secret in `doctor.sh`.**
+  by the applier at `/srv/vps-ops/doctor.sh`. Homepage no longer publishes a
+  copy; the current file is `kajianq-deploy:kajianq-deploy 0755` inside the
+  2775 directory as a transitional phase-2 posture, and the phase-3 change
+  flips both to `root:root 0755` (the documented cutover in `docs/DEPLOY.md`).
+  Every app's post-deploy gate runs that one file; there are no vendored
+  duplicates. The file is world-readable, so the standing rule: **never put a
+  secret in `doctor.sh`.**
 - **`nginx -t` suddenly fails box-wide** → a stray file in `sites-enabled/` is
   the first suspect: `ls -la /etc/nginx/sites-enabled/` (anything that is not
   an app symlink moves out, e.g. to `/root/`), then `nginx -t` again.

@@ -55,8 +55,8 @@ assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "rumaq ingest-url helper installed"
 assert_file_exists "${ROOT}/srv/vps-ops/doctor.sh" "shared doctor installed"
-# A4 phase 2: the directory stays publisher-writable so homepage's rsync keeps
-# working; the file itself is owned by the publishing identity, not root.
+# A4 phase 2: the directory and file keep the transitional posture; homepage
+# no longer publishes into it, so the phase-3 flip is the only remaining change.
 assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops")" "2775" "the ops directory keeps its phase-2 2775 posture"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops/doctor.sh")" "755" "the doctor is executable"
 assert_file_exists "${ROOT}/etc/vps/deploy/homepage.conf" "homepage deploy contract installed"
@@ -89,7 +89,7 @@ assert_contains "$(cat "${ROOT}/etc/sudoers.d/gunbatte-deploy")" \
     "vps-deploy gunbatte" "the grant allows only the helper, only this app"
 
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
-assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "2775" "homepage target has the shared-group mode"
+assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq-scraper")" "750" "rumaq config dir is group-readable"
 
@@ -359,5 +359,84 @@ assert_contains "${LAST_OUTPUT}" \
     "artifact must be /srv/vps-incoming/homepage.tar.gz, not '/srv/vps-incoming/homepage-extra.tar.gz'" \
     "the refusal names the exact path the check enforces"
 assert_install_root_clean
+
+# --- 20. the homepage contract cannot grant a deploy identity write access --
+# A1: the contract and its `dir` row are the two places a target's ownership is
+# declared. `kajianq-deploy` is the frozen shared identity; if either value
+# names it or keeps the 2775 setgid/group-write, the helper's "only writer"
+# claim is false even though every file row installs correctly.
+HOMEPAGE_CONF="${REPO_UNDER_TEST}/homepage/deploy.conf"
+assert_eq "$(awk -F= '$1 == "target_owner" {print $2; exit}' "${HOMEPAGE_CONF}")" "root" \
+    "homepage target owner is root, not the admin login"
+assert_eq "$(awk -F= '$1 == "target_group" {print $2; exit}' "${HOMEPAGE_CONF}")" "root" \
+    "homepage target group is root, not the shared deploy group"
+homepage_mode="$(awk -F= '$1 == "target_mode" {print $2; exit}' "${HOMEPAGE_CONF}")"
+assert_eq "${homepage_mode}" "755" "homepage target mode has no group write or setgid"
+if [ "$((8#${homepage_mode} & 8#22))" -eq 0 ] && [ "$((8#${homepage_mode} & 8#2000))" -eq 0 ]; then
+    ok
+else
+    bad "homepage target mode ${homepage_mode} still carries group write or setgid"
+fi
+assert_eq "$(awk -F'|' '$1 == "dir" && $2 == "/srv/homepage" {print $3"|"$4"|"$5}'     "${REPO_UNDER_TEST}/homepage/manifest")" "root|root|755" \
+    "the homepage manifest's dir row matches the contract"
+assert_not_contains "$(grep -E '^target_(owner|group|mode)=' "${HOMEPAGE_CONF}")" "kajianq-deploy" \
+    "no homepage target directive names the shared deploy identity"
+
+# --- 21. an existing 2775 target is converged, not silently skipped --------
+# The first apply must change the live posture, not only create a missing path:
+# `decide_dir_action` compares the declared mode and owner with stat, and
+# `install_dirs` applies both on a difference. The fixture tree is owned by the
+# test user, so the pre-set wrong owner is real (the row declares root:root)
+# but cannot be chowned here; VPS_DIR_CHOWN records the call instead, so the
+# suite pins the owner and the mode together.
+reset_fixture
+
+# Isolate the owner half: the mode already matches, so only the wrong owner can
+# select modify on the production decision path (fixture=0). The same call with
+# the actual fixture owner must stay unchanged, and fixture=1 keeps skipping the
+# unappliable comparison.
+chmod 755 "${ROOT}/srv/homepage"
+owner_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 root root 0
+)"
+assert_eq "${owner_action}" "modify" \
+    "a mode-matching directory with a wrong owner is a modify"
+self_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 "$(id -un)" "$(id -gn)" 0
+)"
+assert_eq "${self_action}" "unchanged" \
+    "a directory whose owner matches the row needs no metadata change"
+fixture_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 root root 1
+)"
+assert_eq "${fixture_action}" "unchanged" \
+    "fixture mode skips the owner comparison it cannot apply"
+
+chmod 2775 "${ROOT}/srv/homepage"
+chown_log="${SANDBOX}/dir-chown.log"
+: >"${chown_log}"
+cat >"${SANDBOX}/record-dir-chown" <<'STUB'
+#!/bin/sh
+printf 'chown %s\n' "$*" >>"${VPS_DIR_CHOWN_LOG:?}"
+STUB
+chmod +x "${SANDBOX}/record-dir-chown"
+VPS_DIR_CHOWN="${SANDBOX}/record-dir-chown" VPS_DIR_CHOWN_LOG="${chown_log}" run_apply
+assert_status 0 "the first apply converges an existing 2775 homepage target"
+assert_contains "${LAST_OUTPUT}" "converged directory: ${ROOT}/srv/homepage" \
+    "the apply reports the target convergence"
+assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" \
+    "the existing 2775 homepage target becomes 755"
+assert_contains "$(cat "${chown_log}")" "chown root:root ${ROOT}/srv/homepage" \
+    "the convergence applies the declared owner and group"
+case "$(stat -c '%A' "${ROOT}/srv/homepage")" in
+    *s*) bad "the converged homepage target still has setgid" ;;
+    *) ok ;;
+esac
 
 finish
