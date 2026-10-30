@@ -127,7 +127,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "66" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "67" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -261,15 +261,56 @@ while IFS='|' read -r _project kind _src dst _rest; do
 done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
 assert_eq "${sudoers_destinations}" "4" "four sudoers fragments are installed"
 
-# KajianQ keeps its legacy identity and has no vps-deploy contract or grant.
-assert_no_file "${ROOT}/kajianq/deploy.conf"
-assert_contains "$(cat "${ACCESS}")" "kajianq-deploy" "ACCESS names the legacy identity"
-assert_contains "$(cat "${ACCESS}")" "no \`vps-deploy\`" "ACCESS states KajianQ has no vps-deploy"
-assert_not_contains "$(cat "${ROOT}/kajianq/sudoers/kajianq-deploy")" "vps-deploy" \
-    "KajianQ's grant names no vps-deploy"
-for cmd in "systemctl restart kajianq-api.service" "systemctl start kajianq-cron.service"; do
-    assert_contains "$(cat "${ROOT}/kajianq/sudoers/kajianq-deploy")" "${cmd}" \
-        "KajianQ's grant carries '${cmd}'"
+# KajianQ's bridge: the shared contract is installed and the helper is granted,
+# while the legacy restart stays until the KajianQ deploy switches.
+assert_file_exists "${ROOT}/kajianq/deploy.conf"
+KJ_CONF="${ROOT}/kajianq/deploy.conf"
+assert_contains "$(cat "${KJ_CONF}")" "target_dir=/srv/kajianq" \
+    "KajianQ's contract names its target"
+assert_contains "$(cat "${KJ_CONF}")" "units=kajianq-api.service" \
+    "KajianQ's contract names its API unit"
+assert_contains "$(cat "${KJ_CONF}")" "health_url=https://kajianq.ahaqqu.com/v1/health" \
+    "KajianQ's contract names its health URL"
+assert_contains "$(cat "${KJ_CONF}")" "health_retries=30" \
+    "KajianQ's contract sets its retry count"
+assert_contains "$(cat "${KJ_CONF}")" "staging_dir=/srv/kajianq.vps-staging" \
+    "KajianQ's contract names its staging tree"
+assert_contains "$(cat "${KJ_CONF}")" "upload_user=kajianq-deploy" \
+    "KajianQ's contract accepts only its deploy identity's artifact"
+assert_contains "$(cat "${ROOT}/kajianq/manifest")" \
+    "artifact|config|deploy.conf|/etc/vps/deploy/kajianq.conf|root|root|600|deploy" \
+    "the manifest installs the contract root-only"
+# shellcheck disable=SC2016  # the needle is literal test source, not an expansion
+assert_contains "$(cat "${ROOT}/tests/deploy-apps.test.sh")" \
+    'assert_file_exists "${ROOT}/etc/vps/deploy/kajianq.conf"' \
+    "the applier suite asserts the KajianQ contract installs"
+
+KJ_GRANT="${ROOT}/kajianq/sudoers/kajianq-deploy"
+assert_contains "$(cat "${ACCESS}")" "kajianq-deploy" "ACCESS names the deploy identity"
+assert_contains "$(cat "${ACCESS}")" "vps-deploy kajianq --rollback" \
+    "ACCESS carries KajianQ's rollback command"
+for verb in start stop restart status; do
+    assert_contains "$(cat "${ACCESS}")" "vps-deploy kajianq ${verb}" \
+        "ACCESS carries KajianQ ${verb}"
+done
+assert_contains "$(cat "${ACCESS}")" "the \`systemctl restart\` line goes at KajianQ's deploy switch" \
+    "ACCESS states the legacy restart is the part that goes"
+assert_not_contains "$(cat "${ACCESS}")" "no \`vps-deploy\`" \
+    "ACCESS no longer says KajianQ has no vps-deploy"
+assert_contains "$(cat "${KJ_GRANT}")" "/usr/local/sbin/vps-deploy kajianq," \
+    "KajianQ's grant names the shared helper"
+assert_contains "$(cat "${KJ_GRANT}")" "vps-deploy kajianq --rollback" \
+    "KajianQ's grant carries the rollback"
+for verb in start stop restart status; do
+    assert_contains "$(cat "${KJ_GRANT}")" "vps-deploy kajianq ${verb}," \
+        "KajianQ's grant carries the ${verb} verb"
+done
+for cmd in "systemctl restart kajianq-api.service" \
+    "systemctl start kajianq-cron.service" \
+    "/usr/sbin/nginx -t" \
+    "/usr/bin/certbot certificates"; do
+    assert_contains "$(cat "${KJ_GRANT}")" "${cmd}" \
+        "KajianQ's grant keeps the legacy '${cmd}'"
 done
 
 # --- service verbs: bounded, timer-refusing, PR-only --------------------

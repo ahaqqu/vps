@@ -108,6 +108,19 @@ for app in homepage gunbatte rumaq; do
 done
 
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
+assert_file_exists "${ROOT}/etc/vps/deploy/kajianq.conf" "kajianq deploy contract installed"
+assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/kajianq.conf")" "600" "kajianq deploy contract is root-only"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "target_dir=/srv/kajianq" \
+    "kajianq contract names its target"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "units=kajianq-api.service" \
+    "kajianq contract names its API unit"
+# The fixture cannot chown, so the mode is the installed half and the manifest
+# row is the ownership half; the helper refuses a staging base that is not root.
+assert_eq "$(stat -c '%a' "${ROOT}/srv/kajianq.vps-staging")" "700" "kajianq staging is root-only"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "staging_dir=/srv/kajianq.vps-staging" \
+    "kajianq contract names the staging base"
+assert_contains "$(cat "${REPO}/kajianq/manifest")" \
+    "dir|/srv/kajianq.vps-staging|root|root|700" "the manifest declares the staging base root:root 700"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq")" "750" "rumaq config dir is group-readable"
@@ -351,7 +364,7 @@ assert_install_root_clean
 reset_fixture
 run_apply
 assert_status 0 "baseline applies for the shared-grammar check"
-for app in homepage gunbatte rumaq; do
+for app in homepage gunbatte rumaq kajianq; do
     LAST_STATUS=0
     (
         export VPS_DEPLOY_FIXTURE=1
@@ -467,5 +480,31 @@ case "$(stat -c '%A' "${ROOT}/srv/homepage")" in
     *s*) bad "the converged homepage target still has setgid" ;;
     *) ok ;;
 esac
+
+# --- 22. every contract's staging base is a declared root-only directory --
+# A contract installs green while vps-deploy dies "staging_dir ... is missing"
+# before it unpacks; the dir row is what creates the base, and the helper
+# refuses one that is not root-owned and private. homepage shares the vps base;
+# gunbatte's contract renders its staging path from the example env.
+for app in homepage gunbatte rumaq kajianq; do
+    staging="$(awk -F= '$1 == "staging_dir" {print $2; exit}' "${REPO_UNDER_TEST}/${app}/deploy.conf")"
+    if [ -z "${staging}" ]; then
+        bad "${app}/deploy.conf has no staging_dir"
+        continue
+    fi
+    case "${staging}" in
+        __*__)
+            var="${staging#__}"
+            var="${var%__}"
+            staging="$(awk -F= -v k="${var}" '$1 == k {print $2; exit}' \
+                "${REPO_UNDER_TEST}/${app}/env/proxy.env.example")"
+            ;;
+    esac
+    owner="${app}"
+    [ "${staging}" = "/srv/vps-staging" ] && owner="vps"
+    assert_contains "$(cat "${REPO_UNDER_TEST}/${owner}/manifest")" \
+        "dir|${staging}|root|root|700" \
+        "${app}'s staging base ${staging} is a root:root 700 dir row in ${owner}/manifest"
+done
 
 finish
