@@ -1,17 +1,13 @@
 # host/ — configuration shared by more than one project
 
-Files in this directory belong to the host itself, not to a single project: the
-box-wide nginx settings, a shared systemd drop-in, a firewall or sysctl file —
-anything a second project would also depend on.
+Files here belong to the host, not one project: box-wide nginx settings, a
+shared systemd drop-in, a firewall or sysctl file. This directory and `ops/`
+are the only ones allowed to declare a destination whose basename does not
+carry the project name; that exemption is why changes here need the owner's
+review in `CODEOWNERS`.
 
-Only this directory (and `ops/`, the applier's own operational surface) may
-declare a destination that does not carry its own name in the basename. That
-exemption is the applier's one namespace hole, which is why changes here need
-the owner's review in `CODEOWNERS`.
+`host/manifest` uses the same directives as every project manifest; the
+field-by-field grammar is in [APPLIER](../docs/APPLIER.md), and the current
+contents are the box-level nginx log rotation shared by homepage and gunbatte.
 
-## Format
-
-`host/manifest` uses the same directives as every other project manifest; see
-the comment block at the top of `kajianq/manifest` for the field-by-field
-format. Phase 2 carries the box-level nginx log rotation, which is shared by
-homepage and gunbatte; KajianQ's two log files keep their own stanza.
+Read: [README](../README.md), [RESOURCES](../docs/RESOURCES.md).
