@@ -266,7 +266,28 @@ assert_contains "$(cat "${DEPLOY}")" "7. Only then point each project's deploy" 
 assert_not_contains "$(cat "${DEPLOY}")" "6. Only then point" \
     "DEPLOY has no second step six"
 assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "legacy rsync" \
-    "the homepage manifest describes the current content deploy"
+    "the homepage manifest names the legacy content deploy"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "is not a writer" \
+    "the homepage manifest states the legacy rsync is not a writer"
+
+# --- D9: the homepage target has no deploy-identity writer ----------------
+# A1: the docs, the contract and the manifest's dir row must tell the same
+# story. The first apply converges the legacy 2775 tree to root:root 0755; from
+# then on only vps-deploy writes it, and the retired rsync fails closed.
+assert_contains "$(cat "${ACCESS}")" "root:root 0755" \
+    "ACCESS states the post-apply homepage target posture"
+assert_contains "$(cat "${ACCESS}")" "fails closed" \
+    "ACCESS states the legacy homepage rsync fails closed"
+assert_contains "$(cat "${DEPLOY}")" 'root:root` 755' \
+    "DEPLOY's per-app table states the homepage target owner and mode"
+assert_contains "$(cat "${RESOURCES}")" 'root:root` 0755' \
+    "RESOURCES states the homepage target owner and mode"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/README.md")" "not a writer" \
+    "the homepage README states the legacy rsync is not a writer"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/deploy.conf")" "target_mode=755" \
+    "the homepage contract declares mode 755"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "dir|/srv/homepage|root|root|755" \
+    "the homepage manifest declares the same root-owned target"
 
 # --- D5: the gunbatte unit is a render row ---------------------------------
 assert_contains "$(cat "${RUNBOOK}")" "gunbatte.service is a \`render\`" \

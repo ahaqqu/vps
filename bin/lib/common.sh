@@ -41,6 +41,27 @@ die() {
     exit 1
 }
 
+# chmod_exact <mode> <path> — set the mode exactly, clearing setuid and setgid.
+#
+# GNU chmod keeps a directory's setuid/setgid bits when it is given a three- or
+# four-digit mode; only a five-digit mode is explicit. A `dir` row is
+# metadata-converging, so `chmod 755` on the legacy 2775 /srv/homepage would
+# leave 2755 and the declared posture would still be group-writable. The
+# applier and its rollback use this for every directory mode; a regular file is
+# unaffected by the difference.
+chmod_exact() {
+    local mode="$1" path="$2"
+    [ -n "${mode}" ] || die "chmod_exact: missing mode for ${path}"
+    case "${mode}" in
+        *[!0-7]*) die "chmod_exact: invalid mode ${mode}" ;;
+    esac
+    while [ "${#mode}" -lt 5 ]; do
+        mode="0${mode}"
+    done
+    [ "${#mode}" -le 5 ] || die "chmod_exact: invalid mode ${mode}"
+    chmod "${mode}" "${path}"
+}
+
 # check_env_permissions <file> <fixture>
 #
 # The env file is sourced as root by bin/apply, so it must be root-owned and

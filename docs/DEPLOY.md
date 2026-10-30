@@ -113,15 +113,25 @@ Review-enforced, because a file cannot prove it:
   declares (CODEOWNERS routes the row and `bin/plan` shows the diff);
 - which repository key is appended to which identity (`vps/identities` names
   the accounts; `docs/ACCESS.md` names the key paths);
-- the ownership of each target tree and the legacy writers that still exist
-  there (`/srv/homepage` is group-writable until phase 3; a service identity
-  owns its own state directory);
+- the ownership of each target tree and whether a legacy writer can still
+  reach it (the `dir` row declares it; the applier converges an existing path
+  against that row on every pass, and a service identity still owns its own
+  state directory);
 - the contents of every unit, site file and sudoers fragment.
 
-The helper is the only *privileged* writer of an app tree. It is not a write
-barrier against an identity that already owns part of that tree; that residual
-is stated per identity in `docs/ACCESS.md` and is why the per-app grants, not a
-filesystem mode, are the boundary that closes `vps-deploy <other-app>`.
+The helper is the only writer of a deployed tree whose contract declares
+`root:root`. `/srv/homepage` is that tree: its legacy `ahaqqu:kajianq-deploy
+2775` directory is converged to `root:root 0755` by the applier's `dir` row on
+the first apply — `decide_dir_action` compares the declared mode and
+owner/group with the existing path, and `install_dirs` runs `chown`/`chmod`
+when either differs; it is metadata-converging, not create-only, and the
+journal records the previous mode. The mode is applied exactly (the applier
+writes a five-digit mode, so GNU chmod cannot keep the legacy setgid bit). From
+then on the retired homepage rsync as
+`kajianq-deploy` fails closed, and only `vps-deploy` writes the tree. A tree a
+service identity owns (gunbatte's state, rumaq's `browsers/`) is the stated
+per-identity residual in `docs/ACCESS.md`; the per-app grants, not a
+filesystem mode, remain the boundary that closes `vps-deploy <other-app>`.
 
 ## 4. Health and rollback
 
@@ -156,7 +166,7 @@ inspection. The applier's journal is under `/var/lib/vps/transactions/`.
 | Preserved | — | `ladder.db replays` | `browsers` |
 | Publish | — | `website:/srv/gunbatte/website` | — |
 | Limits (systemd unit) | static; nginx workers | `MemoryMax=1G CPUQuota=150%` | `MemoryMax=1G CPUQuota=100%` |
-| Target owner / mode | `ahaqqu:kajianq-deploy` 2775 (legacy rsync, until phase 3) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) |
+| Target owner / mode | `root:root` 755 (no deploy identity can write it; the legacy rsync fails closed) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) |
 | Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB |
 
 `limits` and `state_dir` are not deploy-contract keys: the systemd unit owns a

@@ -89,7 +89,7 @@ assert_contains "$(cat "${ROOT}/etc/sudoers.d/gunbatte-deploy")" \
     "vps-deploy gunbatte" "the grant allows only the helper, only this app"
 
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
-assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "2775" "homepage target has the shared-group mode"
+assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq-scraper")" "750" "rumaq config dir is group-readable"
 
@@ -359,5 +359,46 @@ assert_contains "${LAST_OUTPUT}" \
     "artifact must be /srv/vps-incoming/homepage.tar.gz, not '/srv/vps-incoming/homepage-extra.tar.gz'" \
     "the refusal names the exact path the check enforces"
 assert_install_root_clean
+
+# --- 20. the homepage contract cannot grant a deploy identity write access --
+# A1: the contract and its `dir` row are the two places a target's ownership is
+# declared. `kajianq-deploy` is the frozen shared identity; if either value
+# names it or keeps the 2775 setgid/group-write, the helper's "only writer"
+# claim is false even though every file row installs correctly.
+HOMEPAGE_CONF="${REPO_UNDER_TEST}/homepage/deploy.conf"
+assert_eq "$(awk -F= '$1 == "target_owner" {print $2; exit}' "${HOMEPAGE_CONF}")" "root" \
+    "homepage target owner is root, not the admin login"
+assert_eq "$(awk -F= '$1 == "target_group" {print $2; exit}' "${HOMEPAGE_CONF}")" "root" \
+    "homepage target group is root, not the shared deploy group"
+homepage_mode="$(awk -F= '$1 == "target_mode" {print $2; exit}' "${HOMEPAGE_CONF}")"
+assert_eq "${homepage_mode}" "755" "homepage target mode has no group write or setgid"
+if [ "$((8#${homepage_mode} & 8#22))" -eq 0 ] && [ "$((8#${homepage_mode} & 8#2000))" -eq 0 ]; then
+    ok
+else
+    bad "homepage target mode ${homepage_mode} still carries group write or setgid"
+fi
+assert_eq "$(awk -F'|' '$1 == "dir" && $2 == "/srv/homepage" {print $3"|"$4"|"$5}'     "${REPO_UNDER_TEST}/homepage/manifest")" "root|root|755" \
+    "the homepage manifest's dir row matches the contract"
+assert_not_contains "$(grep -E '^target_(owner|group|mode)=' "${HOMEPAGE_CONF}")" "kajianq-deploy" \
+    "no homepage target directive names the shared deploy identity"
+
+# --- 21. an existing 2775 target is converged, not silently skipped --------
+# The first apply must change the live posture, not only create a missing path:
+# `decide_dir_action` compares the declared mode with stat and `install_dirs`
+# chmods on a difference. The fixture runs as an ordinary user, so the chown
+# half is skipped there; the mode assertion is the branch that proves the row is
+# metadata-converging rather than create-only.
+reset_fixture
+chmod 2775 "${ROOT}/srv/homepage"
+run_apply
+assert_status 0 "the first apply converges an existing 2775 homepage target"
+assert_contains "${LAST_OUTPUT}" "converged directory: ${ROOT}/srv/homepage" \
+    "the apply reports the target convergence"
+assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" \
+    "the existing 2775 homepage target becomes 755"
+case "$(stat -c '%A' "${ROOT}/srv/homepage")" in
+    *s*) bad "the converged homepage target still has setgid" ;;
+    *) ok ;;
+esac
 
 finish

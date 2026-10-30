@@ -237,6 +237,7 @@ assert_contains "$(cat "${FAKE_LOG}")" "curl -fsS -m 5 http://127.0.0.1:9/health
 assert_contains "$(cat "${FAKE_LOG}")" "logger -t vps-deploy" "the helper journaled through logger"
 assert_contains "${LAST_OUTPUT}" "deployed demo" "the helper reported success"
 assert_no_file "${STAGING}/demo.incoming" "the staging tree is removed"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "the deployed target has the contract's exact mode"
 
 # --- 7. a second deploy keeps state and the previous tree -----------------
 printf 'best score\n' >"${TARGET}/ladder.db"
@@ -252,10 +253,14 @@ assert_contains "$(cat "${TARGET}.previous/index.html")" "v1" "the previous tree
 assert_no_file "${TARGET}.previous/ladder.db" "state moved into the new tree, not the previous slot"
 
 # --- 8. --rollback restores the previous tree and keeps the undone tree --
+# A legacy previous tree can carry 2775; rollback applies the contract's 755
+# exactly, not coreutils' 3-digit form that preserves a directory's setgid.
+chmod 2775 "${TARGET}.previous"
 run_helper demo rollback
 assert_status 0 "a rollback succeeds"
 assert_state "v1" "the previous tree is back"
 assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state survives the rollback"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "rollback clears a setgid bit from the restored target"
 assert_file_exists "${TARGET}.failed/index.html" "the undone tree is kept for inspection"
 assert_no_file "${TARGET}.previous" "the previous slot is consumed"
 assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted after rollback"

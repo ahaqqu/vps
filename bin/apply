@@ -752,6 +752,9 @@ install_dirs() {
                 else
                     install -d -m "${DIR_MODE[d]}" "${path}" || return 1
                 fi
+                # A setgid parent makes install -d inherit the bit; force the
+                # declared mode exactly, like the modify branch below.
+                chmod_exact "${DIR_MODE[d]}" "${path}" || return 1
                 fsync_dir "$(dirname "${path}")"
                 record_changed_path "${path}"
                 CHANGES=$((CHANGES + 1))
@@ -765,7 +768,7 @@ install_dirs() {
                 if [ "${FIXTURE}" -eq 0 ]; then
                     chown "${DIR_OWNER[d]}:${DIR_GROUP[d]}" "${path}" || return 1
                 fi
-                chmod "${DIR_MODE[d]}" "${path}" || return 1
+                chmod_exact "${DIR_MODE[d]}" "${path}" || return 1
                 fsync_dir "$(dirname "${path}")"
                 record_changed_path "${path}"
                 CHANGES=$((CHANGES + 1))
@@ -1295,14 +1298,14 @@ rollback_transaction() {
                 record_changed_path "${path}"
                 ;;
             chmod)
-                chmod "${extra}" "${path}" || return 1
+                chmod_exact "${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
             dirmeta)
                 if [ "${FIXTURE}" -eq 0 ] && [ -n "${fourth}" ]; then
                     chown "${fourth}" "${path}" || return 1
                 fi
-                chmod "${extra}" "${path}" || return 1
+                chmod_exact "${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
             link)
