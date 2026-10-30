@@ -252,42 +252,36 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
    with its key appended and its old `kajianq-deploy` line removed in the same
    session (`runbook/BOOTSTRAP.md` § 8a).
 
-## `/srv/vps-ops` — the phase-2 publisher and the cutover order
+## `/srv/vps-ops` — the applier install and the phase-3 cutover
 
-Homepage's deploy currently publishes `doctor.sh` into `/srv/vps-ops` after the
-site rsync. The canonical copy now lives in `ops/doctor.sh`, but homepage's
-publish still runs until phase 3. The first apply therefore keeps the **current**
-posture so that publish does not break after the site is already live:
+`/srv/vps-ops/doctor.sh` is installed by the applier from `ops/doctor.sh`; it is
+the canonical copy and no app publishes it. Homepage no longer copies the file:
+its deploy ships the site artifact and runs `vps-deploy homepage` only, so the
+applier is the sole writer of the path.
 
-- `/srv/vps-ops` stays `ahaqqu:kajianq-deploy` **2775** (setgid, group-writable)
-  in phase 2;
-- `/srv/vps-ops/doctor.sh` is installed `kajianq-deploy:kajianq-deploy 0755`, so
-  homepage's rsync can replace it and the applier converges the canonical bytes
-  afterwards.
+The installed posture is still the phase-2 one until the phase-3 change lands:
 
-That is deliberate and temporary: the file is not executed as root (every
-deploy runs it as the deploy identity), but the publishing identity can replace
-it, so the applier's copy and homepage's copy can alternate until the cutover.
-The exact order is:
+- `/srv/vps-ops` is `ahaqqu:kajianq-deploy` **2775** (setgid, group-writable);
+- `/srv/vps-ops/doctor.sh` is `kajianq-deploy:kajianq-deploy 0755`.
 
-1. Merge and apply this phase-2 configuration (the group-writable posture
-   above), then bootstrap and verify.
-2. In the **homepage** repository, remove the `rsync ... /srv/vps-ops/doctor.sh`
-   step from `deploy.sh` (and any `--bootstrap` branch that recreates it).
-   Merge it. Confirm a homepage deploy leaves `/srv/vps-ops` untouched:
-   `sha256sum /srv/vps-ops/doctor.sh` before and after.
-3. Merge and apply a PR here that flips `ops/manifest` to
-   `dir|/srv/vps-ops|root|root|755` and
-   `artifact|...|/srv/vps-ops/doctor.sh|root|root|755`.
-4. Verify `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh` prints
+That posture is now transitional: the publish it was kept for is gone, so no
+writer but the applier needs it. The directory can stay as it is until the owner
+is ready; the phase-3 change is one applier pass that declares
+`dir|/srv/vps-ops|root|root|755` and
+`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell`. The file
+is not executed as root (every deploy runs it as its own identity).
+
+When that change lands:
+
+1. Merge and apply the phase-3 manifest rows. There is no homepage step to wait
+   for; homepage's publish was removed by its contract switch.
+2. Verify `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh` prints
    `root:root 755` for both.
-5. From then on, **never run `homepage deploy.sh --bootstrap`**: it recreates
-   the 2775 directory and re-widens the posture. If homepage ever needs it
-   again, re-open this cutover, not the old bootstrap.
+3. The retired homepage `--bootstrap` path no longer exists in that repository,
+   so nothing can recreate the 2775 directory.
 
-Until step 3 lands, do not widen `ops/manifest` to root:root 755: the publish
-would fail after the site content is live, which is exactly the ordering bug
-this section exists to prevent.
+Until the phase-3 rows land, keep the current `ops/manifest` rows; changing them
+in this PR would make the transitional state and `docs/ACCESS.md` disagree.
 
 ## Deferred (explicitly not in phase 2)
 
@@ -300,8 +294,9 @@ this section exists to prevent.
   (`/etc/sudoers.d/rumaq-scraper-deploy`) is retired by the hash-pinned
   `retire|` row then, and its code tree is owned by the service user. This is
   the cutover, deliberately left to the owner; no live box was touched here.
-- **homepage's `/srv/vps-ops` publish** — see the cutover order above. The
-  root-owned posture is phase 3, not this PR.
+- **homepage's `/srv/vps-ops` publish** — already removed by homepage's
+  contract switch; the remaining phase-3 change is the applier's root-owned
+  rows — see the cutover order above.
 - **KajianQ** keeps its byte-identical host configuration and grant. It is the
   drift baseline for its own deploy, not switched to `vps-deploy`.
 - **certbot** is still the writer of the TLS half of homepage's and gunbatte's

@@ -199,12 +199,13 @@ are the executable copy of the two name lists.
 ## Runbooks
 
 - **`doctor.sh` (the shared gate)** — canonical in `ops/doctor.sh`, installed
-  by the applier at `/srv/vps-ops/doctor.sh`. In phase 2 it is
-  `kajianq-deploy:kajianq-deploy 0755` inside the 2775 directory because
-  homepage's publish still runs; the flip to `root:root 0755` is the documented
-  phase-3 cutover in `docs/DEPLOY.md`. Every app's post-deploy gate runs that
-  one file; there are no vendored duplicates. The file is world-readable, so
-  the standing rule: **never put a secret in `doctor.sh`.**
+  by the applier at `/srv/vps-ops/doctor.sh`. Homepage no longer publishes a
+  copy; the current file is `kajianq-deploy:kajianq-deploy 0755` inside the
+  2775 directory as a transitional phase-2 posture, and the phase-3 change
+  flips both to `root:root 0755` (the documented cutover in `docs/DEPLOY.md`).
+  Every app's post-deploy gate runs that one file; there are no vendored
+  duplicates. The file is world-readable, so the standing rule: **never put a
+  secret in `doctor.sh`.**
 - **`nginx -t` suddenly fails box-wide** → a stray file in `sites-enabled/` is
   the first suspect: `ls -la /etc/nginx/sites-enabled/` (anything that is not
   an app symlink moves out, e.g. to `/root/`), then `nginx -t` again.
