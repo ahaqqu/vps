@@ -25,6 +25,10 @@ project|rumaq
 env|/etc/rumaq-scraper/env
 env|/etc/rumaq-scraper/render.env
 env_example|env/scraper.env.example
+# The ingest URL is operator-owned (the render.env template ships CHANGE_ME, not
+# a URL), so it is checked even though no rumaq artifact renders a placeholder:
+# an unedited render.env must refuse the pass, not reach the nightly job.
+requires|RUMAQ_INGEST_URL
 
 # --- the legacy grant this phase retires -------------------------------------
 # RumaQ's old installer wrote a fifth sudoers fragment for the shared
