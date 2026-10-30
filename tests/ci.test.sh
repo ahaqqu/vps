@@ -69,4 +69,17 @@ assert_contains "${deploy_env}" "KAJIANQ_DEPLOY_USER=kajianq-deploy" \
 assert_contains "${deploy_env}" "KAJIANQ_DEPLOY_ROOT=/srv/kajianq" \
     "the deployed tree the preflight targets is templated"
 
+# --- one home for the service-verb set -------------------------------------
+# A verb hand-added to one list but not another used to change what the parser
+# means, including a fall-through that ran a full deploy. The set is one
+# constant asked through one predicate by parsing, validation, dispatch and the
+# verb's own implementation.
+helper="${REPO_UNDER_TEST}/vps/bin/vps-deploy"
+assert_eq "$(grep -c '^SERVICE_VERBS=' "${helper}")" "1" \
+    "the service-verb set is defined once"
+assert_eq "$(grep -cF 'start | stop | restart | status' "${helper}")" "0" \
+    "the verb set is not re-enumerated as a case list"
+assert_eq "$(grep -c 'is_service_verb "' "${helper}")" "4" \
+    "the one predicate is asked by parsing, validation, dispatch and the verb implementation"
+
 finish

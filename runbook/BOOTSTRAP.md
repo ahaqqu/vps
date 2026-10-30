@@ -372,10 +372,10 @@ switched:
 
 - **Project deploy scripts**: they still call their old paths (gunbatte's
   `rsync`/`systemctl`, RumaQ's `rsync`/selfcheck, KajianQ's whole deploy). The
-  new gunbatte/rumaq grants allow only `vps-deploy <app>`, so those deploys
-  fail closed until the project repos adopt the contract (`docs/DEPLOY.md`
-  § Deferred). Coordinate the switch; do not widen the grant to make an old
-  deploy pass.
+  new gunbatte/rumaq grants allow only `vps-deploy <app>` (deploy, rollback and
+  the four bounded service verbs), so those deploys fail closed until the
+  project repos adopt the contract (`docs/DEPLOY.md` § Deferred). Coordinate
+  the switch; do not widen the grant to make an old deploy pass.
 - The project service account `rumaq-scraper`, `/srv` trees, the repository
   deploy private keys and their `authorized_keys` lines (the accounts exist
   after bootstrap; every key is appended at its project's switch, § 8a), and the

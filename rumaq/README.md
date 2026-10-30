@@ -15,7 +15,7 @@ deploy identity's grant, the ingest-url repair helper, and the directories.
 | `systemd/rumaq-scraper-agent.service` | `/etc/systemd/system/rumaq-scraper-agent.service` | Idle poller; restarted by vps-deploy |
 | `bin/rumaq-scraper-ingest-url` | `/usr/local/sbin/rumaq-scraper-ingest-url` | Root-only repair from `render.env` |
 | `deploy.conf` | `/etc/vps/deploy/rumaq.conf` (0600) | Swap code, preserve `browsers/`, run self-check |
-| `sudoers/rumaq-deploy` | `/etc/sudoers.d/rumaq-deploy` | `vps-deploy rumaq` only |
+| `sudoers/rumaq-deploy` | `/etc/sudoers.d/rumaq-deploy` | `vps-deploy rumaq` plus bounded service verbs for `rumaq-scraper-agent.service`; the live timer is refused |
 | `env/*.example` | never installed | Templates for `/etc/rumaq-scraper/{env,render.env}`; `render.env` ships `CHANGE_ME`, not a URL |
 
 ## State and browsers
@@ -48,5 +48,11 @@ row converges that state, and `runbook/BOOTSTRAP.md` § 3b/§ 6 records the next
 elapse before the first apply and verifies it did not move. There is no
 enable/disable step in this repository: changing that state is a deliberate
 operator change, and the env file must never be reset from the template.
+
+The timer is outside the deploy identity's service verbs: the helper refuses
+every `.timer`, so `start`, `stop`, `restart` and `status` can never touch
+`rumaq-scraper.timer`. The identity's bounded surface is
+`rumaq-scraper-agent.service`, and ingress/config changes stay PR-only in
+`ahaqqu/vps` through the root applier.
 
 See `docs/DEPLOY.md` for the full bootstrap.

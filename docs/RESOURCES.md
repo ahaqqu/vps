@@ -54,10 +54,10 @@ itself consumes no box resources.
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent |
 | `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state and the runbook verifies it |
-| `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle until a command is queued; restarted by `vps-deploy` |
+| `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle until a command is queued; restarted by `vps-deploy` and controllable through its bounded service verbs |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check (runs as the service user) |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
-| `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | Only privileged deploy path; never writes `/etc` |
+| `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs for its own `.service` units; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
 | `rumaq-scraper-ingest-url` | root helper | `/usr/local/sbin/rumaq-scraper-ingest-url` | rumaq | `rumaq/bin/rumaq-scraper-ingest-url` | Repairs the ingest URL from `render.env`; root-only |
 | `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | Installed by the applier; run by every deploy gate |
@@ -96,9 +96,9 @@ itself consumes no box resources.
 | `/etc/rumaq-scraper/env` | env file | scraper keys + ingest URL | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq-scraper/render.env` | env file | canonical ingest URL | rumaq | `rumaq/env/render.env.example` | Root-only 0600; the repair helper's source |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | KajianQ's legacy grant | kajianq | `kajianq/sudoers/kajianq-deploy` | Byte-identical in phase 2; not switched |
-| `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit |
-| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` only + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync |
-| `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` only | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync |
+| `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
+| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
+| `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` deploy/rollback + four bounded service verbs + diagnostics | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync; the live timer is refused |
 | `/home/homepage-deploy/.ssh/authorized_keys` | deploy key | homepage repository key | homepage | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
 | `/home/gunbatte-deploy/.ssh/authorized_keys` | deploy key | gunbatte repository key | gunbatte | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
 | `/home/rumaq-deploy/.ssh/authorized_keys` | deploy key | RumaQ repository key | rumaq | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
@@ -182,9 +182,11 @@ are the executable copy of the two name lists.
 7. **One owner per host artifact.** Every file under `/etc` or
    `/usr/local/sbin` that this box needs is declared in exactly one
    `*/manifest` at the verified commit. Each app's deploy identity runs only
-   its own `vps-deploy <app>`, and the helper never writes `/etc`. The helper
-   is the only *privileged* writer of an app tree; a service identity still
-   owns its own state directory. Deployed trees themselves are root-owned or
+   its own `vps-deploy <app>` (deploy, rollback and the four bounded service
+   verbs), and the helper never writes `/etc`. Ingress and host configuration
+   stay PR-only through this repository and the root applier. The helper is the
+   only *privileged* writer of an app tree; a service identity still owns its
+   own state directory. Deployed trees themselves are root-owned or
    service-user-owned as their contract declares — `/srv/homepage` is
    `root:root 0755`, so no deploy identity owns it and the retired legacy
    rsync fails closed. `docs/ACCESS.md` states the residual risk per identity.

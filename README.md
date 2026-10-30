@@ -27,8 +27,9 @@ listed in `docs/ACCESS.md`.
   `retire|` row — on exact bytes only, journaled for rollback. `docs/ACCESS.md`
   names the file and what it granted.
 - **The project deploy scripts are not switched yet.** They still speak their
-  old paths; the new grants allow only `vps-deploy <app>`. The owner sequences
-  the cutover, and `docs/DEPLOY.md` § Deferred states exactly what changes.
+  old paths; the new grants allow only `vps-deploy <app>` (and its bounded
+  service verbs). The owner sequences the cutover, and `docs/DEPLOY.md`
+  § Deferred states exactly what changes.
 - KajianQ's `provision/vps/` path is **frozen**, not retired: it is still the
   deploy's drift baseline. Its switch to `vps-deploy` is phase 3 (KajianQ
   ADR-0065).
@@ -149,8 +150,9 @@ Host files are the applier's business; an app's own tree is `vps-deploy`'s.
 The helper is installed by the applier as `/usr/local/sbin/vps-deploy` and
 each app repository has its **own** deploy identity (`homepage-deploy`,
 `gunbatte-deploy`, `rumaq-deploy`; `kajianq-deploy` stays frozen for phase 3).
-An identity may run only its own `vps-deploy <app>` (plus `--rollback`), and
-the two read-only doctor diagnostics, through its own sudoers fragment. The
+An identity may run only its own `vps-deploy <app>` (deploy and `--rollback`),
+the four bounded service verbs for its own units, and the two read-only doctor
+diagnostics, through its own sudoers fragment. The
 repository-to-identity/key mapping is in `docs/ACCESS.md`. It reads a root-only `/etc/vps/deploy/<app>.conf`,
 verifies the uploaded artifact (ownership, mode, size, no traversal/symlinks),
 creates a fresh root-owned staging tree on the target's filesystem after
@@ -158,6 +160,14 @@ checking the tar table's unpacked total and the free space, swaps the target,
 preserves declared state paths, restarts the app's units, starts the declared
 health unit or checks the health URL (never a shell command), and on failure
 swaps back and restarts. `--rollback` restores the previous tree.
+
+The same grant carries four service verbs — `start`, `stop`, `restart` and
+`status` — that act only on the `.service` units the root-installed contract
+declares. A `.timer` is refused, so RumaQ's live timer is never controllable
+this way; an app with no units (homepage) refuses every verb; `status` is
+read-only and exits 0 when it queried the unit, even if inactive. Ingress and
+host configuration changes remain PR-only in this repository and reach the box
+through the root applier.
 
 The full contract, per-app values and the shared Bun/Chromium/Postgres rules are
 in `docs/DEPLOY.md`. The helper never writes `/etc`; the applier never runs an
@@ -173,13 +183,14 @@ rollback bound accidents, not a malicious merge.
 
 What is enforced versus review-enforced is stated precisely in
 `docs/ACCESS.md` and `docs/DEPLOY.md`. Enforced: one identity per app, each
-sudoers fragment naming one account and one `vps-deploy <app>`; a root-only
-config; an artifact owned by the contract's `upload_user`; the path denylist;
-the root-created staging tree. Review-enforced: which file a manifest row
-targets and the owner/mode it declares. The helper is the only writer of a
-deployed tree whose contract declares `root:root` (the homepage target is one;
-the applier converges an existing legacy `2775` directory on the first apply),
-and a service identity still owns its own state directory.
+sudoers fragment naming one account and one `vps-deploy <app>` (with its four
+bounded service verbs); a root-only config; an artifact owned by the contract's
+`upload_user`; the path denylist; the root-created staging tree. Review-enforced:
+which file a manifest row targets and the owner/mode it declares. The helper is
+the only writer of a deployed tree whose contract declares `root:root` (the
+homepage target is one; the applier converges an existing legacy `2775`
+directory on the first apply), and a service identity still owns its own state
+directory.
 
 - `CODEOWNERS` routes each directory to its reviewer (KajianQ's configuration
   to the KajianQ maintainer, shared files and the applier to the host owner).
@@ -231,7 +242,7 @@ readable or still contains `CHANGE_ME`.
 | Gate | What it proves |
 | --- | --- |
 | `shellcheck` | every shell script in the repository parses and passes lint |
-| `applier-tests` | the guard, render, validation, transaction, rollback, recovery, secret and plan invariants on a fixture tree; the `once`/`dir`/`deploy` classes; the `vps-deploy` swap, rollback, traversal, ownership and unknown-app cases; docs consistency |
+| `applier-tests` | the guard, render, validation, transaction, rollback, recovery, secret and plan invariants on a fixture tree; the `once`/`dir`/`deploy` classes; the `vps-deploy` swap, rollback, traversal, ownership, unknown-app and service-verb cases; docs consistency |
 | `config` | every unit parses under a real `systemd-analyze` in an isolated root, every sudoers fragment and logrotate file passes the box's own `visudo`/`logrotate` in a Debian 12 container (each with a failing negative control), every nginx template renders and passes `nginx -t`, and no secret is committed |
 | `plan` (pull requests) | the rendered diff and artifact/directory add/remove summary posted on the PR |
 

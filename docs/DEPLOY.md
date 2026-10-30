@@ -4,9 +4,11 @@ The box has one deploy path. A project builds an artifact, uploads it as its
 **own** deploy identity, and runs one root-installed helper. The helper reads a
 root-only config and does the swap; the project never gets a raw `systemctl`,
 `rsync` or `/etc` grant. Each app has its own login identity and sudoers
-fragment, so a repository key can run only its own app's helper. This file is
-the contract; `docs/RESOURCES.md` is the inventory and `docs/ACCESS.md` is who
-may run what.
+fragment, so a repository key can run only its own app's helper. The same
+helper exposes four bounded service verbs to that identity, acting only on the
+app's own `.service` units. Ingress and host configuration remain PR-only
+through this repository and the root applier. This file is the contract;
+`docs/RESOURCES.md` is the inventory and `docs/ACCESS.md` is who may run what.
 
 ```
 build → upload artifact → vps-deploy <app> → health / rollback
@@ -50,9 +52,9 @@ swap exists to prevent.
 ssh gunbatte-deploy@62.83.35.220 'sudo -n /usr/local/sbin/vps-deploy gunbatte'
 ```
 
-The three invocations are `vps-deploy homepage`, `vps-deploy gunbatte` and
-`vps-deploy rumaq`; each deploy identity has a grant for its own name only and
-no account carries two of them.
+The three deploy invocations are `vps-deploy homepage`, `vps-deploy gunbatte`
+and `vps-deploy rumaq`; each deploy identity has a grant for its own name only
+and no account carries two of them.
 
 What the helper does, in order:
 
@@ -85,6 +87,54 @@ What the helper does, in order:
 `sudo -n /usr/local/sbin/vps-deploy <app> --rollback` restores
 `<target>.previous` and leaves the undone tree at `<target>.failed`.
 
+### Service verbs — bounded to the app's own units
+
+The same grant also allows four day-to-day service verbs:
+
+```sh
+# homepage — the static contract declares no units, so every verb refuses
+sudo -n /usr/local/sbin/vps-deploy homepage start
+sudo -n /usr/local/sbin/vps-deploy homepage stop
+sudo -n /usr/local/sbin/vps-deploy homepage restart
+sudo -n /usr/local/sbin/vps-deploy homepage status
+# gunbatte — bounded to gunbatte.service
+sudo -n /usr/local/sbin/vps-deploy gunbatte start
+sudo -n /usr/local/sbin/vps-deploy gunbatte stop
+sudo -n /usr/local/sbin/vps-deploy gunbatte restart
+sudo -n /usr/local/sbin/vps-deploy gunbatte status
+# rumaq — bounded to rumaq-scraper-agent.service; the live rumaq-scraper.timer
+# is refused
+sudo -n /usr/local/sbin/vps-deploy rumaq start
+sudo -n /usr/local/sbin/vps-deploy rumaq stop
+sudo -n /usr/local/sbin/vps-deploy rumaq restart
+sudo -n /usr/local/sbin/vps-deploy rumaq status
+```
+
+Each verb reads the same root-installed `/etc/vps/deploy/<app>.conf` and acts
+only on the `.service` units its `units=` line declares. `start` and `restart`
+call `systemctl` directly (no shell); for a `kind=service` contract they then
+wait through at most ten one-second checks for the unit to become active, while
+a `kind=oneshot` contract's start is successful when `systemctl` returns 0
+because the unit legitimately ends inactive after it completes. `stop` calls
+`systemctl stop`; `status` queries `systemctl is-active` and
+`systemctl show -p ActiveState,SubState`, prints
+`<unit>: <state> (<substate>)`, and exits 0 when the query succeeded even if the
+unit is inactive. A failed `systemctl` call, or a `kind=service` start/restart
+that never becomes active, exits non-zero. The verbs are not transactional: if a
+multi-unit verb fails at the second unit, the first unit keeps the state the
+verb set.
+
+The helper refuses an app whose contract declares no units (homepage is
+`kind=static`) and refuses every `.timer`: the live `rumaq-scraper.timer`
+cannot be started, stopped, restarted or queried through this helper. No unit
+name comes from the caller and no verb runs through a shell. A service verb
+never edits a unit, runs `daemon-reload`, reloads nginx or writes `/etc`.
+
+Ingress and host configuration changes are PR-only: a site, unit, timer,
+sudoers fragment, env template or deploy contract is changed in `ahaqqu/vps`,
+reviewed, and installed by the root applier. The service verbs do not widen
+that boundary.
+
 The helper logs every step to stdout and to the journal
 (`logger -t vps-deploy`); `journalctl -t vps-deploy` is the deploy log. It
 refuses an unknown app, a config that is not root-installed, an artifact the
@@ -105,6 +155,9 @@ Enforced by `vps-deploy` on every run, independent of the manifest:
   and the applier's own state;
 - only the contract's declared units are restarted and only its declared
   `health_unit` is started; a URL health check runs no shell;
+- a service verb acts only on the contract's `.service` units, refuses a
+  `.timer`, refuses an app with no units, and, for a `kind=service` contract,
+  waits (bounded) for active after `start`/`restart`;
 - a post-swap failure restores the previous tree and its preserved state.
 
 Review-enforced, because a file cannot prove it:
@@ -164,7 +217,7 @@ inspection. The applier's journal is under `/var/lib/vps/transactions/`.
 | Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` |
 | Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` |
 | Staging | `/srv/vps-staging` | `/srv/gunbatte.vps-staging` | `/srv/rumaq-scraper.vps-staging` |
-| Units restarted | — | `gunbatte.service` | `rumaq-scraper-agent.service` |
+| Units (deploy restart and service verbs) | — (no units; every service verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) |
 | Health | URL + host | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` |
 | Preserved | — | `ladder.db replays` | `browsers` |
 | Publish | — | `website:/srv/gunbatte/website` | — |

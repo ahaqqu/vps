@@ -13,7 +13,7 @@ deploy artifact; `ladder.db` and `replays/` are state.
 | `systemd/gunbatte.service` | `/etc/systemd/system/gunbatte.service` (rendered) | Binds `127.0.0.1:__GUNBATTE_PORT__`, systemd-sandboxed |
 | `nginx/gunbatte.conf` | `/etc/nginx/sites-available/gunbatte.conf` (once) | HTTP-only; certbot adds TLS in place |
 | `nginx/reconcile-limits.sh` | `/usr/local/sbin/gunbatte-nginx-reconcile` | Root-only, add-only reconcile of an installed site |
-| `sudoers/gunbatte-deploy` | `/etc/sudoers.d/gunbatte-deploy` | `vps-deploy gunbatte` only |
+| `sudoers/gunbatte-deploy` | `/etc/sudoers.d/gunbatte-deploy` | `vps-deploy gunbatte` plus bounded `start`/`stop`/`restart`/`status` for `gunbatte.service` |
 | `deploy.conf` | `/etc/vps/deploy/gunbatte.conf` (rendered, 0600) | Service, health `/ladder`, state preserved |
 | `env/proxy.env.example` | never installed | Template for `/etc/gunbatte/proxy.env` |
 
@@ -27,6 +27,12 @@ current tree to `${GUNBATTE_DIR}.previous`, moves the new tree in, carries
 to the world-readable web root, restarts `gunbatte.service`, and health-checks
 `/ladder`. On failure it puts the previous tree (and its state) back and
 restarts. `vps-deploy gunbatte --rollback` restores the previous tree.
+
+The same grant allows the four bounded service verbs (`start`, `stop`,
+`restart`, `status`) for `gunbatte.service`. They act only on the `.service`
+units this contract declares, refuse a timer, and cannot edit the unit, reload
+systemd or change ingress/config — those remain PR-only in `ahaqqu/vps` and
+reach the box through the root applier.
 
 ## Reconstruction caveat
 

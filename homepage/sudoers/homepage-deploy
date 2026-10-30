@@ -3,10 +3,22 @@
 # /etc/sudoers.d/homepage-deploy (root:root 0440) after `visudo -cf` accepts it.
 #
 # The identity is `homepage-deploy`, created by bin/bootstrap for the homepage
-# repository only (docs/ACCESS.md maps the repository key to it). Its one
-# privileged operation is to run the root-installed vps-deploy helper for THIS
-# app. The deploy target is root-owned, and the retired content rsync as
-# `kajianq-deploy` cannot write it; this grant covers only `homepage-deploy`.
+# repository only (docs/ACCESS.md maps the repository key to it). Its
+# privileged operations are the root-installed vps-deploy helper for THIS app:
+# deploy, rollback and the four bounded service verbs. The deploy target is
+# root-owned, and the retired content rsync as `kajianq-deploy` cannot write
+# it; this grant covers only `homepage-deploy`.
+#
+# The service verbs (start, stop, restart, status) act only on the `.service`
+# units in /etc/vps/deploy/homepage.conf. That contract is `kind=static` and
+# declares no units, so every one of them refuses; the grant names them because
+# this fragment is the app's entire privileged surface, and a reviewed contract
+# that later declares a unit is bounded by the same rule. They are not a
+# systemctl grant: a `.timer` is refused, and the helper still refuses
+# daemon-reload, unit-file edits and every other app's units.
+#
+# Ingress and host configuration remain PR-only through the vps repository and
+# the root applier; this grant cannot edit a site, a unit, a timer or /etc.
 #
 # The two read-only diagnostics ride the same NOPASSWD rules because every
 # app's deploy ends with the shared doctor gate, which runs `nginx -t` and
@@ -16,11 +28,17 @@
 # Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
 # is the classic privilege-escalation footgun. What this grant does NOT give
 # the identity: a root shell, daemon-reload, unit-file edits, any other app's
-# helper invocation, any write under /etc, or a read of /etc/homepage/proxy.env.
+# helper invocation, control of a timer or an undeclared unit, ingress/config
+# changes (those are PR-only), any write under /etc, or a read of
+# /etc/homepage/proxy.env.
 
 Defaults:homepage-deploy !requiretty
 
 homepage-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy homepage, \
                                      /usr/local/sbin/vps-deploy homepage --rollback, \
+                                     /usr/local/sbin/vps-deploy homepage start, \
+                                     /usr/local/sbin/vps-deploy homepage stop, \
+                                     /usr/local/sbin/vps-deploy homepage restart, \
+                                     /usr/local/sbin/vps-deploy homepage status, \
                                      /usr/sbin/nginx -t, \
                                      /usr/bin/certbot certificates
