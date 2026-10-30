@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/deploy-apps.test.sh
 #
-# Invariant under test: the phase-2 host set — homepage, gunbatte, rumaq-scraper,
+# Invariant under test: the host set — homepage, gunbatte, rumaq-scraper,
 # the shared doctor, the deploy helper and the three deploy contracts — is
 # installed from the repository with the same guarantees as KajianQ's set, and
 # the two classes that must never be deleted by the applied-set diff (`once` and
@@ -41,7 +41,7 @@ assert_install_root_clean() {
 
 # --- 1. the full new set installs, rendered, with the declared metadata -----
 run_apply
-assert_status 0 "the phase-2 set applies"
+assert_status 0 "the host set applies"
 assert_file_exists "${ROOT}/etc/nginx/sites-available/homepage.conf" "homepage site installed"
 assert_link_to "${ROOT}/etc/nginx/sites-enabled/homepage.conf" "/etc/nginx/sites-available/homepage.conf"
 assert_file_exists "${ROOT}/etc/nginx/sites-available/gunbatte.conf" "gunbatte site installed"
@@ -55,10 +55,14 @@ assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_no_file "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "the retired rumaq ingest-url helper is not installed"
 assert_file_exists "${ROOT}/srv/vps-ops/doctor.sh" "shared doctor installed"
-# A4 phase 2: the directory and file keep the transitional posture; homepage
-# no longer publishes into it, so the phase-3 flip is the only remaining change.
-assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops")" "2775" "the ops directory keeps its phase-2 2775 posture"
+# The shared gate's rows declare root:root 755; the fixture owner stays the
+# test user, so this pins the mode the applier converges.
+assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops")" "755" "the ops directory is 755, not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops/doctor.sh")" "755" "the doctor is executable"
+case "$(stat -c '%A' "${ROOT}/srv/vps-ops")" in
+    *s*) bad "the ops directory still has setgid" ;;
+    *) ok ;;
+esac
 assert_file_exists "${ROOT}/etc/vps/deploy/homepage.conf" "homepage deploy contract installed"
 assert_file_exists "${ROOT}/etc/vps/deploy/gunbatte.conf" "gunbatte deploy contract installed"
 assert_file_exists "${ROOT}/etc/vps/deploy/rumaq.conf" "rumaq deploy contract installed"
