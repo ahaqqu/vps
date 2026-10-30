@@ -123,8 +123,8 @@ mismatch aborts the apply before anything is written, and the row stays as a
 standing guard. The consolidated env change retires the helper itself and the
 separate `render.env` it read in the same way; the single
 `/etc/rumaq/scraper.env` now owns `RUMAQ_INGEST_URL`, so no helper can rewrite
-the root-only file. **The installed grant files are four** —
-`/etc/sudoers.d/kajianq-deploy` (legacy, frozen for phase 2),
+the root-only file. **After the first apply the installed grant files are four**
+— `/etc/sudoers.d/kajianq-deploy` (legacy, frozen for phase 2),
 `/etc/sudoers.d/homepage-deploy`, `/etc/sudoers.d/gunbatte-deploy` and
 `/etc/sudoers.d/rumaq-deploy` — and each names one account and one app.
 
