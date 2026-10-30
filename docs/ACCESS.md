@@ -132,7 +132,9 @@ RumaQ's env cutover is a one-time owner action: the live secrets file is moved
 to `/etc/rumaq/scraper.env` as root immediately before that apply, mode 0600,
 and `RUMAQ_INGEST_URL` / `RUMAQ_PUBLISH=true` are kept unchanged. The applier
 never installs or rewrites an env file, so the move is the only writer of the
-new path until the owner edits it.
+new path until the owner edits it. The runbook keeps a bridge symlink at the
+old path while the old units still read it, through a failed pass and through
+rollback, and removes it only after the new units are verified.
 
 **May run, exact commands (phase 2):**
 

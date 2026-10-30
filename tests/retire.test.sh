@@ -257,4 +257,31 @@ assert_status 0 "an apply with every legacy file already absent succeeds"
 assert_no_file "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "no helper is installed"
 assert_no_file "${ROOT}/etc/rumaq-scraper/render.env" "no render.env is installed"
 
+# --- 10. a retired path in the applied set is retired, not also removed -----
+# An older applier recorded the helper as an applied artifact. The retirement
+# is the authorized delete; the applied-set diff must not add a second,
+# hash-free removal for the same path.
+case_dir retire-not-remove
+HELPER=/usr/local/sbin/rumaq-scraper-ingest-url
+printf '#!/bin/sh\n# fixture legacy helper recorded as applied\n' >"${ROOT}${HELPER}"
+chmod 755 "${ROOT}${HELPER}"
+helper_sha="$(sha256sum "${ROOT}${HELPER}" | cut -d' ' -f1)"
+pin_retire "${HELPER}" "${helper_sha}"
+commit_repo "pin a helper the applied set already records"
+mkdir -p "${ROOT}/var/lib/vps"
+printf 'rumaq|file|%s|%s|%s\n' "${HELPER}" "${ROOT}${HELPER}" \
+    "0000000000000000000000000000000000000000000000000000000000000000" \
+    >"${ROOT}/var/lib/vps/applied.tsv"
+run_apply --dry-run
+assert_status 0 "the plan accepts a path both applied and retired"
+assert_contains "${LAST_OUTPUT}" "retire     ${ROOT}${HELPER}" "the retirement is planned"
+assert_not_contains "${LAST_OUTPUT}" "remove     ${ROOT}${HELPER}" \
+    "the applied-set diff does not plan a second removal"
+run_apply
+assert_status 0 "the apply retires the path once"
+assert_contains "${LAST_OUTPUT}" "retired: ${ROOT}${HELPER}" "the retirement is reported"
+assert_not_contains "${LAST_OUTPUT}" "removed: ${ROOT}${HELPER}" \
+    "the transaction does not remove the retired path a second time"
+assert_no_file "${ROOT}${HELPER}" "the retired helper is gone"
+
 finish

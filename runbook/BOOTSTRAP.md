@@ -125,6 +125,17 @@ if sudo test -f /etc/rumaq/scraper.env; then
 else
     sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example /etc/rumaq/scraper.env
 fi
+# The installed units still say EnvironmentFile=/etc/rumaq-scraper/env until
+# the apply rewrites them. Leave a bridge at that path so a failed or delayed
+# apply cannot break the nightly job, selfcheck or the agent. A fresh box has
+# no old directory and no old units, so it needs no bridge.
+if sudo test -d /etc/rumaq-scraper; then
+    if ! sudo test -e /etc/rumaq-scraper/env && ! sudo test -L /etc/rumaq-scraper/env; then
+        sudo ln -s /etc/rumaq/scraper.env /etc/rumaq-scraper/env
+    fi
+    [ "$(sudo readlink -f /etc/rumaq-scraper/env)" = "/etc/rumaq/scraper.env" ] ||
+        { echo "the old env path is not the bridge to the new file; stop"; exit 1; }
+fi
 [ -f /etc/homepage/proxy.env ]  || sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
 [ -f /etc/gunbatte/proxy.env ]  || sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
 # The moved live file must keep its URL and its live publish switch. This must
@@ -259,6 +270,43 @@ stop-and-report condition: do not delete a file by hand and do not edit a
 pinned hash without a reviewed pull request. A missing file is already retired
 and is a no-op, so the rows stay as standing guards.
 
+### If the apply aborts after the move
+
+The bridge at `/etc/rumaq-scraper/env` is what keeps the old units alive; do not
+remove it while diagnosing. To return the box to its pre-cutover state:
+
+```sh
+sudo systemctl stop vps-apply.timer       # keep it stopped
+sudo rm /etc/rumaq-scraper/env            # the bridge, not a secrets file
+sudo mv /etc/rumaq/scraper.env /etc/rumaq-scraper/env
+sudo chown root:root /etc/rumaq-scraper/env
+sudo chmod 0600 /etc/rumaq-scraper/env
+sudo rmdir /etc/rumaq 2>/dev/null || true
+```
+
+Then fix the cause, redo § 3b (which recreates the bridge), and run § 5 again.
+Do not `rmdir /etc/rumaq-scraper` and do not leave the old units pointing at a
+missing file.
+
+### Rolling back this transaction
+
+Keep the bridge in place while rollback runs. `--rollback` restores the old
+units, which read `/etc/rumaq-scraper/env`; the bridge continues to serve them.
+Only after rollback completes, move the env file back:
+
+```sh
+sudo /usr/local/sbin/vps-apply --rollback
+sudo rm /etc/rumaq-scraper/env            # the bridge, not a secrets file
+sudo mv /etc/rumaq/scraper.env /etc/rumaq-scraper/env
+sudo chown root:root /etc/rumaq-scraper/env
+sudo chmod 0600 /etc/rumaq-scraper/env
+sudo rmdir /etc/rumaq 2>/dev/null || true
+```
+
+Do not run a rollback drill against this transaction without that order: the
+restored units would point at the moved-away path, and the nightly job,
+selfcheck and agent would fail until the file was put back.
+
 ## 6. Verify
 
 ```sh
@@ -277,11 +325,24 @@ sudo stat -c '%U:%G %a %n' /etc/rumaq /etc/rumaq/scraper.env
 # expected: root:root 750 for the directory and root:root 600 for the file
 systemctl cat rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service |
   grep -F 'EnvironmentFile=/etc/rumaq/scraper.env'
-# expected: three lines, one per unit; no unit names /etc/rumaq-scraper
+# expected: three lines, one per unit
+units="rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service"
+count="$(systemctl cat ${units} | grep -cF 'EnvironmentFile=/etc/rumaq/scraper.env')"
+[ "${count}" -eq 3 ] || { echo "expected 3 EnvironmentFile lines, got ${count}"; exit 1; }
+if systemctl cat ${units} | grep -Fq '/etc/rumaq-scraper/'; then
+    echo "a unit still names /etc/rumaq-scraper/; stop"; exit 1
+fi
 sudo grep -E '^(RUMAQ_INGEST_URL|RUMAQ_PUBLISH)=' /etc/rumaq/scraper.env
 # expected: the production ingest route and RUMAQ_PUBLISH=true
 sudo test ! -e /usr/local/sbin/rumaq-scraper-ingest-url && echo "helper retired"
 sudo test ! -e /etc/rumaq-scraper/render.env && echo "render.env retired"
+# The new units and the env values above must be verified before the bridge is
+# removed. The bridge is a symlink; it is not a secrets file.
+if sudo test -L /etc/rumaq-scraper/env; then
+    [ "$(sudo readlink -f /etc/rumaq-scraper/env)" = "/etc/rumaq/scraper.env" ] ||
+        { echo "the bridge target moved; stop"; exit 1; }
+    sudo rm /etc/rumaq-scraper/env
+fi
 # The old directory is empty after the move and the retirement; remove it in
 # this root session (the applier no longer declares or manages it).
 sudo rmdir /etc/rumaq-scraper 2>/dev/null || true
@@ -531,10 +592,10 @@ was retired by the first apply, and the code tree is owned by the service user.
 | `cannot fetch` | key or known_hosts problem | re-run step 3's `GIT_SSH_COMMAND` by hand and read the ssh error |
 | `env file ... must be 0600` | permissions drifted | `chown root:root` and `chmod 600 /etc/kajianq/proxy.env` (or the named file) |
 | `still carries the CHANGE_ME template value` | an env file was copied from its template and not edited | fill the value in the named file (§ 3b/§ 4), then let the next pass run |
-| `env file /etc/rumaq/scraper.env is missing` | the cutover move did not happen | move the live `/etc/rumaq-scraper/env` to `/etc/rumaq/scraper.env` as root (§ 3b); never copy the template over it |
+| `env file /etc/rumaq/scraper.env is missing` | the cutover move did not happen, or the apply aborted after it | move the live `/etc/rumaq-scraper/env` to `/etc/rumaq/scraper.env` as root (§ 3b); never copy the template over it. If the apply aborted after the move, follow § 5's failure branch instead of deleting the bridge |
 | `refusing to retire /etc/sudoers.d/rumaq-scraper-deploy: sha256 is ...` | the legacy grant's bytes are not the pinned ones (hand edit or another RumaQ revision) | stop and report both hashes; compare the file with RumaQ's `scraper/provision/vps/sudoers/rumaq-scraper-deploy`; never delete it by hand |
 | `refusing to retire /usr/local/sbin/rumaq-scraper-ingest-url: sha256 is ...` | the live helper is not the applier-installed source this row pins | stop and report both hashes; do not delete it by hand and do not edit the pin without a reviewed pull request |
-| `refusing to retire /etc/rumaq-scraper/render.env: sha256 is ...` | `render.env` is not the runbook-produced file the row pins | stop and report both hashes; if it is the superseded file, remove it in a root session and let the next pass run — never edit the pin to force it |
+| `refusing to retire /etc/rumaq-scraper/render.env: sha256 is ...` | `render.env` is not the runbook-produced file the row pins | stop and report both hashes; do not delete it by hand and do not edit the pin without a reviewed pull request |
 | validation failed | nothing was installed | fix the config in a pull request; the next tick retries |
 | install failed, `rollback complete` | the box is back to its previous files | fix the cause; the transaction is in `/var/lib/vps/transactions/` |
 | `rollback FAILED` | do not apply again | inspect `/var/lib/vps/transactions/<id>/journal`, restore by hand, then re-run the bootstrap verification |

@@ -911,6 +911,15 @@ plan_removals() {
         declared_paths["${ART_RESOLVED_DST[i]}"]=1
         declared_paths["${ART_DST[i]}"]=1
     done
+    # A retirement carries its own hash authorization. If the applied set also
+    # records that path (an applier from before the row existed), the path is
+    # still declared, so the plan does not add a second, hash-free removal; the
+    # retirement remains the only action and keeps its hash guard.
+    for i in $(seq 0 $((RETIRE_COUNT - 1))); do
+        [ "${RETIRE_COUNT}" -gt 0 ] || break
+        declared_paths["${RETIRE_PATH[i]}"]=1
+        declared_paths["${TARGET_ROOT}${RETIRE_PATH[i]}"]=1
+    done
     for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
         declared_units[${unit}]=1
     done
@@ -1575,7 +1584,7 @@ if [ "${MODE}" = "rollback" ]; then
     exit 0
 fi
 
-parse_manifests "${REPO}" "${COMMIT}"
+parse_manifests "${REPO}" "${COMMIT}" apply
 [ "${ART_COUNT}" -gt 0 ] || die "${REPO}: no project manifest declares an artifact"
 if [ "${MODE}" = "install" ]; then
     require_protection_decision

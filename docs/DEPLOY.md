@@ -286,7 +286,10 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
    RumaQ's live secrets are in `/etc/rumaq-scraper/env`: **move that file** to
    `/etc/rumaq/scraper.env` as root immediately before the first apply, then
    verify `RUMAQ_INGEST_URL` and `RUMAQ_PUBLISH=true` are still present. The
-   move is the cutover; do not copy the template over the live file.
+   move is the cutover; do not copy the template over the live file. Keep a
+   bridge symlink at the old path until the new units are verified (the runbook
+   records the order and both failure branches); the old units still read that
+   path, and a failed pass must not leave them pointing at a missing file.
    **Never overwrite an existing file** — the live file holds the production
    keys and `RUMAQ_PUBLISH`, and the timer is already enabled. The first apply
    refuses to render a project whose env file is missing or loose. It also

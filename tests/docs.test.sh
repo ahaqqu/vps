@@ -382,6 +382,19 @@ assert_contains "$(cat "${DEPLOY}")" "move that file" \
     "DEPLOY states the cutover move"
 assert_contains "$(cat "${RUNBOOK}")" "MOVE that" \
     "the runbook moves the live file, not the template"
+assert_contains "$(cat "${RUNBOOK}")" \
+    "sudo ln -s /etc/rumaq/scraper.env /etc/rumaq-scraper/env" \
+    "the runbook bridges the old env path before the apply"
+assert_contains "$(cat "${RUNBOOK}")" "If the apply aborts after the move" \
+    "the runbook documents the failed-cutover branch"
+assert_contains "$(cat "${RUNBOOK}")" "Keep the bridge in place while rollback runs" \
+    "the runbook keeps the bridge through rollback"
+assert_contains "$(cat "${RUNBOOK}")" "expected 3 EnvironmentFile lines" \
+    "the runbook asserts the exact unit count"
+assert_contains "$(cat "${RUNBOOK}")" "a unit still names /etc/rumaq-scraper/" \
+    "the runbook rejects a unit that still names the old path"
+assert_not_contains "$(cat "${RUNBOOK}")" "remove it in a root session" \
+    "the runbook never hand-deletes a hash-mismatched render.env"
 assert_contains "$(cat "${RUMAQ_README}")" "No helper rewrites" \
     "the rumaq README states no helper rewrites the file"
 # shellcheck disable=SC2016  # the pipe table cell is literal markdown

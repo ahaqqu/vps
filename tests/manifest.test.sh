@@ -154,4 +154,17 @@ commit_repo "name the env validator on an artifact row"
 run_apply
 assert_manifest_refused "artifact env validator" "unknown validator env"
 
+# 14. the plan's base exemption cannot be enabled from apply's environment ----
+# bin/plan passes `base` explicitly to the historical render. Apply must still
+# refuse the old directory even if a caller exports a plan-only switch.
+case_dir legacy-dir-apply
+sed -i 's#^dir|/etc/rumaq|root|root|750#dir|/etc/rumaq-scraper|root|root|750#' \
+    "${REPO}/rumaq/manifest"
+commit_repo "apply a directory outside the current namespace"
+export VPS_PLAN_BASE=1
+run_apply
+unset VPS_PLAN_BASE
+assert_manifest_refused "a legacy dir under a plan-only environment switch" \
+    "outside rumaq's directory namespace"
+
 finish
