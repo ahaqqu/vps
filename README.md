@@ -92,9 +92,12 @@ applier reads, so a reviewer sees the set that will be installed.
   transaction does not install, so it fails), `logrotate --debug`, `visudo -cf`,
   `bash -n` plus shellcheck, the Postgres server's own `--describe-config`
   parameter list, and a strict grammar check for journald (systemd offers no
-  config-test mode for it). The validator is derived from the destination, so a
-  row cannot pick `none`. A single failure refuses the whole transaction,
-  including the artifacts that passed.
+  config-test mode for it). A logrotate `su` directive is validated separately —
+  its shape, and that both accounts exist — and left out of the copy `--debug`
+  reads, because the unit's `NoNewPrivileges=yes` leaves logrotate no
+  `CAP_SETUID` to switch identity with. The validator is derived from the
+  destination, so a row cannot pick `none`. A single failure refuses the whole
+  transaction, including the artifacts that passed.
 - **Installs atomically and rolls back.** Changed files are journaled with their
   previous bytes before replacement, and the journal and previous bytes are
   fsynced before the rename and the directory after it, so a power loss cannot

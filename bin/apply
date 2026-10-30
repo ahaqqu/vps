@@ -355,17 +355,59 @@ validate_systemd() {
     fi
 }
 
+# logrotate switches euid and egid to a `su` account while it walks a log set,
+# even under --debug, and this unit's NoNewPrivileges=yes leaves it no
+# CAP_SETUID: the run would fail on the switch instead of judging the config.
+# A `su` directive is therefore validated here — its shape, and that both names
+# resolve — and left out of the copy `--debug` reads. The installed file keeps
+# it, and nothing from the config is executed.
 validate_logrotate() {
-    local staged="$1" label="$2" output
+    local staged="$1" label="$2" output status=0 lineno line user group
+    local checked copy su_lines record
+    local -a words
     command -v logrotate >/dev/null 2>&1 ||
         die "${label}: logrotate is not installed, so the config cannot be validated"
-    if ! output="$(logrotate --debug "${staged}" 2>&1)"; then
+    # The copy lives in the applier's private staging directory, which the EXIT
+    # trap removes; it is deleted as soon as logrotate has read it.
+    copy="${STAGE_DIR}/logrotate-${label//[^a-zA-Z0-9]/_}"
+    su_lines="$(logrotate_neutralize_su "${staged}" "${copy}")" ||
+        die "${label}: cannot read ${staged} to validate its su directives"
+    checked="${staged}"
+    if [ -n "${su_lines}" ]; then
+        command -v getent >/dev/null 2>&1 ||
+            die "${label}: getent is not installed, so the su directives cannot be validated"
+        checked="${copy}"
+        while IFS= read -r record; do
+            [ -n "${record}" ] || continue
+            lineno="${record%% *}"
+            line="${record#* }"
+            words=()
+            # A record this loop cannot split leaves `words` empty, which the
+            # shape refusal below reports rather than skipping the line.
+            read -r -a words <<<"${line}" || true
+            if [ "${#words[@]}" -ne 3 ] || [ "${words[0]:-}" != "su" ] ||
+                ! logrotate_su_name_ok "${words[1]:-}" ||
+                ! logrotate_su_name_ok "${words[2]:-}"; then
+                die "$(redact_values "${label}: line ${lineno}: su line is not \"su <user> <group>\": ${line}")"
+            fi
+            user="${words[1]}"
+            group="${words[2]}"
+            getent passwd "${user}" >/dev/null ||
+                die "$(redact_values "${label}: line ${lineno}: su names unknown user \"${user}\": ${line}")"
+            getent group "${group}" >/dev/null ||
+                die "$(redact_values "${label}: line ${lineno}: su names unknown group \"${group}\": ${line}")"
+        done <<<"${su_lines}"
+    fi
+    output="$(logrotate --debug "${checked}" 2>&1)" || status=$?
+    rm -f "${copy}"
+    if [ "${status}" -ne 0 ]; then
         die "$(redact_values "${label}: logrotate --debug failed: ${output}")"
     fi
     # logrotate exits 0 after ignoring a config it will not read (a file owned
     # by a non-root user is the common case), so a bare exit status is not a
-    # verdict. The staged copy is root-owned, and a future change that moves
-    # staging somewhere else must fail here rather than pass vacuously.
+    # verdict. The validated copy lives in the applier's private staging dir and
+    # is mode 0600, and a future change that moves staging somewhere else must
+    # fail here rather than pass vacuously.
     if printf '%s' "${output}" | grep -qE 'Ignoring |^error:'; then
         die "$(redact_values "${label}: logrotate did not read the config: ${output}")"
     fi
