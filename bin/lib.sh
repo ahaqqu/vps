@@ -3,10 +3,11 @@
 #
 # Sourced by bin/apply, bin/plan, bin/bootstrap and the tests; never executed on
 # its own. The implementation lives in focused modules under bin/lib/ so one
-# concern (manifest parsing, rendering, destination planning, checkout guards)
-# can be reviewed and tested without reading the other three. Sourcing order is
-# the dependency order: the shared deploy-config grammar first, then the
-# applier-side helpers that build on it.
+# concern (manifest parsing, rendering, destination planning, checkout guards,
+# reading a logrotate config without letting it act on the host) can be reviewed
+# and tested without reading the other three. Sourcing order is the dependency
+# order: the shared deploy-config grammar first, then the applier-side helpers
+# that build on it.
 #
 # The shared grammar file is also installed as /usr/local/lib/vps-deploy-config.sh
 # and sourced by /usr/local/sbin/vps-deploy; putting it in the repository once is
@@ -38,3 +39,5 @@ _LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${_LIB_DIR}/lib/protection.sh"
 # shellcheck source=bin/lib/checkout.sh
 . "${_LIB_DIR}/lib/checkout.sh"
+# shellcheck source=bin/lib/logrotate.sh
+. "${_LIB_DIR}/lib/logrotate.sh"

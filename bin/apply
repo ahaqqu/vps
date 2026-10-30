@@ -355,17 +355,36 @@ validate_systemd() {
     fi
 }
 
+# logrotate switches euid and egid to a `su` account while it walks a log set,
+# even under --debug, and this unit's NoNewPrivileges=yes leaves it no
+# CAP_SETUID: the run would fail on the switch instead of judging the config.
+# The directive is validated and rewritten to a `su root root` no-op in the copy
+# `--debug` reads (commenting it out would drop the flag that lets the stanza
+# rotate in /var/log/postgresql; bin/lib/logrotate.sh has the detail). The
+# installed file keeps the original line, and nothing from the config is
+# executed.
 validate_logrotate() {
-    local staged="$1" label="$2" output
+    local staged="$1" label="$2" output status=0 checked copy
     command -v logrotate >/dev/null 2>&1 ||
         die "${label}: logrotate is not installed, so the config cannot be validated"
-    if ! output="$(logrotate --debug "${staged}" 2>&1)"; then
+    # The copy lives in the applier's private staging directory, which the EXIT
+    # trap removes; it is deleted as soon as logrotate has read it.
+    copy="${STAGE_DIR}/logrotate-${label//[^a-zA-Z0-9]/_}"
+    checked="${staged}"
+    logrotate_neutralize_su "${staged}" "${copy}" "${label}"
+    if [ "${LOG_ROTATE_SU_DIRECTIVES}" -gt 0 ]; then
+        checked="${copy}"
+    fi
+    output="$(logrotate --debug "${checked}" 2>&1)" || status=$?
+    rm -f "${copy}"
+    if [ "${status}" -ne 0 ]; then
         die "$(redact_values "${label}: logrotate --debug failed: ${output}")"
     fi
     # logrotate exits 0 after ignoring a config it will not read (a file owned
     # by a non-root user is the common case), so a bare exit status is not a
-    # verdict. The staged copy is root-owned, and a future change that moves
-    # staging somewhere else must fail here rather than pass vacuously.
+    # verdict. The validated copy lives in the applier's private staging dir and
+    # is mode 0600, and a future change that moves staging somewhere else must
+    # fail here rather than pass vacuously.
     if printf '%s' "${output}" | grep -qE 'Ignoring |^error:'; then
         die "$(redact_values "${label}: logrotate did not read the config: ${output}")"
     fi

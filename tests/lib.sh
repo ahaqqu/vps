@@ -4,9 +4,9 @@
 #
 # The tests drive bin/apply against a throwaway fixture root and a throwaway
 # git checkout with a local bare origin. The host's own nginx, systemd-analyze,
-# logrotate, visudo, shellcheck, postgres, pg_lsclusters and pg_config are
-# replaced by stubs on PATH, so the tests assert what the applier does with a
-# validator's verdict without depending on the tools being installed. CI runs
+# logrotate, visudo, shellcheck, postgres, pg_lsclusters, pg_config and getent
+# are replaced by stubs on PATH, so the tests assert what the applier does with
+# a validator's verdict without depending on the tools being installed. CI runs
 # the real tools against the real configs in a second job.
 #
 # Assertions never abort the file: every failed expectation is reported and the
@@ -102,7 +102,9 @@ new_sandbox() {
 # demand. STUB_FAIL_<TOOL>=1 makes that tool exit 1; everything else succeeds,
 # so a test can isolate exactly one validator. `postgres --describe-config`
 # prints the parameter list the shipped posture uses: a test that adds a key the
-# list does not carry proves the validator refuses an unknown setting.
+# list does not carry proves the validator refuses an unknown setting. `getent`
+# answers from the fixture account database written alongside it, so a `su`
+# directive resolves against the fixture's accounts rather than the runner's.
 make_stubs() {
     STUB_DIR="${SANDBOX}/stubs"
     mkdir -p "${STUB_DIR}"
@@ -119,7 +121,30 @@ case "${name}" in
         key=STUB_FAIL_NGINX
         ;;
     systemd-analyze) key=STUB_FAIL_SYSTEMD ;;
-    logrotate) key=STUB_FAIL_LOGROTATE ;;
+    logrotate)
+        # What the validator handed the parser. A config with su directives is
+        # read from a copy that has them commented out, so a test records the
+        # file and asserts logrotate never saw the artifact itself.
+        if [ -n "${STUB_LOGROTATE_SEEN:-}" ] && [ -f "${2:-}" ]; then
+            cp "${2}" "${STUB_LOGROTATE_SEEN}/$(basename "${2}")"
+        fi
+        key=STUB_FAIL_LOGROTATE
+        ;;
+    getent)
+        # The fixture host's accounts (see make_stubs): an account the database
+        # does not carry is one the fixture box does not have. An all-digit
+        # argument is an id, which getent resolves the way logrotate does.
+        db="${STUB_NSS_DIR:-}/$1"
+        [ -f "$db" ] || exit 2
+        if [ -z "${2:-}" ]; then
+            cat "$db"
+            exit 0
+        fi
+        entry="$(awk -F: -v want="$2" '$1 == want || (want ~ /^[0-9]+$/ && $3 == want) { print; exit }' "$db")"
+        [ -n "$entry" ] || exit 2
+        printf '%s\n' "$entry"
+        exit 0
+        ;;
     visudo) key=STUB_FAIL_VISUDO ;;
     shellcheck) key=STUB_FAIL_SHELLCHECK ;;
     postgres)
@@ -170,8 +195,29 @@ fi
 exit 0
 STUB
     chmod +x "${STUB_DIR}/stub"
+    # The fixture host's account database, which the getent stub answers from.
+    # The logrotate validator resolves every `su` user and group there, and the
+    # shipped Postgres stanza names the postgres account a CI runner does not
+    # have: the fixture owns the answer, so the check runs without depending on
+    # the machine running the suite.
+    STUB_NSS_DIR="${SANDBOX}/nss"
+    mkdir -p "${STUB_NSS_DIR}"
+    cat >"${STUB_NSS_DIR}/passwd" <<'NSS'
+root:x:0:0:root:/root:/bin/bash
+postgres:x:999:999:PostgreSQL administrator:/var/lib/postgresql:/bin/bash
+syslog:x:102:106::/home/syslog:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+NSS
+    cat >"${STUB_NSS_DIR}/group" <<'NSS'
+root:x:0:
+postgres:x:999:
+adm:x:4:syslog
+syslog:x:106:
+www-data:x:33:
+NSS
+    export STUB_NSS_DIR
     local tool
-    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters pg_config gh; do
+    for tool in nginx systemd-analyze logrotate visudo shellcheck postgres pg_lsclusters pg_config gh getent; do
         ln -sf stub "${STUB_DIR}/${tool}"
     done
     export PATH="${STUB_DIR}:${PATH}"
