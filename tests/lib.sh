@@ -132,14 +132,15 @@ case "${name}" in
         ;;
     getent)
         # The fixture host's accounts (see make_stubs): an account the database
-        # does not carry is one the fixture box does not have.
+        # does not carry is one the fixture box does not have. An all-digit
+        # argument is an id, which getent resolves the way logrotate does.
         db="${STUB_NSS_DIR:-}/$1"
         [ -f "$db" ] || exit 2
         if [ -z "${2:-}" ]; then
             cat "$db"
             exit 0
         fi
-        entry="$(awk -F: -v want="$2" '$1 == want { print; exit }' "$db")"
+        entry="$(awk -F: -v want="$2" '$1 == want || (want ~ /^[0-9]+$/ && $3 == want) { print; exit }' "$db")"
         [ -n "$entry" ] || exit 2
         printf '%s\n' "$entry"
         exit 0
