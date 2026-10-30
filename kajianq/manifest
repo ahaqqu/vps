@@ -54,16 +54,20 @@
 #
 # Validators
 #   nginx | systemd | logrotate | sudoers | shell | postgres | journald |
-#   deploy | env
+#   deploy
 # A file row must name the validator its destination requires; the applier
 # derives it and refuses a mismatch:
 #   /etc/nginx -> nginx            /etc/systemd/system -> systemd
 #   /etc/systemd/journald.conf.d -> journald
 #   /etc/logrotate.d -> logrotate  /etc/sudoers.d -> sudoers
 #   /etc/postgresql -> postgres    /etc/vps/deploy -> deploy
-#   /etc/*/env, /etc/*/*.env -> env
 #   /usr/local/sbin -> shell
 # `none` is only valid on a link row, which installs no bytes to validate.
+#
+# An env file is operator-owned bytes, not an artifact: an artifact row may not
+# target `/etc/*/env` or `/etc/*/*.env`; declare it with `env|` instead. The
+# applier never installs an env file, and an artifact row would let a manifest
+# overwrite the root-only file it sources.
 #
 # The `deploy` validator is the shared grammar in
 # `vps/lib/vps-deploy-config.sh` (also installed for `vps-deploy`): app, kind,

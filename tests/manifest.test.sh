@@ -112,4 +112,22 @@ commit_repo "link with a mode"
 run_apply
 assert_manifest_refused "link with a mode" "a link's mode must be '-'"
 
+# 11. an artifact row may not target an operator-owned env file --------------
+# The applier sources an env file as root and never installs it; a row that
+# could overwrite one would replace the file the next pass reads.
+case_dir artifact-env
+printf 'artifact|config|env/render.env.example|/etc/rumaq-scraper/env|root|root|600|shell\n' \
+    >>"${REPO}/rumaq/manifest"
+commit_repo "install the service env as an artifact"
+run_apply
+assert_manifest_refused "artifact env file" "is an operator-owned env file; declare it with env|"
+
+# 12. `env` is not an artifact validator: the env directive owns that gate ----
+case_dir env-validator
+sed -i 's/^artifact|config|logrotate\/kajianq-proxy|\(.*\)|logrotate$/artifact|config|logrotate\/kajianq-proxy|\1|env/' \
+    "${REPO}/kajianq/manifest"
+commit_repo "name the env validator on an artifact row"
+run_apply
+assert_manifest_refused "artifact env validator" "unknown validator env"
+
 finish

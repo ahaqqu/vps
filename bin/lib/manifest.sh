@@ -115,7 +115,7 @@ valid_kind() {
 
 valid_validator() {
     case "$1" in
-        nginx | systemd | logrotate | sudoers | shell | postgres | journald | deploy | env | none) return 0 ;;
+        nginx | systemd | logrotate | sudoers | shell | postgres | journald | deploy | none) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -141,7 +141,6 @@ derive_validator() {
                 /etc/postgresql/*) printf 'postgres\n' ;;
                 /etc/sudoers.d/*) printf 'sudoers\n' ;;
                 /etc/vps/deploy/*) printf 'deploy\n' ;;
-                /etc/*/env | /etc/*/*.env) printf 'env\n' ;;
                 /usr/local/sbin/*) printf 'shell\n' ;;
                 *) printf '\n' ;;
             esac
@@ -223,9 +222,9 @@ dir_components_are_real() {
 #   - a destination is absolute and free of `..`, a source is repository-relative
 #     and tracked as a regular file at <rev>;
 #   - a destination that is a glob must carry its literal directory prefix;
-#   - the row's validator is the one its destination requires, and a `retire|`
-#     row names one file directly under /etc/sudoers.d with a pinned 64-hex
-#     sha256.
+#   - the row's validator is the one its destination requires, an env file is
+#     declared with `env|` (never as an artifact), and a `retire|` row names one
+#     file directly under /etc/sudoers.d with a pinned 64-hex sha256.
 parse_manifests() {
     local repo="$1" rev="$2" manifest dir project first_line name
     local line kind src dst owner group mode validator required
@@ -350,6 +349,14 @@ parse_manifests() {
                     valid_name "${group}" || die "${manifest}: invalid group ${group}"
                     valid_absolute_path "${dst}" ||
                         die "${manifest}: destination must be absolute and clean: ${dst}"
+                    # An env file is operator-owned bytes (the `env|` rows): the
+                    # applier sources it as root and never installs it, so an
+                    # artifact row must not be able to overwrite one.
+                    case "${dst}" in
+                        /etc/*/env | /etc/*/*.env)
+                            die "${manifest}: ${dst} is an operator-owned env file; declare it with env|, not as an artifact"
+                            ;;
+                    esac
                     # `ops/` is the applier's shared operational surface (the
                     # doctor sweep and the deploy helper's own config). Like
                     # `host/`, it is owned by the box owner and may write a

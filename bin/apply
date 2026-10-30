@@ -15,8 +15,8 @@
 #      on a token left unrendered; validator output is redacted of those values.
 #   4. Validate every candidate BEFORE anything is installed. A row cannot opt
 #      out: the validator is derived from the destination (`nginx`, `systemd`,
-#      `logrotate`, `sudoers`, `postgres`, `journald`, `shell`, `deploy`,
-#      `env`) and a `none` on a file row is refused.
+#      `logrotate`, `sudoers`, `postgres`, `journald`, `shell`, `deploy`) and a
+#      `none` on a file row is refused.
 #   5. Install as one transaction: previous bytes, journal and the applied-set
 #      snapshot are fsynced before each rewrite, every write goes through a
 #      same-directory temp file plus atomic rename, and any failure rolls the
@@ -542,7 +542,6 @@ validate_all() {
             postgres) validate_postgres "${ART_STAGED[i]}" "${label}" ;;
             journald) validate_journald "${ART_STAGED[i]}" "${label}" ;;
             deploy) validate_deploy_config "${ART_STAGED[i]}" "${label}" "$(basename "${ART_DST[i]}" .conf)" "${FIXTURE}" ;;
-            env) validate_envfile "${ART_STAGED[i]}" "${label}" ;;
             none) die "${label}: validator none reached the install loop" ;;
         esac
     done
