@@ -97,11 +97,10 @@
 # chmod/chowning through it.
 # Mode: the form `stat -c %a` prints (644, not 0644); a link's is `-`.
 #
-# The destinations, ownership and modes below are the host's current truth,
-# migrated unchanged from KajianQ's provision/vps/apply.sh. Changing any of
-# them is a host change: it needs the owner's review (CODEOWNERS), because a
-# destination outside this project's namespace is how one project would reach
-# another project's files.
+# The destinations, ownership and modes below are the host's current truth.
+# Changing any of them is a host change: it needs the owner's review
+# (CODEOWNERS), because a destination outside this project's namespace is how
+# one project would reach another project's files.
 
 project|kajianq
 env|/etc/kajianq/proxy.env

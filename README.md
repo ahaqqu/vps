@@ -14,13 +14,11 @@ merged pull request is the deploy: after the one-time bootstrap there is no
 
 - The applier is installed and `vps-apply.timer` is armed; the checkout is
   `/var/lib/vps/repo`.
-- homepage, gunbatte and RumaQ's host configuration is installed from here;
-  their deploys upload as `homepage-deploy`, `gunbatte-deploy` and
-  `rumaq-deploy` and run `vps-deploy <app>`.
-- KajianQ's host configuration is frozen here and deploys through its legacy
-  `kajianq-deploy` grant, with no `vps-deploy` grant.
-- `/srv/vps-ops` is `root:root 755`; certbot owns the certificates for the
-  homepage and gunbatte site files.
+- The host configuration for homepage, gunbatte, RumaQ and KajianQ is installed
+  from here; their deploys upload as `homepage-deploy`, `gunbatte-deploy`,
+  `rumaq-deploy` and `kajianq-deploy` and run `vps-deploy <app>`.
+- `/srv/vps-ops` and `/srv/vps-ops/doctor.sh` are `root:root 755`; certbot owns
+  the certificates for the homepage and gunbatte site files.
 
 ## Projects
 

@@ -1,4 +1,4 @@
-# provision/vps/systemd/kajianq-cron.timer — the schedule for the
+# kajianq/systemd/kajianq-cron.timer — the schedule for the
 # anonymous-session reclamation (ADR-0017, ADR-0044, issue #181).
 #
 # 03:17 nightly, UTC, the same slot the Cloudflare Worker cron used
@@ -7,7 +7,7 @@
 # missed job after downtime, which is what a reclamation wants — the rows are
 # still there.
 #
-# The timer is installed and enabled by `provision/vps/apply.sh`, so the
+# The timer is installed and enabled by the vps applier, so the
 # schedule is config-as-code rather than a hand-copied crontab line.
 
 [Unit]

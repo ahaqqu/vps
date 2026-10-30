@@ -1,8 +1,8 @@
 # kajianq — KajianQ host configuration
 
 Everything the box needs to serve KajianQ that is not application code: nginx
-site, units and timers, log rotation, Postgres posture, journald retention, the
-deploy contract and grant, the backup marker and env templates. Code and deploy:
+site, units, timers, log rotation, Postgres and journald posture, the deploy
+contract and grant, the backup marker and env templates. Code and deploy:
 [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ).
 
 | Path | Installed as |
@@ -10,20 +10,20 @@ deploy contract and grant, the backup marker and env templates. Code and deploy:
 | `manifest` | — (the whole contract; [grammar](../docs/APPLIER.md)) |
 | `deploy.conf` | `/etc/vps/deploy/kajianq.conf` (root:root 0600) |
 | `nginx/kajianq.conf` | `/etc/nginx/sites-available/kajianq.conf`, cert-only pattern |
-| `systemd/kajianq-api.service` | `/etc/systemd/system/kajianq-api.service` |
-| `systemd/kajianq-cron.*`, `kajianq-backup.*` | units + timers (03:17 / 03:15) |
-| `logrotate/kajianq-proxy`, `kajianq-postgres` | `/etc/logrotate.d/` |
-| `postgres/99-kajianq.conf`, `journald/kajianq.conf` | server drop-ins |
+| `systemd/*` | `/etc/systemd/system/` — API, cron (03:17) and backup (03:15) units |
+| `logrotate/`, `postgres/`, `journald/` | `/etc/logrotate.d/`, Postgres and journald drop-ins |
 | `sudoers/kajianq-deploy` | `/etc/sudoers.d/kajianq-deploy` |
 
 ## Deploy
 
-The shared contract is installed at `/etc/vps/deploy/kajianq.conf` for target
-`/srv/kajianq` and staging base `/srv/kajianq.vps-staging`; the [deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
-still ships with rsync as `kajianq-deploy` until KajianQ's switch, when
-`vps-deploy kajianq` takes over. Keep every installed file byte-identical to
-KajianQ's `provision/vps/` copy, comments included: a comment edit changes the
-mtime its deploy compares and reddens it ([ACCESS](../docs/ACCESS.md)).
+The [deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
+uploads the artifact as `kajianq-deploy` to `/srv/vps-incoming/kajianq.tar.gz`
+and runs `sudo -n /usr/local/sbin/vps-deploy kajianq`: the helper swaps
+`/srv/kajianq` to `root:root 755`, restarts `kajianq-api.service`, health-checks
+`/v1/health` and rolls back on failure. The grant is the helper's deploy and
+rollback, its four service verbs on `kajianq-api.service`, the post-swap
+`systemctl start kajianq-cron.service`, and `nginx -t` + `certbot certificates`
+for the doctor. Contract: [DEPLOY](../docs/DEPLOY.md).
 
 ## Env and TLS
 

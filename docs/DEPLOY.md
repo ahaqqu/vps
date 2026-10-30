@@ -2,9 +2,9 @@
 
 Every app builds an artifact, uploads it as its own deploy identity, and runs one
 root-installed helper. The helper reads a root-only config and swaps the tree;
-the project never gets a raw `systemctl`, `rsync` or `/etc` grant. Host
-configuration stays PR-only through this repository and the root applier
-([APPLIER](APPLIER.md), [ACCESS](ACCESS.md)).
+the project never gets a raw `systemctl`, `rsync` or `/etc` grant — KajianQ's
+cron start is the one exception. Host configuration stays PR-only through this
+repository and the root applier ([APPLIER](APPLIER.md), [ACCESS](ACCESS.md)).
 
 ```
 build → upload artifact → vps-deploy <app> → health / rollback
@@ -41,8 +41,9 @@ What the helper does, in order:
    `..`, non-regular files, symlinks/hardlinks/devices or setuid bits. The tar table's unpacked
    total must fit `max_unpacked_bytes` plus staging headroom.
 2. **Unpack** into a fresh root-created `mktemp -d` inside the root-owned staging
-   base (`/srv/vps-staging`, `/srv/gunbatte.vps-staging`,
-   `/srv/rumaq-scraper.vps-staging`), with `--no-same-owner --no-same-permissions`.
+   base (`/srv/vps-staging`, `/srv/kajianq.vps-staging`,
+   `/srv/gunbatte.vps-staging`, `/srv/rumaq-scraper.vps-staging`), with
+   `--no-same-owner --no-same-permissions`.
 3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across,
    and rename the new tree into place (no release/current symlink; downtime accepted).
 4. **Restart** the units the contract lists, then wait for them to be active,
@@ -96,20 +97,20 @@ PR-only; the verbs do not widen that boundary.
 
 ## Per-app values
 
-| | homepage | gunbatte | rumaq |
-| --- | --- | --- | --- |
-| Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) |
-| Kind | static | service | service (oneshot health) |
-| Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` |
-| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` |
-| Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` |
-| Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` |
-| Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` |
-| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) |
-| Health | URL + `Host` header | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` |
-| Preserved | — | `ladder.db replays` | `browsers` |
-| Target owner / mode | `root:root` 755 (only `vps-deploy` writes it) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) |
-| Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB |
+| | homepage | gunbatte | rumaq | kajianq |
+| --- | --- | --- | --- | --- |
+| Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) |
+| Kind | static | service | service (oneshot health) | service |
+| Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` | `kajianq-deploy` |
+| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` |
+| Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` | `kajianq/deploy.conf` → `/etc/vps/deploy/kajianq.conf` |
+| Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` | `/srv/vps-incoming/kajianq.tar.gz` |
+| Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` | `/srv/kajianq` |
+| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) | `kajianq-api.service` |
+| Health | URL + `Host` header | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` | `https://kajianq.ahaqqu.com/v1/health`, 30 retries |
+| Preserved | — | `ladder.db replays` | `browsers` | — |
+| Target owner / mode | `root:root` 755 (only `vps-deploy` writes it) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) | `root:root` 755 (only `vps-deploy` writes it) |
+| Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB | 512 MiB / 1 GiB |
 
 Resource limits live in the systemd unit, not the contract; `preserve` is the
 only state carried across a swap. The config is installed by the app's manifest
@@ -129,7 +130,7 @@ no units, and waits (bounded) for active; a post-swap failure restores the previ
 Review-enforced, because a file cannot prove it: which destination a manifest row
 names and its owner/group/mode (`CODEOWNERS` routes it, `bin/plan` shows the
 diff); which key is appended to which identity (`vps/identities`, key paths in
-[ACCESS](ACCESS.md)); each target tree's ownership and legacy reachability (the
+[ACCESS](ACCESS.md)); each target tree's ownership and who can reach it (the
 `dir` row declares it); and the contents of every unit, site file and sudoers
 fragment.
 
@@ -137,9 +138,9 @@ fragment.
 
 `ops/manifest` declares `dir|/srv/vps-ops|root|root|755` and
 `artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell`: the
-applier is the only writer, and every deploy identity runs the world-readable
-file unprivileged. Verify with `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh`
-(`root:root 755`).
+applier is the only writer; the KajianQ, RumaQ and gunbatte deploy identities
+run the world-readable file unprivileged. Verify with
+`stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh` (`root:root 755`).
 
 ## Current boundaries
 

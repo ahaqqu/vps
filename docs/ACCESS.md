@@ -18,12 +18,11 @@ configuration stay PR-only through this repository and the root applier.
 | `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | key only, no password | `/etc/sudoers.d/homepage-deploy`: `vps-deploy homepage` + four verbs + diagnostics |
 | `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | key only, no password | `/etc/sudoers.d/gunbatte-deploy`: `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `/etc/sudoers.d/rumaq-deploy`: `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
-| `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | box bootstrap; KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` + four verbs for `kajianq-api.service` + four legacy commands (only the restart line goes at the switch) |
+| `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | `bin/bootstrap` + KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service` + diagnostics |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
-(2775). Membership is upload-only: the helper refuses an artifact whose owner is
-not the contract's `upload_user`, so one identity cannot deploy another app by
-overwriting its upload file.
+(2775). Any member can replace another app's upload file, but the helper refuses
+an artifact whose owner is not `upload_user`: replacing a file is not deploying it.
 
 ## The owner and the root applier key
 
@@ -49,15 +48,14 @@ to `ahaqqu/vps` (a GitHub deploy key, "Allow write access" unchecked).
 `authorized_keys` and adds it to `vps-upload`; the applier installs each app's
 `*/sudoers/<identity>` fragment after `visudo -cf` accepts it. A grant names one
 account, one `vps-deploy <app>` (deploy and `--rollback`), the app's four bounded
-service verbs, and the two read-only doctor diagnostics (`nginx -t` and
-`certbot certificates`).
+service verbs and the two read-only doctor diagnostics (`nginx -t`, `certbot certificates`).
 
 | Repository | CI secret / local key | Account | `authorized_keys` | Grant |
 | --- | --- | --- | --- | --- |
 | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/homepage-deploy` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four verbs (all refuse: no units) + diagnostics |
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
-| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` + four verbs for `kajianq-api.service` + `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the `systemctl restart` line goes at KajianQ's deploy switch; the cron start and the two diagnostics stay) |
+| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` deploy/rollback + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the helper owns the API restart) |
 
 Exact commands:
 
@@ -83,14 +81,15 @@ sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
 sudo -n /usr/local/sbin/vps-deploy rumaq status
-# kajianq — bridge: deploy/rollback + four verbs; the legacy restart goes at the switch
+# kajianq — deploy/rollback + four verbs, then the post-swap cron proof
 sudo -n /usr/local/sbin/vps-deploy kajianq
 sudo -n /usr/local/sbin/vps-deploy kajianq --rollback
 sudo -n /usr/local/sbin/vps-deploy kajianq start
 sudo -n /usr/local/sbin/vps-deploy kajianq stop
 sudo -n /usr/local/sbin/vps-deploy kajianq restart
 sudo -n /usr/local/sbin/vps-deploy kajianq status
-# every deploy identity, for the shared doctor gate (read-only)
+sudo -n /usr/bin/systemctl start kajianq-cron.service
+# the shared doctor gate (read-only); the KajianQ, RumaQ and gunbatte deploys run it
 sudo -n /usr/sbin/nginx -t
 sudo -n /usr/bin/certbot certificates
 # unprivileged: upload the artifact and run the shared sweep
@@ -130,9 +129,9 @@ rights equal root, with one writer and a rule never to push to `main`.
 **Residual risks, stated rather than hidden:**
 
 - gunbatte runs as `kajianq-deploy` (its state dir is in that identity's home),
-  so a compromised game process gets that account's unprivileged access, its
-  `vps-deploy kajianq` grant and legacy commands. The systemd sandbox bounds it;
-  moving gunbatte to its own service account is the revisit trigger.
+  so a compromised process gets that account's unprivileged access, its
+  `vps-deploy kajianq` grant, the cron start and diagnostics — no raw restart.
+  The sandbox bounds it; a separate gunbatte account is the revisit trigger.
 - The homepage target is root-owned; only `vps-deploy` writes it ([DEPLOY](DEPLOY.md#current-boundaries)).
 - `/srv/rumaq-scraper` is owned by `rumaq-scraper`; only `browsers/` is `rumaq-deploy`-owned, and the helper still owns the swap.
 
@@ -143,7 +142,8 @@ rights equal root, with one writer and a rule never to push to `main`.
 - Give a service account sudo, a login shell or a shared credential, or let one app read another app's env, state, database or deployed tree.
 - Write `/etc` through `vps-deploy` (its path denylist refuses it), or widen an
   identity beyond its own `vps-deploy <app>`, four bounded verbs and the two
-  diagnostics; a raw `systemctl` grant is a regression outside KajianQ's named legacy lines.
+  diagnostics; KajianQ's cron start is the only raw `systemctl` line in the
+  allow-list, and any other is a regression.
 - A deploy identity can never read `/etc/*/*.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (the helper reads the contract and no verb takes a
   path argument), nor run an arbitrary sudo command, a root shell or

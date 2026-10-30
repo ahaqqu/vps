@@ -2,7 +2,7 @@
 # tests/deploy-apps.test.sh
 #
 # Invariant under test: the host set — homepage, gunbatte, rumaq-scraper,
-# the shared doctor, the deploy helper and the three deploy contracts — is
+# the shared doctor, the deploy helper and the four deploy contracts — is
 # installed from the repository with the same guarantees as KajianQ's set, and
 # the two classes that must never be deleted by the applied-set diff (`once` and
 # `dir`) really survive a row removal. A malformed deploy contract or a directory
@@ -95,7 +95,7 @@ assert_contains "$(cat "${ROOT}/etc/sudoers.d/gunbatte-deploy")" \
 # The installed grant carries the four new bounded service verbs for its own
 # app, exactly once each, and no wildcard. A malformed/duplicated line would
 # still pass visudo, so the rendered bytes are counted here.
-for app in homepage gunbatte rumaq; do
+for app in homepage gunbatte rumaq kajianq; do
     grant="${ROOT}/etc/sudoers.d/${app}-deploy"
     for verb in start stop restart status; do
         assert_contains "$(cat "${grant}")" "/usr/local/sbin/vps-deploy ${app} ${verb}" \
@@ -106,6 +106,26 @@ for app in homepage gunbatte rumaq; do
     assert_not_contains "$(cat "${grant}")" "vps-deploy ${app} *" \
         "the ${app} grant uses no wildcard for the service verbs"
 done
+
+# KajianQ's installed grant is exactly nine commands: the helper owns the API
+# restart, so no raw `systemctl restart` line survives; the cron start and the
+# two read-only diagnostics do. Normalising the continuations is the only way
+# to compare the whole list, so a dropped, added or reordered entry fails here.
+KJ_GRANT="${ROOT}/etc/sudoers.d/kajianq-deploy"
+assert_not_contains "$(cat "${KJ_GRANT}")" "systemctl restart kajianq-api.service" \
+    "the installed KajianQ grant carries no raw API restart"
+kj_expected="/usr/local/sbin/vps-deploy kajianq
+/usr/local/sbin/vps-deploy kajianq --rollback
+/usr/local/sbin/vps-deploy kajianq start
+/usr/local/sbin/vps-deploy kajianq stop
+/usr/local/sbin/vps-deploy kajianq restart
+/usr/local/sbin/vps-deploy kajianq status
+/usr/bin/systemctl start kajianq-cron.service
+/usr/sbin/nginx -t
+/usr/bin/certbot certificates"
+kj_rule="$(sed -n '/ALL=(root) NOPASSWD:/,$p' "${KJ_GRANT}" | tr -d '\\\n')"
+assert_eq "$(printf '%s\n' "${kj_rule#*NOPASSWD: }" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" \
+    "${kj_expected}" "the installed KajianQ grant carries exactly the nine commands, in order"
 
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
 assert_file_exists "${ROOT}/etc/vps/deploy/kajianq.conf" "kajianq deploy contract installed"

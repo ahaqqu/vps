@@ -261,8 +261,8 @@ while IFS='|' read -r _project kind _src dst _rest; do
 done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
 assert_eq "${sudoers_destinations}" "4" "four sudoers fragments are installed"
 
-# KajianQ's bridge: the shared contract is installed and the helper is granted,
-# while the legacy restart stays until the KajianQ deploy switches.
+# KajianQ's deploy: the shared contract is installed and the helper is granted,
+# so the helper owns the swap and the API restart.
 assert_file_exists "${ROOT}/kajianq/deploy.conf"
 KJ_CONF="${ROOT}/kajianq/deploy.conf"
 assert_contains "$(cat "${KJ_CONF}")" "target_dir=/srv/kajianq" \
@@ -293,24 +293,37 @@ for verb in start stop restart status; do
     assert_contains "$(cat "${ACCESS}")" "vps-deploy kajianq ${verb}" \
         "ACCESS carries KajianQ ${verb}"
 done
-assert_contains "$(cat "${ACCESS}")" "the \`systemctl restart\` line goes at KajianQ's deploy switch" \
-    "ACCESS states the legacy restart is the part that goes"
+assert_not_contains "$(cat "${ACCESS}")" "systemctl restart kajianq-api.service" \
+    "ACCESS carries no raw API restart for the deploy identity"
+assert_contains "$(cat "${ACCESS}")" "the post-swap cron proof" \
+    "ACCESS names the cron start as the post-swap proof"
 assert_not_contains "$(cat "${ACCESS}")" "no \`vps-deploy\`" \
     "ACCESS no longer says KajianQ has no vps-deploy"
-assert_contains "$(cat "${KJ_GRANT}")" "/usr/local/sbin/vps-deploy kajianq," \
-    "KajianQ's grant names the shared helper"
-assert_contains "$(cat "${KJ_GRANT}")" "vps-deploy kajianq --rollback" \
-    "KajianQ's grant carries the rollback"
-for verb in start stop restart status; do
-    assert_contains "$(cat "${KJ_GRANT}")" "vps-deploy kajianq ${verb}," \
-        "KajianQ's grant carries the ${verb} verb"
-done
-for cmd in "systemctl restart kajianq-api.service" \
-    "systemctl start kajianq-cron.service" \
-    "/usr/sbin/nginx -t" \
-    "/usr/bin/certbot certificates"; do
-    assert_contains "$(cat "${KJ_GRANT}")" "${cmd}" \
-        "KajianQ's grant keeps the legacy '${cmd}'"
+assert_contains "$(cat "${KJ_GRANT}")" "kajianq-deploy ALL=(root) NOPASSWD:" \
+    "KajianQ's grant names the deploy identity"
+# The rule is exactly nine comma-separated commands, in this order: normalising
+# the continuations is the only way to compare the whole list, so a dropped,
+# added or reordered entry fails here. The helper owns the API restart, so no
+# raw `systemctl restart` entry exists.
+kj_expected="/usr/local/sbin/vps-deploy kajianq
+/usr/local/sbin/vps-deploy kajianq --rollback
+/usr/local/sbin/vps-deploy kajianq start
+/usr/local/sbin/vps-deploy kajianq stop
+/usr/local/sbin/vps-deploy kajianq restart
+/usr/local/sbin/vps-deploy kajianq status
+/usr/bin/systemctl start kajianq-cron.service
+/usr/sbin/nginx -t
+/usr/bin/certbot certificates"
+kj_rule="$(sed -n '/ALL=(root) NOPASSWD:/,$p' "${KJ_GRANT}" | tr -d '\\\n')"
+assert_eq "$(printf '%s\n' "${kj_rule#*NOPASSWD: }" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')" \
+    "${kj_expected}" "KajianQ's grant carries exactly the nine commands, in order"
+assert_not_contains "$(cat "${KJ_GRANT}")" "systemctl restart kajianq-api.service" \
+    "KajianQ's grant carries no raw API restart"
+for word in bridge legacy "still ships with rsync"; do
+    assert_not_contains "$(cat "${KJ_GRANT}")" "${word}" \
+        "KajianQ's grant states no '${word}' wording"
+    assert_not_contains "$(cat "${KJ_CONF}")" "${word}" \
+        "KajianQ's contract states no '${word}' wording"
 done
 
 # --- service verbs: bounded, timer-refusing, PR-only --------------------
@@ -488,9 +501,12 @@ assert_contains "$(cat "${ROOT}/gunbatte/README.md")" \
     "sudo /usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte's README keeps the apply command"
 assert_contains "$(cat "${ROOT}/gunbatte/README.md")" "add-only" "gunbatte's README keeps the add-only scope"
 assert_contains "$(cat "${ROOT}/gunbatte/README.md")" "never hostnames" "gunbatte's README keeps the helper's limits"
-assert_contains "$(cat "${ROOT}/kajianq/README.md")" "byte-identical" "kajianq's README keeps the byte-identity constraint"
-assert_contains "$(cat "${ROOT}/kajianq/README.md")" "provision/vps/" "kajianq's README names the compared path"
-assert_contains "$(cat "${ROOT}/kajianq/README.md")" "comments included" "kajianq's README includes comments"
+assert_contains "$(cat "${ROOT}/kajianq/README.md")" "sudo -n /usr/local/sbin/vps-deploy kajianq" \
+    "kajianq's README carries the helper command"
+assert_contains "$(cat "${ROOT}/kajianq/README.md")" "/srv/vps-incoming/kajianq.tar.gz" \
+    "kajianq's README names the artifact path"
+assert_not_contains "$(cat "${ROOT}/kajianq/README.md")" "byte-identical" \
+    "kajianq's README has no byte-identity constraint"
 assert_contains "$(cat "${RESOURCES}")" "/var/lib/kajianq/backup-provenance" \
     "RESOURCES names the real backup marker"
 assert_not_contains "$(cat "${RESOURCES}")" "backup-pending" \
