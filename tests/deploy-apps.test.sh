@@ -114,6 +114,13 @@ assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "target_dir=/srv/
     "kajianq contract names its target"
 assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "units=kajianq-api.service" \
     "kajianq contract names its API unit"
+# The fixture cannot chown, so the mode is the installed half and the manifest
+# row is the ownership half; the helper refuses a staging base that is not root.
+assert_eq "$(stat -c '%a' "${ROOT}/srv/kajianq.vps-staging")" "700" "kajianq staging is root-only"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "staging_dir=/srv/kajianq.vps-staging" \
+    "kajianq contract names the staging base"
+assert_contains "$(cat "${REPO}/kajianq/manifest")" \
+    "dir|/srv/kajianq.vps-staging|root|root|700" "the manifest declares the staging base root:root 700"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq")" "750" "rumaq config dir is group-readable"

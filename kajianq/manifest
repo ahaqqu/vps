@@ -82,7 +82,7 @@
 # `ops/` may write a shared basename. A `dir` row is stricter: it must fall
 # inside the project's explicit directory namespace, and `host/` and `ops/` are
 # not exempt —
-#   kajianq   /srv/kajianq /etc/kajianq /var/lib/kajianq
+#   kajianq   /srv/kajianq /srv/kajianq.vps-staging /etc/kajianq /var/lib/kajianq
 #   homepage  /srv/homepage
 #   gunbatte  /srv/gunbatte /srv/gunbatte.vps-staging /home/kajianq-deploy/gunbatte
 #   rumaq     /srv/rumaq-scraper /srv/rumaq-scraper.vps-staging
@@ -128,7 +128,8 @@ artifact|config|systemd/kajianq-backup.service|/etc/systemd/system/kajianq-backu
 artifact|config|systemd/kajianq-backup.timer|/etc/systemd/system/kajianq-backup.timer|root|root|644|systemd
 artifact|config|backup/kajianq-backup-pending.sh|/usr/local/sbin/kajianq-backup-pending|root|root|755|shell
 
-# --- the shared deploy contract and the deploy identity's grant -------------------
+# --- the shared deploy contract, staging base and the deploy identity's grant -----
+dir|/srv/kajianq.vps-staging|root|root|700
 artifact|config|deploy.conf|/etc/vps/deploy/kajianq.conf|root|root|600|deploy
 artifact|sudoers|sudoers/kajianq-deploy|/etc/sudoers.d/kajianq-deploy|root|root|440|sudoers
 

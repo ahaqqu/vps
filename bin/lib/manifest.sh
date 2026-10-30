@@ -158,7 +158,7 @@ derive_validator() {
 # can grant itself.
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
-VPS_DIR_NAMESPACE_kajianq="/srv/kajianq /etc/kajianq /var/lib/kajianq"
+VPS_DIR_NAMESPACE_kajianq="/srv/kajianq /srv/kajianq.vps-staging /etc/kajianq /var/lib/kajianq"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_homepage="/srv/homepage"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
