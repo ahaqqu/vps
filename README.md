@@ -8,7 +8,9 @@ privilege grants and environment templates. One directory per project, plus
 A root-owned applier on the box fetches this repository's protected branch on a
 timer, validates what it finds, and installs it as one transaction. **A merged
 pull request is the deploy.** After the one-time bootstrap there is no `sudo`
-step between an approved change and the live host, and there is no second writer.
+step between an approved change and the live host; `vps-deploy` is the only
+*privileged* writer of an app tree, and the tree owners that still exist are
+listed in `docs/ACCESS.md`.
 
 ## Status — phase 2, prepared but not switched over
 
