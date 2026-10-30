@@ -6,9 +6,21 @@
 # repository only (docs/ACCESS.md maps the repository key to it). It is NOT the
 # account the scraper runs as (`rumaq-scraper`): the code tree is owned by the
 # service user, and the deploy identity owns only the browser cache it installs
-# (`/srv/rumaq-scraper/browsers`). Its one privileged operation is
-# `vps-deploy rumaq`, which swaps the code tree, restarts the Scrape Now agent,
-# and starts the self-check unit as the service user.
+# (`/srv/rumaq-scraper/browsers`). Its privileged operations are
+# `vps-deploy rumaq` (deploy and rollback), which swaps the code tree, restarts
+# the Scrape Now agent, and starts the self-check unit as the service user, plus
+# the four bounded service verbs for the units that contract declares.
+#
+# The service verbs (start, stop, restart, status) act only on the `.service`
+# units in /etc/vps/deploy/rumaq.conf — today `rumaq-scraper-agent.service`.
+# `rumaq-scraper.timer` is live production and is deliberately outside this
+# grant: the helper refuses every `.timer`, so the nightly schedule can never
+# be started, stopped or restarted from this identity. The verbs are not a
+# systemctl grant, and the helper still refuses daemon-reload, unit-file edits
+# and every other app's units.
+#
+# Ingress and host configuration remain PR-only through the vps repository and
+# the root applier; this grant cannot edit a site, a unit, a timer or /etc.
 #
 # The read-only diagnostics are for the shared doctor gate every deploy ends
 # with (`nginx -t` validates, `certbot certificates` lists; neither writes).
@@ -21,11 +33,18 @@
 # to this contract, an operator re-runs the nightly or repairs the URL in a root
 # session.
 #
-# Exact commands, absolute paths, no wildcards.
+# Exact commands, absolute paths, no wildcards. What this grant does NOT give
+# the identity: a root shell, daemon-reload, unit-file edits, any other app's
+# helper invocation, control of a timer or an undeclared unit, ingress/config
+# changes (those are PR-only), or any write under /etc.
 
 Defaults:rumaq-deploy !requiretty
 
 rumaq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy rumaq, \
                                   /usr/local/sbin/vps-deploy rumaq --rollback, \
+                                  /usr/local/sbin/vps-deploy rumaq start, \
+                                  /usr/local/sbin/vps-deploy rumaq stop, \
+                                  /usr/local/sbin/vps-deploy rumaq restart, \
+                                  /usr/local/sbin/vps-deploy rumaq status, \
                                   /usr/sbin/nginx -t, \
                                   /usr/bin/certbot certificates

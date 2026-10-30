@@ -44,13 +44,41 @@ echo "systemctl $*" >>"${FAKE_LOG:-/dev/null}"
 cmd="$1"
 shift
 case "$cmd" in
-    restart)
+    restart | start)
         unit="$1"
-        touch "${FAKE_STATE:?}/${unit}.active"
+        [ -e "${FAKE_DIR:?}/systemctl-no-activate" ] || touch "${FAKE_STATE:?}/${unit}.active"
+        ;;
+    stop)
+        unit="$1"
+        rm -f "${FAKE_STATE:?}/${unit}.active"
         ;;
     is-active)
-        [ "${1:-}" = "--quiet" ] && shift
-        [ -f "${FAKE_STATE:?}/${1}.active" ] || exit 1
+        quiet=0
+        if [ "${1:-}" = "--quiet" ]; then
+            quiet=1
+            shift
+        fi
+        if [ -f "${FAKE_STATE:?}/${1}.active" ]; then
+            [ "${quiet}" -eq 1 ] || echo active
+            exit 0
+        fi
+        [ "${quiet}" -eq 1 ] || echo inactive
+        exit 1
+        ;;
+    show)
+        unit=""
+        for arg in "$@"; do
+            case "${arg}" in
+                -p | ActiveState,SubState) ;;
+                *) unit="${arg}" ;;
+            esac
+        done
+        [ -n "${unit}" ] || exit 2
+        if [ -f "${FAKE_STATE:?}/${unit}.active" ]; then
+            printf 'ActiveState=active\nSubState=running\n'
+        else
+            printf 'ActiveState=inactive\nSubState=dead\n'
+        fi
         ;;
 esac
 exit 0
@@ -92,6 +120,7 @@ STUB
 
 write_config() {
     local upload_user="${1:-$(id -un)}" max_bytes="${2:-1048576}" kind="${3:-service}" max_unpacked_bytes="${4:-1048576}"
+    local units="${5-demo.service}"
     cat >"${ETC}/demo.conf" <<EOF
 app=demo
 kind=${kind}
@@ -100,7 +129,7 @@ target_dir=${TARGET}
 staging_dir=${STAGING}
 artifact=${ARTIFACT}
 upload_user=${upload_user}
-units=demo.service
+units=${units}
 health_url=http://127.0.0.1:9/health
 health_retries=1
 preserve=ladder.db replays
@@ -144,6 +173,23 @@ run_helper() {
         else
             do_deploy
         fi
+    ) >"${LOG}" 2>&1 || LAST_STATUS=$?
+    LAST_OUTPUT="$(cat "${LOG}")"
+}
+
+# run_main [args...] — the real CLI parser plus dispatch, in the fixture so a
+# parse refusal is asserted without a root shell or a real config root.
+run_main() {
+    LAST_STATUS=0
+    (
+        export PATH="${FAKEBIN}:${PATH}"
+        export VPS_DEPLOY_FIXTURE=1
+        export VPS_DEPLOY_ETC_DIR="${ETC}"
+        export VPS_DEPLOY_LOCK_DIR="${LOCK}"
+        export FAKE_DIR FAKE_STATE FAKE_LOG
+        # shellcheck source=vps/bin/vps-deploy
+        . "${HELPER}"
+        main "$@"
     ) >"${LOG}" 2>&1 || LAST_STATUS=$?
     LAST_OUTPUT="$(cat "${LOG}")"
 }
@@ -233,6 +279,9 @@ assert_no_file "${TARGET}.previous" "no previous tree exists on a first deploy"
 assert_file_exists "${PUBLISH}/index.html" "the website tree was published"
 assert_contains "$(cat "${PUBLISH}/index.html")" "site-v1" "the published bytes are the artifact's"
 assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl stop" "a bare deploy does not stop a unit"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl start demo.service" \
+    "a bare deploy does not gain the service-verb start path"
 assert_contains "$(cat "${FAKE_LOG}")" "curl -fsS -m 5 http://127.0.0.1:9/health" "the health URL was checked"
 assert_contains "$(cat "${FAKE_LOG}")" "logger -t vps-deploy" "the helper journaled through logger"
 assert_contains "${LAST_OUTPUT}" "deployed demo" "the helper reported success"
@@ -344,12 +393,18 @@ if [ "$(id -u)" -ne 0 ]; then
     bash "${HELPER}" demo >"${LOG}" 2>&1 || LAST_STATUS=$?
     assert_ne "${LAST_STATUS}" "0" "the executed helper refuses a non-root caller"
     assert_contains "$(cat "${LOG}")" "must run as root" "the refusal names the root requirement"
+    LAST_STATUS=0
+    bash "${HELPER}" demo start >"${LOG}" 2>&1 || LAST_STATUS=$?
+    assert_ne "${LAST_STATUS}" "0" "the executed helper refuses a non-root service verb"
+    assert_contains "$(cat "${LOG}")" "must run as root" "the service verb names the root requirement"
 fi
 LAST_STATUS=0
 bash "${HELPER}" --help >"${LOG}" 2>&1 || LAST_STATUS=$?
 assert_status 0 "--help exits zero"
 assert_contains "$(cat "${LOG}")" "Usage:" "--help prints the usage"
 assert_contains "$(cat "${LOG}")" "vps-deploy <app>" "--help states the one privileged form"
+assert_contains "$(cat "${LOG}")" "vps-deploy <app> start|stop|restart|status" \
+    "--help states the bounded service verbs"
 
 # --- 14. A6: health is a declared unit name, never a shell command ----------
 write_config
@@ -428,5 +483,130 @@ assert_ne "${LAST_STATUS}" "0" "insufficient free space is refused"
 assert_contains "${LAST_OUTPUT}" "bytes free" "the refusal names the free-space check"
 assert_state "v8" "the target is untouched when the disk is full"
 rm -f "${FAKEBIN}/df"
+
+# --- 17. the four service verbs act only on the declared unit ------------
+write_config
+rm -f "${FAKE_STATE}/demo.service.active"
+: >"${FAKE_LOG}"
+run_main demo status
+assert_status 0 "status succeeds while the unit is inactive"
+assert_contains "${LAST_OUTPUT}" "demo.service: inactive (dead)" "status prints the inactive state"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl is-active demo.service" \
+    "status asks systemctl is-active"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl show -p ActiveState,SubState demo.service" \
+    "status asks systemctl show for both states"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl start" "status never starts a unit"
+
+: >"${FAKE_LOG}"
+run_main demo start
+assert_status 0 "start succeeds"
+assert_contains "${LAST_OUTPUT}" "starting demo.service (demo)" "start logs the action"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl start demo.service" "start calls systemctl directly"
+assert_file_exists "${FAKE_STATE}/demo.service.active" "start made the unit active"
+
+: >"${FAKE_LOG}"
+run_main demo status
+assert_status 0 "status succeeds while the unit is active"
+assert_contains "${LAST_OUTPUT}" "demo.service: active (running)" "status prints the active state"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl start" "status is read-only"
+
+: >"${FAKE_LOG}"
+run_main demo restart
+assert_status 0 "restart succeeds"
+assert_contains "${LAST_OUTPUT}" "restarting demo.service (demo)" "restart logs the action"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" \
+    "restart calls systemctl directly"
+assert_file_exists "${FAKE_STATE}/demo.service.active" "restart left the unit active"
+
+: >"${FAKE_LOG}"
+run_main demo stop
+assert_status 0 "stop succeeds"
+assert_contains "${LAST_OUTPUT}" "stopping demo.service (demo)" "stop logs the action"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl stop demo.service" "stop calls systemctl directly"
+assert_no_file "${FAKE_STATE}/demo.service.active" "stop made the unit inactive"
+
+# A start that systemd accepts but that never reaches active is a failure, and
+# the wait is bounded: one initial check plus nine retries, not an open loop.
+touch "${FAKE_DIR}/systemctl-no-activate"
+rm -f "${FAKE_STATE}/demo.service.active"
+: >"${FAKE_LOG}"
+run_main demo start
+assert_ne "${LAST_STATUS}" "0" "a start that never becomes active fails"
+assert_contains "${LAST_OUTPUT}" "did not become active after start" "the wait failure is named"
+assert_eq "$(grep -c 'systemctl is-active --quiet demo.service' "${FAKE_LOG}")" "10" \
+    "the start wait is bounded at ten checks"
+rm -f "${FAKE_DIR}/systemctl-no-activate"
+
+# A contract may declare more than one service; every one is acted on.
+write_config "$(id -un)" 1048576 service 1048576 "demo.service,worker.service"
+rm -f "${FAKE_STATE}/demo.service.active" "${FAKE_STATE}/worker.service.active"
+: >"${FAKE_LOG}"
+run_main demo start
+assert_status 0 "start handles every declared unit"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl start demo.service" "the first unit was started"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl start worker.service" "the second unit was started"
+assert_file_exists "${FAKE_STATE}/demo.service.active" "the first unit is active"
+assert_file_exists "${FAKE_STATE}/worker.service.active" "the second unit is active"
+
+# --- 18. an app with no units refuses every service verb -----------------
+write_config "$(id -un)" 1048576 static 1048576 ""
+: >"${FAKE_LOG}"
+run_main demo start
+assert_ne "${LAST_STATUS}" "0" "an app with no units refuses start"
+assert_contains "${LAST_OUTPUT}" "declares no .service units" "the no-unit refusal names the missing units"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "the no-unit refusal runs no systemctl"
+
+: >"${FAKE_LOG}"
+run_main demo status
+assert_ne "${LAST_STATUS}" "0" "an app with no units refuses status"
+assert_contains "${LAST_OUTPUT}" "declares no .service units" "the no-unit status refusal names the missing units"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "the no-unit status refusal runs no systemctl"
+
+# --- 19. a timer is never controllable through a service verb ------------
+write_config "$(id -un)" 1048576 service 1048576 "rumaq-scraper.timer"
+for verb in start stop restart status; do
+    : >"${FAKE_LOG}"
+    run_main demo "${verb}"
+    assert_ne "${LAST_STATUS}" "0" "a timer refuses ${verb}"
+    assert_contains "${LAST_OUTPUT}" "is a timer" "the timer refusal is named for ${verb}"
+    assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "the timer refusal runs no systemctl for ${verb}"
+done
+
+# The narrower .service check also refuses a socket/path/target unit.
+write_config "$(id -un)" 1048576 service 1048576 "demo.socket"
+run_main demo start
+assert_ne "${LAST_STATUS}" "0" "a non-service unit is refused"
+assert_contains "${LAST_OUTPUT}" "is not a .service unit" "the non-service refusal names the unit type"
+
+# --- 20. the verb grammar is positional and bounded ----------------------
+run_main demo bounce
+assert_ne "${LAST_STATUS}" "0" "an unknown verb is refused"
+assert_contains "${LAST_OUTPUT}" "unknown service verb 'bounce'" "the unknown verb is named"
+
+run_main demo start stop
+assert_ne "${LAST_STATUS}" "0" "two verbs are refused"
+assert_contains "${LAST_OUTPUT}" "at most one service verb" "the two-verb refusal names the bound"
+
+run_main start demo
+assert_ne "${LAST_STATUS}" "0" "a verb before the app is refused"
+assert_contains "${LAST_OUTPUT}" "must follow the app" "the verb-first refusal names the order"
+
+run_main demo start --rollback
+assert_ne "${LAST_STATUS}" "0" "a verb and --rollback are refused after the verb"
+assert_contains "${LAST_OUTPUT}" "cannot be combined" "the mixed-mode refusal is named"
+
+run_main --rollback demo start
+assert_ne "${LAST_STATUS}" "0" "a verb and --rollback are refused with --rollback first"
+assert_contains "${LAST_OUTPUT}" "cannot be combined" "the mixed-mode refusal is named in both orders"
+
+# --- 21. the config must name the app the service verb was asked for ----
+write_config
+sed -i 's/^app=demo$/app=other/' "${ETC}/demo.conf"
+: >"${FAKE_LOG}"
+run_main demo start
+assert_ne "${LAST_STATUS}" "0" "an app mismatch is refused"
+assert_contains "${LAST_OUTPUT}" "does not match demo.conf" "the app mismatch is named"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "an app mismatch runs no systemctl"
+write_config
 
 finish

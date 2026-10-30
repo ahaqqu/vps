@@ -88,6 +88,21 @@ assert_contains "$(cat "${ROOT}/etc/vps/deploy/gunbatte.conf")" "preserve=ladder
 assert_contains "$(cat "${ROOT}/etc/sudoers.d/gunbatte-deploy")" \
     "vps-deploy gunbatte" "the grant allows only the helper, only this app"
 
+# The installed grant carries the four new bounded service verbs for its own
+# app, exactly once each, and no wildcard. A malformed/duplicated line would
+# still pass visudo, so the rendered bytes are counted here.
+for app in homepage gunbatte rumaq; do
+    grant="${ROOT}/etc/sudoers.d/${app}-deploy"
+    for verb in start stop restart status; do
+        assert_contains "$(cat "${grant}")" "/usr/local/sbin/vps-deploy ${app} ${verb}" \
+            "the ${app} grant renders the ${verb} verb"
+    done
+    assert_eq "$(grep -cE "/usr/local/sbin/vps-deploy ${app} (start|stop|restart|status)," "${grant}")" \
+        "4" "the ${app} grant renders exactly four service-verb lines"
+    assert_not_contains "$(cat "${grant}")" "vps-deploy ${app} *" \
+        "the ${app} grant uses no wildcard for the service verbs"
+done
+
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"

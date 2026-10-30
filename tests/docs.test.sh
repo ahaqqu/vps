@@ -116,7 +116,28 @@ for app in homepage gunbatte rumaq; do
     assert_file_exists "${REPO_UNDER_TEST}/${app}/deploy.conf"
     assert_contains "$(cat "${DEPLOY}")" "vps-deploy ${app}" "DEPLOY documents ${app}'s helper invocation"
     assert_contains "$(cat "${DEPLOY}")" "/etc/vps/deploy/${app}.conf" "DEPLOY names ${app}'s installed contract"
+    for verb in start stop restart status; do
+        assert_contains "$(cat "${DEPLOY}")" "vps-deploy ${app} ${verb}" \
+            "DEPLOY documents ${app} ${verb}"
+        assert_contains "$(cat "${ACCESS}")" "vps-deploy ${app} ${verb}" \
+            "ACCESS documents ${app} ${verb}"
+    done
 done
+
+# The service-verb contract is documented, not only granted: the bounded unit
+# set, the timer refusal, the no-unit refusal and the still-PR-only ingress.
+assert_contains "$(cat "${DEPLOY}")" "declares no units" \
+    "DEPLOY states that an app with no units refuses the service verbs"
+assert_contains "$(cat "${DEPLOY}")" "refuses every \`.timer\`" \
+    "DEPLOY states the timer refusal"
+assert_contains "$(cat "${DEPLOY}")" "PR-only" \
+    "DEPLOY states that ingress and configuration stay PR-only"
+assert_contains "$(cat "${ACCESS}")" "declares no units" \
+    "ACCESS states that an app with no units refuses the service verbs"
+assert_contains "$(cat "${ACCESS}")" "rumaq-scraper.timer" \
+    "ACCESS names the live timer the service verbs cannot touch"
+assert_contains "$(cat "${ACCESS}")" "PR-only" \
+    "ACCESS states that ingress and configuration stay PR-only"
 
 # --- every project directory has a CODEOWNERS route -----------------------
 for dir in kajianq homepage gunbatte rumaq host ops vps docs bin tests runbook .github; do
@@ -206,6 +227,12 @@ for app in homepage gunbatte rumaq; do
         "${identity} grants only the helper for ${app}"
     assert_contains "$(cat "${file}")" "vps-deploy ${app} --rollback" \
         "${identity} can roll back only ${app}"
+    for verb in start stop restart status; do
+        assert_contains "$(cat "${file}")" "/usr/local/sbin/vps-deploy ${app} ${verb}" \
+            "${identity} carries the bounded ${verb} verb"
+    done
+    assert_eq "$(grep -cE "/usr/local/sbin/vps-deploy ${app} (start|stop|restart|status)," "${file}")" \
+        "4" "${identity} carries exactly four service-verb lines"
     assert_contains "$(cat "${file}")" "/usr/sbin/nginx -t" \
         "${identity} carries the doctor's nginx diagnostic"
     assert_contains "$(cat "${file}")" "/usr/bin/certbot certificates" \

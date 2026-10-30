@@ -11,7 +11,9 @@ The box is `v2202609422570524352` (`62.83.35.220`). Every app repository has its
 `vps-deploy`, so a key can run only its own app. The one shared account,
 `kajianq-deploy`, is the frozen KajianQ deploy identity (phase 3) *and* the
 service user `gunbatte.service` runs as; it gains no new `vps-deploy` grant in
-phase 2.
+phase 2. Ingress and host configuration remain PR-only through this repository
+and the root applier: a deploy identity can operate its own declared services,
+but it cannot edit a site, a unit, a timer, a sudoers file or `/etc`.
 
 ## At a glance
 
@@ -19,9 +21,9 @@ phase 2.
 | --- | --- | --- | --- | --- |
 | `ahaqqu` | human owner/admin | box install; SSH key + password | yes (the only human) | full, interactive |
 | `root` applier key | machine credential | `/etc/vps/deploy.key`, read-only GitHub deploy key | only through `vps-apply.service` | n/a (root already) |
-| `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | yes, key only, no password | only `vps-deploy homepage`, its rollback, and the two read-only doctor diagnostics |
-| `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | yes, key only, no password | only `vps-deploy gunbatte`, its rollback, and the diagnostics |
-| `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | yes, key only, no password | only `vps-deploy rumaq`, its rollback, and the diagnostics |
+| `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | yes, key only, no password | only `vps-deploy homepage` (deploy, rollback and four service verbs that refuse because the static contract declares no units), and the two read-only doctor diagnostics |
+| `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | yes, key only, no password | only `vps-deploy gunbatte` (deploy, rollback and four bounded service verbs for `gunbatte.service`), and the diagnostics |
+| `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | yes, key only, no password | only `vps-deploy rumaq` (deploy, rollback and four bounded service verbs for `rumaq-scraper-agent.service`, never the live timer), and the diagnostics |
 | `kajianq-deploy` | frozen KajianQ deploy identity; also gunbatte's service user | box bootstrap; KajianQ's key | yes, key only, no password | only KajianQ's legacy commands (below); **no `vps-deploy`** until phase 3 |
 | `kajianq` | service account | KajianQ provisioning | no (`nologin`) | never |
 | `rumaq-scraper` | service account | RumaQ provisioning | no (`nologin`) | never |
@@ -44,7 +46,7 @@ ssh ahaqqu@62.83.35.220
 sudo -i                                   # full root, interactive
 sudo git -C /var/lib/vps/repo ...          # the applier checkout
 sudo /usr/local/sbin/vps-apply [--status|--rollback]
-sudo /usr/local/sbin/vps-deploy <app> [--rollback]   # same helper, no sudoers needed
+sudo /usr/local/sbin/vps-deploy <app> [--rollback|start|stop|restart|status]   # same helper, no sudoers needed
 sudo systemctl status|restart|enable ...   # any unit, deliberately
 sudo certbot certificates
 sudo -u postgres psql
@@ -92,9 +94,9 @@ grant exists but that key cannot use it.
 
 | Repository | CI secret | Local private key | Box account | `authorized_keys` on the box | Phase-2 grant |
 | --- | --- | --- | --- | --- | --- |
-| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` + rollback + diagnostics |
-| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + rollback + diagnostics |
-| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + rollback + diagnostics |
+| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse: the static contract has no units) + diagnostics |
+| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` deploy/rollback + four service verbs for `gunbatte.service` + diagnostics |
+| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` deploy/rollback + four service verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | KajianQ's **legacy** grant is byte-identical in phase 2 and has four commands: `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and `certbot certificates`. Both rsyncs are unprivileged and not granted. It has **no** `vps-deploy` grant; that arrives with the phase-3 switch. |
 
 The homepage repository deploys through `vps-deploy` as `homepage-deploy`.
@@ -126,15 +128,29 @@ written. **After the first apply the installed grant files are four** —
 **May run, exact commands (phase 2):**
 
 ```sh
-# homepage
+# homepage — deploy/rollback; the static contract declares no units, so every
+# service verb refuses without running systemctl
 sudo -n /usr/local/sbin/vps-deploy homepage
 sudo -n /usr/local/sbin/vps-deploy homepage --rollback
-# gunbatte
+sudo -n /usr/local/sbin/vps-deploy homepage start
+sudo -n /usr/local/sbin/vps-deploy homepage stop
+sudo -n /usr/local/sbin/vps-deploy homepage restart
+sudo -n /usr/local/sbin/vps-deploy homepage status
+# gunbatte — the service verbs are bounded to gunbatte.service
 sudo -n /usr/local/sbin/vps-deploy gunbatte
 sudo -n /usr/local/sbin/vps-deploy gunbatte --rollback
-# rumaq
+sudo -n /usr/local/sbin/vps-deploy gunbatte start
+sudo -n /usr/local/sbin/vps-deploy gunbatte stop
+sudo -n /usr/local/sbin/vps-deploy gunbatte restart
+sudo -n /usr/local/sbin/vps-deploy gunbatte status
+# rumaq — the service verbs are bounded to rumaq-scraper-agent.service; the
+# live rumaq-scraper.timer is refused
 sudo -n /usr/local/sbin/vps-deploy rumaq
 sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
+sudo -n /usr/local/sbin/vps-deploy rumaq start
+sudo -n /usr/local/sbin/vps-deploy rumaq stop
+sudo -n /usr/local/sbin/vps-deploy rumaq restart
+sudo -n /usr/local/sbin/vps-deploy rumaq status
 # every deploy identity, for the shared doctor gate (read-only)
 sudo -n /usr/sbin/nginx -t
 sudo -n /usr/bin/certbot certificates
@@ -144,17 +160,41 @@ rsync -a app.tar.gz <identity>@box:/srv/vps-incoming/<app>.tar.gz
 bash /srv/vps-ops/doctor.sh
 ```
 
+The service verbs are bounded to the `.service` units named in the app's
+root-installed `/etc/vps/deploy/<app>.conf`. `start` and `restart` wait through
+at most ten one-second checks for the unit to become active; `stop` calls
+`systemctl stop`; `status` queries `systemctl is-active` and
+`systemctl show -p ActiveState,SubState`, prints
+`<unit>: <state> (<substate>)`, and exits 0 when the query succeeded even if
+the unit is inactive. The helper refuses an app whose contract declares no
+units (homepage) and refuses every `.timer`, so the live `rumaq-scraper.timer`
+cannot be started, stopped, restarted or queried through these grants. No verb
+passes a caller-supplied unit name or runs through a shell.
+
+Ingress and configuration changes are still **PR-only**: a site, unit, timer,
+sudoers fragment, env template or deploy contract is changed in this repository,
+reviewed and installed by the root applier. The service verbs never edit a unit,
+reload systemd or write `/etc`.
+
 **Can never do:**
 
 - run an arbitrary `sudo` command, a root shell, `daemon-reload`, or
   `systemctl` for a unit outside the app's own deploy contract (the helper
-  starts only the contract's declared units and health unit);
+  starts only the contract's declared units and health unit, and its service
+  verbs act only on the contract's `.service` units);
+- control a timer (the live `rumaq-scraper.timer` is refused), an undeclared
+  unit, or another app's units; an app whose contract declares no units
+  (homepage) refuses every service verb;
+- change ingress or host configuration — a site, unit, timer, sudoers fragment,
+  env template or deploy contract is PR-only through this repository and the
+  root applier;
 - `rsync`/`cp`/`sed` into `/etc`, `/usr`, `/srv/vps-ops`, or another app's tree;
 - read `/etc/*/env`, `/etc/*/proxy.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (all root-only; `vps-deploy` reads the config for
   it);
 - deploy an app it has no grant for, pass a path to `vps-deploy`, or re-point
-  the helper at another config (the app name is the only argument).
+  the helper at another config (the app name and, for a service verb, the verb
+  are the only arguments).
 
 **Residual risks, stated rather than hidden:**
 

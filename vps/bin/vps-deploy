@@ -2,11 +2,12 @@
 # vps/bin/vps-deploy — the one privileged deploy helper.
 #
 # Installed by the applier as /usr/local/sbin/vps-deploy (root:root 0755). The
-# deploy identity may run ONLY `vps-deploy <app>` (and `--rollback`) through a
-# per-app sudoers fragment; it never gets a raw systemctl, rsync or /etc write
-# grant. The helper's entire input is a root-installed config
-# (/etc/vps/deploy/<app>.conf) and a deploy-identity-owned artifact at the
-# fixed path that config names. It accepts no path argument.
+# deploy identity may run ONLY `vps-deploy <app>`, its `--rollback`, and the
+# four bounded service verbs below through a per-app sudoers fragment; it never
+# gets a raw systemctl, rsync or /etc write grant. The helper's entire input is
+# a root-installed config (/etc/vps/deploy/<app>.conf), a deploy-identity-owned
+# artifact at the fixed path that config names, and the verb. It accepts no
+# path argument.
 #
 # Contract, in order:
 #   verify    config is root-owned and regular; artifact is regular, owned by
@@ -29,6 +30,22 @@
 # `--rollback` restores <target>.previous over the current tree. Downtime is
 # accepted; there is no release/current symlink and no blue-green state.
 #
+# Service verbs are the app deploy identity's day-to-day surface:
+#
+#   start    systemctl start, then wait (bounded) for the unit to be active
+#   stop     systemctl stop
+#   restart  systemctl restart, then wait (bounded) for the unit to be active
+#   status   systemctl is-active plus `show -p ActiveState,SubState`; prints
+#            the state and exits 0 when the query succeeded, even when the
+#            unit is inactive
+#
+# Every verb reads the same root-installed config and acts only on the
+# `.service` units its `units=` line declares. A `.timer` is refused: RumaQ's
+# timer is live production and must never be controllable through this helper.
+# An app whose contract declares no units (homepage is static) refuses every
+# service verb. No unit name comes from the caller, and no command runs
+# through a shell.
+#
 # It never writes /etc: target, staging, previous and publish destinations are
 # validated against a denylist before anything is touched. It refuses an app
 # with no config, a config that is not root-installed, and an artifact that the
@@ -37,6 +54,7 @@
 # Usage:
 #   vps-deploy <app>
 #   vps-deploy <app> --rollback
+#   vps-deploy <app> start|stop|restart|status
 #   vps-deploy --help
 #
 # Testability: the functions are sourceable. With VPS_DEPLOY_FIXTURE=1 they
@@ -76,6 +94,12 @@ STATE_MOVED=0
 STAGE=""
 ARTIFACT_UNPACKED_BYTES=0
 
+# CONTROL_UNITS is filled from the contract's units= line for a service verb.
+# The wait bounds are fixed here, not read from the environment or an argument.
+CONTROL_UNITS=()
+UNIT_WAIT_ATTEMPTS=10
+UNIT_WAIT_SECONDS=1
+
 log() {
     printf 'vps-deploy: %s\n' "$*"
     if command -v logger >/dev/null 2>&1; then
@@ -92,7 +116,23 @@ die() {
 }
 
 usage() {
-    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+vps-deploy — the one privileged deploy helper.
+
+Usage:
+  vps-deploy <app>
+  vps-deploy <app> --rollback
+  vps-deploy <app> start|stop|restart|status
+  vps-deploy --help
+
+The deploy verbs verify the app's root-installed contract and the deploy
+identity's artifact, swap the tree, restart the declared units and check
+health. --rollback restores the previous tree. The service verbs act only on
+the .service units the contract declares; a .timer is refused, and an app
+whose contract declares no units (homepage is static) refuses every service
+verb. status is read-only and exits 0 when it queried the unit, even when the
+unit is inactive.
+EOF
 }
 
 # set_target_mode <path> — apply target_mode exactly. GNU chmod keeps a
@@ -294,6 +334,22 @@ prepare_stage() {
 }
 
 # --- swap --------------------------------------------------------------------
+# wait_unit_active <unit> — bounded wait for systemd's own view, used by both
+# the deploy restart and the start/restart service verbs. The attempt count and
+# interval are fixed constants, never config values.
+wait_unit_active() {
+    local unit="$1" i=0
+    until systemctl is-active --quiet "${unit}"; do
+        i=$((i + 1))
+        if [ "${i}" -ge "${UNIT_WAIT_ATTEMPTS}" ]; then
+            log "${unit} did not become active"
+            return 1
+        fi
+        sleep "${UNIT_WAIT_SECONDS}"
+    done
+    return 0
+}
+
 restart_units() {
     local unit
     local -a units=()
@@ -304,21 +360,98 @@ restart_units() {
         systemctl restart "${unit}" || return 1
     done
     if [ "${CFG_KIND}" = "service" ]; then
-        local i
         for unit in "${units[@]}"; do
             [ -n "${unit}" ] || continue
-            i=0
-            until systemctl is-active --quiet "${unit}"; do
-                i=$((i + 1))
-                if [ "${i}" -ge 10 ]; then
-                    log "${unit} did not become active"
-                    return 1
-                fi
-                sleep 1
-            done
+            wait_unit_active "${unit}" || return 1
         done
     fi
     return 0
+}
+
+# --- service verbs -----------------------------------------------------------
+# load_control_units <verb> — the units= line of the root-installed contract is
+# the only source of names a service verb may pass to systemctl. The shared
+# grammar accepts timers because a contract may name one for the deploy
+# restart; the narrower check at this use site is what keeps the live RumaQ
+# timer outside the deploy identity's reach.
+load_control_units() {
+    local verb="$1" unit
+    local -a declared=()
+    CONTROL_UNITS=()
+    IFS=',' read -r -a declared <<<"${CFG_UNITS}"
+    for unit in "${declared[@]}"; do
+        [ -n "${unit}" ] || continue
+        valid_unit_name "${unit}" || die "invalid unit name '${unit}' in ${CONFIG}"
+        case "${unit}" in
+            *.timer)
+                die "${unit} is a timer; service verbs act only on .service units, so the timer is not controllable through this helper"
+                ;;
+            *.service) ;;
+            *)
+                die "${unit} is not a .service unit; service verbs act only on .service units"
+                ;;
+        esac
+        CONTROL_UNITS+=("${unit}")
+    done
+    [ "${#CONTROL_UNITS[@]}" -gt 0 ] ||
+        die "${CFG_APP} declares no .service units in ${CONFIG}; there is nothing for ${verb} to act on"
+}
+
+# control_status <unit> — read-only. is-active supplies the state name and
+# `show` supplies ActiveState/SubState; an inactive unit is a successful query,
+# not an error, so the verb exits 0 and prints what systemd reports.
+control_status() {
+    local unit="$1" state show active="" substate=""
+    state="$(systemctl is-active "${unit}" 2>/dev/null)" || true
+    if ! show="$(systemctl show -p ActiveState,SubState "${unit}" 2>/dev/null)"; then
+        die "cannot query ${unit}: systemctl show failed"
+    fi
+    while IFS='=' read -r key value; do
+        case "${key}" in
+            ActiveState) active="${value}" ;;
+            SubState) substate="${value}" ;;
+        esac
+    done <<<"${show}"
+    [ -n "${active}" ] ||
+        die "cannot read ActiveState for ${unit}; systemctl show returned: ${show}"
+    [ -n "${state}" ] || state="${active}"
+    if [ -n "${substate}" ]; then
+        log "${unit}: ${state} (${substate})"
+    else
+        log "${unit}: ${state}"
+    fi
+}
+
+# do_control <verb> — one systemctl invocation per declared unit, with fixed
+# verb and unit arguments and no shell. A failure exits non-zero; a start or
+# restart that systemd accepts but that does not reach active is a failure.
+do_control() {
+    local verb="$1" unit
+    load_control_units "${verb}"
+    for unit in "${CONTROL_UNITS[@]}"; do
+        case "${verb}" in
+            start)
+                log "starting ${unit} (${CFG_APP})"
+                systemctl start "${unit}" || die "systemctl start ${unit} failed"
+                wait_unit_active "${unit}" || die "${unit} did not become active after start"
+                ;;
+            stop)
+                log "stopping ${unit} (${CFG_APP})"
+                systemctl stop "${unit}" || die "systemctl stop ${unit} failed"
+                ;;
+            restart)
+                log "restarting ${unit} (${CFG_APP})"
+                systemctl restart "${unit}" || die "systemctl restart ${unit} failed"
+                wait_unit_active "${unit}" || die "${unit} did not become active after restart"
+                ;;
+            status)
+                control_status "${unit}"
+                ;;
+            *)
+                die "unknown service verb '${verb}'"
+                ;;
+        esac
+    done
 }
 
 publish_tree() {
@@ -568,6 +701,7 @@ do_rollback() {
 }
 
 main() {
+    local positional=0 verb=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --help | -h)
@@ -575,6 +709,7 @@ main() {
                 exit 0
                 ;;
             --rollback)
+                [ -z "${verb}" ] || die "--rollback and a service verb cannot be combined"
                 MODE="rollback"
                 shift
                 ;;
@@ -582,8 +717,27 @@ main() {
                 die "unknown argument: $1"
                 ;;
             *)
-                [ -z "${APP}" ] || die "one app per invocation"
-                APP="$1"
+                positional=$((positional + 1))
+                case "${positional}" in
+                    1)
+                        case "$1" in
+                            start | stop | restart | status)
+                                die "a service verb must follow the app: vps-deploy <app> $1"
+                                ;;
+                        esac
+                        APP="$1"
+                        ;;
+                    2)
+                        verb="$1"
+                        case "${verb}" in
+                            start | stop | restart | status) ;;
+                            *) die "unknown service verb '${verb}' (expected start, stop, restart or status)" ;;
+                        esac
+                        ;;
+                    *)
+                        die "one app and at most one service verb per invocation"
+                        ;;
+                esac
                 shift
                 ;;
         esac
@@ -592,6 +746,10 @@ main() {
         usage >&2
         exit 2
     }
+    if [ -n "${verb}" ]; then
+        [ "${MODE}" = "deploy" ] || die "--rollback and a service verb cannot be combined"
+        MODE="${verb}"
+    fi
     valid_app_name "${APP}" || die "invalid app name '${APP}'"
     require_root
     load_config
@@ -600,11 +758,11 @@ main() {
         exec 9>"${LOCK_DIR}/vps-deploy-${APP}.lock"
         flock -n 9 || die "another deploy of ${APP} is running"
     fi
-    if [ "${MODE}" = "rollback" ]; then
-        do_rollback
-    else
-        do_deploy
-    fi
+    case "${MODE}" in
+        rollback) do_rollback ;;
+        start | stop | restart | status) do_control "${MODE}" ;;
+        *) do_deploy ;;
+    esac
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

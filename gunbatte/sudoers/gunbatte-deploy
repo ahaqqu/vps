@@ -7,7 +7,17 @@
 # account the game server runs as: gunbatte.service runs as `kajianq-deploy`,
 # whose home holds the app tree and state. The deploy identity never owns that
 # tree, so it cannot write the deployed bytes directly even unprivileged; its
-# one privileged operation is `vps-deploy gunbatte`.
+# privileged operations are `vps-deploy gunbatte` (deploy and rollback) and the
+# four bounded service verbs for the units that contract declares.
+#
+# The service verbs (start, stop, restart, status) act only on the `.service`
+# units in /etc/vps/deploy/gunbatte.conf — today `gunbatte.service`. They are
+# not a systemctl grant: the unit name comes from the root-installed contract,
+# a `.timer` is refused, and the helper still refuses daemon-reload, unit-file
+# edits and every other app's units.
+#
+# Ingress and host configuration remain PR-only through the vps repository and
+# the root applier; this grant cannot edit a site, a unit, a timer or /etc.
 #
 # The read-only diagnostics are for the shared doctor gate every deploy ends
 # with (`nginx -t` validates, `certbot certificates` lists; neither writes).
@@ -15,11 +25,17 @@
 # Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
 # is the classic privilege-escalation footgun. What this grant does NOT give
 # the identity: a root shell, daemon-reload, unit-file edits, any other app's
-# helper invocation, any write under /etc, or a read of /etc/gunbatte/proxy.env.
+# helper invocation, control of a timer or an undeclared unit, ingress/config
+# changes (those are PR-only), any write under /etc, or a read of
+# /etc/gunbatte/proxy.env.
 
 Defaults:gunbatte-deploy !requiretty
 
 gunbatte-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte, \
                                      /usr/local/sbin/vps-deploy gunbatte --rollback, \
+                                     /usr/local/sbin/vps-deploy gunbatte start, \
+                                     /usr/local/sbin/vps-deploy gunbatte stop, \
+                                     /usr/local/sbin/vps-deploy gunbatte restart, \
+                                     /usr/local/sbin/vps-deploy gunbatte status, \
                                      /usr/sbin/nginx -t, \
                                      /usr/bin/certbot certificates

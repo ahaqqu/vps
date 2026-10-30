@@ -15,7 +15,7 @@ The box-level nginx log rotation is shared with gunbatte and lives in `host/`.
 | --- | --- | --- |
 | `nginx/homepage.conf` | `/etc/nginx/sites-available/homepage.conf` (once) | HTTP-only; certbot adds TLS in place |
 | `deploy.conf` | `/etc/vps/deploy/homepage.conf` (rendered, 0600) | Static root-owned target, HTTP health check |
-| `sudoers/homepage-deploy` | `/etc/sudoers.d/homepage-deploy` (0440) | The deploy identity may run only `vps-deploy homepage` |
+| `sudoers/homepage-deploy` | `/etc/sudoers.d/homepage-deploy` (0440) | The deploy identity may run only `vps-deploy homepage`; the grant also names the four service verbs, which refuse because this contract declares no units |
 | `env/proxy.env.example` | never installed | Template for the root-only `/etc/homepage/proxy.env` |
 | `manifest` | — | The applier's whole input |
 
@@ -28,7 +28,10 @@ legacy `ahaqqu:kajianq-deploy 2775` directory instead of skipping it. Only
 entry root-owned. The owner's key switch — append the
 homepage repository's public key to `homepage-deploy`, point its deploy at the
 account, prove one deploy, then remove the old `kajianq-deploy` line — is in
-`docs/ACCESS.md` and `runbook/BOOTSTRAP.md` § 8a.
+`docs/ACCESS.md` and `runbook/BOOTSTRAP.md` § 8a. The four service verbs are
+granted to the identity but refuse: a `kind=static` contract declares no units.
+Ingress and host configuration changes remain PR-only in `ahaqqu/vps` and reach
+the box through the root applier.
 
 ## The TLS rule
 
