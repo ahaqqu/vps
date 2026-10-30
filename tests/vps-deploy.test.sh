@@ -266,6 +266,12 @@ assert_no_file "${TARGET}.previous" "the previous slot is consumed"
 assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted after rollback"
 
 # --- 9. a failed health check undoes the swap and the state --------------
+# The live tree can still be a legacy 2775 target (the homepage case before its
+# first apply). The automatic rollback restores the previous tree and must
+# apply the contract's exact owner/group/mode to it, not only the newer tree's
+# mode at swap time; the mode assertion below is the non-root half, the
+# root-only half is tests/vps-deploy-root.test.sh.
+chmod 2775 "${TARGET}"
 build_artifact v3
 touch "${FAKE_DIR}/curl-fail"
 run_helper demo
@@ -275,6 +281,7 @@ assert_contains "${LAST_OUTPUT}" "rolling the swap back" "the helper rolled back
 assert_state "v1" "the previous tree is restored on health failure"
 assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state is restored on health failure"
 assert_contains "$(cat "${TARGET}/replays/r1")" "replay" "the preserve directory is restored"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "a failed-health rollback clears a legacy setgid bit from the restored target"
 rm -f "${FAKE_DIR}/curl-fail"
 
 # --- 10. a failed publish also rolls back --------------------------------

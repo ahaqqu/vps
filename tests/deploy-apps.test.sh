@@ -55,8 +55,8 @@ assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "rumaq ingest-url helper installed"
 assert_file_exists "${ROOT}/srv/vps-ops/doctor.sh" "shared doctor installed"
-# A4 phase 2: the directory stays publisher-writable so homepage's rsync keeps
-# working; the file itself is owned by the publishing identity, not root.
+# A4 phase 2: the directory and file keep the transitional posture; homepage
+# no longer publishes into it, so the phase-3 flip is the only remaining change.
 assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops")" "2775" "the ops directory keeps its phase-2 2775 posture"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops/doctor.sh")" "755" "the doctor is executable"
 assert_file_exists "${ROOT}/etc/vps/deploy/homepage.conf" "homepage deploy contract installed"
@@ -384,18 +384,56 @@ assert_not_contains "$(grep -E '^target_(owner|group|mode)=' "${HOMEPAGE_CONF}")
 
 # --- 21. an existing 2775 target is converged, not silently skipped --------
 # The first apply must change the live posture, not only create a missing path:
-# `decide_dir_action` compares the declared mode with stat and `install_dirs`
-# chmods on a difference. The fixture runs as an ordinary user, so the chown
-# half is skipped there; the mode assertion is the branch that proves the row is
-# metadata-converging rather than create-only.
+# `decide_dir_action` compares the declared mode and owner with stat, and
+# `install_dirs` applies both on a difference. The fixture tree is owned by the
+# test user, so the pre-set wrong owner is real (the row declares root:root)
+# but cannot be chowned here; VPS_DIR_CHOWN records the call instead, so the
+# suite pins the owner and the mode together.
 reset_fixture
+
+# Isolate the owner half: the mode already matches, so only the wrong owner can
+# select modify on the production decision path (fixture=0). The same call with
+# the actual fixture owner must stay unchanged, and fixture=1 keeps skipping the
+# unappliable comparison.
+chmod 755 "${ROOT}/srv/homepage"
+owner_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 root root 0
+)"
+assert_eq "${owner_action}" "modify" \
+    "a mode-matching directory with a wrong owner is a modify"
+self_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 "$(id -un)" "$(id -gn)" 0
+)"
+assert_eq "${self_action}" "unchanged" \
+    "a directory whose owner matches the row needs no metadata change"
+fixture_action="$(
+    # shellcheck source=bin/lib.sh
+    . "${REPO_UNDER_TEST}/bin/lib.sh"
+    decide_dir_action "${ROOT}/srv/homepage" 755 root root 1
+)"
+assert_eq "${fixture_action}" "unchanged" \
+    "fixture mode skips the owner comparison it cannot apply"
+
 chmod 2775 "${ROOT}/srv/homepage"
-run_apply
+chown_log="${SANDBOX}/dir-chown.log"
+: >"${chown_log}"
+cat >"${SANDBOX}/record-dir-chown" <<'STUB'
+#!/bin/sh
+printf 'chown %s\n' "$*" >>"${VPS_DIR_CHOWN_LOG:?}"
+STUB
+chmod +x "${SANDBOX}/record-dir-chown"
+VPS_DIR_CHOWN="${SANDBOX}/record-dir-chown" VPS_DIR_CHOWN_LOG="${chown_log}" run_apply
 assert_status 0 "the first apply converges an existing 2775 homepage target"
 assert_contains "${LAST_OUTPUT}" "converged directory: ${ROOT}/srv/homepage" \
     "the apply reports the target convergence"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" \
     "the existing 2775 homepage target becomes 755"
+assert_contains "$(cat "${chown_log}")" "chown root:root ${ROOT}/srv/homepage" \
+    "the convergence applies the declared owner and group"
 case "$(stat -c '%A' "${ROOT}/srv/homepage")" in
     *s*) bad "the converged homepage target still has setgid" ;;
     *) ok ;;
