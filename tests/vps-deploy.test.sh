@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+# tests/vps-deploy.test.sh
+#
+# Invariant under test: the only privileged deploy path does exactly one thing —
+# verify a root-installed config and a deploy-identity-owned artifact, swap the
+# configured tree, restart, health-check, and undo the swap when anything after
+# the rename fails. It never trusts a path from an argument, never extracts an
+# entry that could escape the staging tree, never reads a config that is not
+# root-installed, and never touches /etc.
+#
+# The helper is sourced with VPS_DEPLOY_FIXTURE=1 (the same switch the applier's
+# own suite cannot use); the executed entry point hardcodes the real config
+# directory, lock directory and root requirement. Fake systemctl/curl/rsync/logger
+# record what the helper did, so the assertions are about behaviour, not logs.
+
+# shellcheck disable=SC2030,SC2031  # the subshell is the isolation boundary; parent state is not mutated
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+new_sandbox
+HELPER="${REPO_UNDER_TEST}/vps/bin/vps-deploy"
+FAKEBIN="${SANDBOX}/fakebin"
+FAKE_DIR="${SANDBOX}/flags"
+FAKE_STATE="${SANDBOX}/systemctl-state"
+FAKE_LOG="${SANDBOX}/commands.log"
+ETC="${SANDBOX}/etc/vps/deploy"
+LOCK="${SANDBOX}/lock"
+TARGET="${SANDBOX}/srv/demo"
+STAGING="${SANDBOX}/srv/demo.vps-staging"
+STATE="${SANDBOX}/state"
+PUBLISH="${SANDBOX}/www"
+ARTIFACT="${SANDBOX}/incoming/demo.tar.gz"
+
+mkdir -p "${FAKEBIN}" "${FAKE_DIR}" "${FAKE_STATE}" "${ETC}" "${LOCK}" "${STAGING}" \
+    "${SANDBOX}/srv" "${SANDBOX}/incoming" "${PUBLISH}" "${STATE}"
+chmod 700 "${STAGING}"
+
+make_fakes() {
+    cat >"${FAKEBIN}/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >>"${FAKE_LOG:-/dev/null}"
+[ -e "${FAKE_DIR:?}/systemctl-fail" ] && { echo "systemctl: injected failure" >&2; exit 1; }
+cmd="$1"
+shift
+case "$cmd" in
+    restart)
+        unit="$1"
+        touch "${FAKE_STATE:?}/${unit}.active"
+        ;;
+    is-active)
+        [ "${1:-}" = "--quiet" ] && shift
+        [ -f "${FAKE_STATE:?}/${1}.active" ] || exit 1
+        ;;
+esac
+exit 0
+STUB
+    cat >"${FAKEBIN}/curl" <<'STUB'
+#!/bin/sh
+echo "curl $*" >>"${FAKE_LOG:-/dev/null}"
+[ -e "${FAKE_DIR:?}/curl-fail" ] && exit 7
+exit 0
+STUB
+    cat >"${FAKEBIN}/rsync" <<'STUB'
+#!/bin/sh
+echo "rsync $*" >>"${FAKE_LOG:-/dev/null}"
+[ -e "${FAKE_DIR:?}/rsync-fail" ] && { echo "rsync: injected failure" >&2; exit 1; }
+src="" dst=""
+for arg in "$@"; do
+    case "$arg" in
+        -*) ;;
+        *)
+            if [ -z "$src" ]; then src="$arg"; else dst="$arg"; fi
+            ;;
+    esac
+done
+[ -n "$src" ] && [ -n "$dst" ] || exit 2
+mkdir -p "$dst"
+cp -a "$src." "$dst/" 2>/dev/null || cp -a "$src"/* "$dst"/
+STUB
+    cat >"${FAKEBIN}/logger" <<'STUB'
+#!/bin/sh
+echo "logger $*" >>"${FAKE_LOG:-/dev/null}"
+exit 0
+STUB
+    cat >"${FAKEBIN}/sleep" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+    chmod +x "${FAKEBIN}"/*
+}
+
+write_config() {
+    local upload_user="${1:-$(id -un)}" max_bytes="${2:-1048576}" kind="${3:-service}" max_unpacked_bytes="${4:-1048576}"
+    cat >"${ETC}/demo.conf" <<EOF
+app=demo
+kind=${kind}
+service_user=$(id -un)
+target_dir=${TARGET}
+staging_dir=${STAGING}
+artifact=${ARTIFACT}
+upload_user=${upload_user}
+units=demo.service
+health_url=http://127.0.0.1:9/health
+health_retries=1
+preserve=ladder.db replays
+publish=website:${PUBLISH}
+target_owner=$(id -un)
+target_group=$(id -gn)
+target_mode=755
+max_bytes=${max_bytes}
+max_unpacked_bytes=${max_unpacked_bytes:-1048576}
+EOF
+    chmod 600 "${ETC}/demo.conf"
+}
+
+build_artifact() {
+    local version="$1"
+    local build="${SANDBOX}/build"
+    rm -rf "${build}"
+    mkdir -p "${build}/website"
+    printf '%s\n' "${version}" >"${build}/index.html"
+    chmod 666 "${build}/index.html"
+    printf 'site-%s\n' "${version}" >"${build}/website/index.html"
+    tar -czf "${ARTIFACT}" -C "${build}" .
+}
+
+run_helper() {
+    local app="$1" mode="${2:-deploy}"
+    LAST_STATUS=0
+    (
+        export PATH="${FAKEBIN}:${PATH}"
+        export VPS_DEPLOY_FIXTURE=1
+        export VPS_DEPLOY_ETC_DIR="${ETC}"
+        export VPS_DEPLOY_LOCK_DIR="${LOCK}"
+        export FAKE_DIR FAKE_STATE FAKE_LOG
+        # shellcheck source=vps/bin/vps-deploy
+        . "${HELPER}"
+        APP="${app}"
+        MODE="${mode}"
+        load_config
+        if [ "${mode}" = "rollback" ]; then
+            do_rollback
+        else
+            do_deploy
+        fi
+    ) >"${LOG}" 2>&1 || LAST_STATUS=$?
+    LAST_OUTPUT="$(cat "${LOG}")"
+}
+
+assert_state() {
+    local expected="$1" what="$2"
+    if [ -f "${TARGET}/index.html" ] && [ "$(cat "${TARGET}/index.html")" = "${expected}" ]; then
+        ok
+    else
+        bad "${what}: expected ${TARGET}/index.html to hold [${expected}], got [$(cat "${TARGET}/index.html" 2>/dev/null || echo missing)]"
+    fi
+}
+
+make_fakes
+write_config
+build_artifact v1
+
+# --- 1. an app without a config is refused --------------------------------
+run_helper nothere
+assert_ne "${LAST_STATUS}" "0" "an unknown app is refused"
+assert_contains "${LAST_OUTPUT}" "deploy config" "the refusal names the missing config"
+assert_no_file "${TARGET}" "nothing was swapped"
+
+# --- 2. a group/world-writable config is refused --------------------------
+chmod 666 "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a loose config is refused"
+assert_contains "${LAST_OUTPUT}" "group/other must not be able to write" "the refusal names the mode"
+assert_no_file "${TARGET}" "nothing was swapped"
+chmod 600 "${ETC}/demo.conf"
+
+# --- 2b. a target under /etc is refused before any write ------------------
+write_config
+sed -i 's|^target_dir=.*|target_dir=/etc/demo|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a target under /etc is refused"
+assert_contains "${LAST_OUTPUT}" "outside /etc" "the refusal names the unsafe path"
+assert_no_file "${TARGET}" "nothing was swapped"
+write_config
+
+# --- 3. an artifact owned by another user is refused ----------------------
+if [ "$(id -u)" -ne 0 ]; then
+    write_config "root"
+    run_helper demo
+    assert_ne "${LAST_STATUS}" "0" "an artifact owned by another user is refused"
+    assert_contains "${LAST_OUTPUT}" "not root" "the refusal names the upload owner"
+    assert_no_file "${TARGET}" "nothing was swapped"
+    write_config
+else
+    printf 'SKIP owner check (running as root)\n'
+fi
+
+# --- 4. an artifact entry that traverses upward is refused before extract --
+cat >"${FAKEBIN}/tar" <<'STUB'
+#!/bin/sh
+case "$*" in
+    *-tzf*) printf '../evil\n' ;;
+    *-tvzf*) printf '%s\n' '-rw-r--r-- 0/0 1 2026-01-01 00:00 ../evil' ;;
+    *) exit 2 ;;
+esac
+STUB
+chmod +x "${FAKEBIN}/tar"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a traversing artifact is refused"
+assert_contains "${LAST_OUTPUT}" "traverses upward" "the refusal names the traversal"
+assert_no_file "${TARGET}" "nothing was swapped"
+rm -f "${FAKEBIN}/tar"
+
+# --- 5. a symlink inside the artifact is refused --------------------------
+build="${SANDBOX}/build"
+printf 'safe\n' >"${build}/safe"
+ln -s /etc/passwd "${build}/escape"
+tar -czf "${ARTIFACT}" -C "${build}" .
+rm -f "${build}/escape"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "an artifact with a symlink is refused"
+assert_contains "${LAST_OUTPUT}" "non-regular entry" "the refusal names the symlink"
+assert_no_file "${TARGET}" "nothing was swapped"
+
+# --- 6. a first deploy swaps, restarts, publishes and journals -----------
+build_artifact v1
+: >"${FAKE_LOG}"
+run_helper demo
+assert_status 0 "a first deploy succeeds"
+assert_state "v1" "the new tree is in place"
+assert_no_file "${TARGET}.previous" "no previous tree exists on a first deploy"
+assert_file_exists "${PUBLISH}/index.html" "the website tree was published"
+assert_contains "$(cat "${PUBLISH}/index.html")" "site-v1" "the published bytes are the artifact's"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted"
+assert_contains "$(cat "${FAKE_LOG}")" "curl -fsS -m 5 http://127.0.0.1:9/health" "the health URL was checked"
+assert_contains "$(cat "${FAKE_LOG}")" "logger -t vps-deploy" "the helper journaled through logger"
+assert_contains "${LAST_OUTPUT}" "deployed demo" "the helper reported success"
+assert_no_file "${STAGING}/demo.incoming" "the staging tree is removed"
+
+# --- 7. a second deploy keeps state and the previous tree -----------------
+printf 'best score\n' >"${TARGET}/ladder.db"
+mkdir -p "${TARGET}/replays"
+printf 'replay\n' >"${TARGET}/replays/r1"
+build_artifact v2
+run_helper demo
+assert_status 0 "a second deploy succeeds"
+assert_state "v2" "the new tree is in place"
+assert_contains "$(cat "${TARGET}/ladder.db")" "best score" "the preserved file survives the swap"
+assert_contains "$(cat "${TARGET}/replays/r1")" "replay" "the preserved directory survives the swap"
+assert_contains "$(cat "${TARGET}.previous/index.html")" "v1" "the previous tree holds the old version"
+assert_no_file "${TARGET}.previous/ladder.db" "state moved into the new tree, not the previous slot"
+
+# --- 8. --rollback restores the previous tree and keeps the undone tree --
+run_helper demo rollback
+assert_status 0 "a rollback succeeds"
+assert_state "v1" "the previous tree is back"
+assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state survives the rollback"
+assert_file_exists "${TARGET}.failed/index.html" "the undone tree is kept for inspection"
+assert_no_file "${TARGET}.previous" "the previous slot is consumed"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" "the unit was restarted after rollback"
+
+# --- 9. a failed health check undoes the swap and the state --------------
+build_artifact v3
+touch "${FAKE_DIR}/curl-fail"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a failed health check fails the deploy"
+assert_contains "${LAST_OUTPUT}" "health check failed" "the refusal names health"
+assert_contains "${LAST_OUTPUT}" "rolling the swap back" "the helper rolled back"
+assert_state "v1" "the previous tree is restored on health failure"
+assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "state is restored on health failure"
+assert_contains "$(cat "${TARGET}/replays/r1")" "replay" "the preserve directory is restored"
+rm -f "${FAKE_DIR}/curl-fail"
+
+# --- 10. a failed publish also rolls back --------------------------------
+build_artifact v4
+touch "${FAKE_DIR}/rsync-fail"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a failed publish fails the deploy"
+assert_contains "${LAST_OUTPUT}" "publishing failed" "the refusal names publishing"
+assert_state "v1" "the previous tree is restored on publish failure"
+rm -f "${FAKE_DIR}/rsync-fail"
+
+# --- 11. an artifact over max_bytes is refused before the swap -----------
+build_artifact v5
+large="${SANDBOX}/large"
+mkdir -p "${large}"
+head -c 4096 /dev/zero >"${large}/index.html"
+tar -czf "${ARTIFACT}" -C "${large}" .
+write_config "$(id -un)" 100
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "an oversized artifact is refused"
+assert_contains "${LAST_OUTPUT}" "over the" "the refusal names the size limit"
+assert_state "v1" "the target is untouched by an oversized artifact"
+write_config
+
+# --- 12b. an artifact that ships a preserved path is refused before the move
+build_artifact v6
+printf 'artifact-owned state\n' >"${build}/ladder.db"
+tar -czf "${ARTIFACT}" -C "${build}" .
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "an artifact shipping preserved state is refused"
+assert_contains "${LAST_OUTPUT}" "artifact contains the preserved path" "the refusal names the conflict"
+assert_state "v1" "the target is restored after the conflict"
+assert_eq "$(cat "${TARGET}/ladder.db")" "best score" "the real state is not overwritten by the artifact"
+assert_no_file "${TARGET}.previous" "the previous slot is consumed by the restored tree"
+
+# --- 12c. staged files do not keep group/other write ----------------------
+assert_eq "$(stat -c '%a' "${TARGET}/index.html")" "644" "the deployed file has go-w stripped"
+
+# --- 12. a config that is not root-installed is refused in production ----
+if [ "$(id -u)" -ne 0 ]; then
+    LAST_STATUS=0
+    (
+        export PATH="${FAKEBIN}:${PATH}"
+        export VPS_DEPLOY_FIXTURE=0
+        export VPS_DEPLOY_ETC_DIR="${ETC}"
+        # shellcheck source=vps/bin/vps-deploy
+        . "${HELPER}"
+        APP=demo
+        load_config
+    ) >"${LOG}" 2>&1 || LAST_STATUS=$?
+    assert_ne "${LAST_STATUS}" "0" "a non-root-owned config is refused outside the fixture"
+    assert_contains "$(cat "${LOG}")" "not root" "the refusal names the owner"
+else
+    printf 'SKIP root-ownership check (running as root)\n'
+fi
+
+# --- 13. the executed entry point refuses a non-root caller and prints help
+if [ "$(id -u)" -ne 0 ]; then
+    LAST_STATUS=0
+    bash "${HELPER}" demo >"${LOG}" 2>&1 || LAST_STATUS=$?
+    assert_ne "${LAST_STATUS}" "0" "the executed helper refuses a non-root caller"
+    assert_contains "$(cat "${LOG}")" "must run as root" "the refusal names the root requirement"
+fi
+LAST_STATUS=0
+bash "${HELPER}" --help >"${LOG}" 2>&1 || LAST_STATUS=$?
+assert_status 0 "--help exits zero"
+assert_contains "$(cat "${LOG}")" "Usage:" "--help prints the usage"
+assert_contains "$(cat "${LOG}")" "vps-deploy <app>" "--help states the one privileged form"
+
+# --- 14. A6: health is a declared unit name, never a shell command ----------
+write_config
+sed -i 's|^health_url=.*|health_command=/bin/touch '"${SANDBOX}"'/pwned|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a health_command is refused (the key no longer exists)"
+assert_contains "${LAST_OUTPUT}" "unknown deploy key health_command" "the refusal names the unsupported command key"
+assert_no_file "${SANDBOX}/pwned" "nothing was executed"
+
+write_config
+sed -i 's|^health_url=.*|health_unit=/bin/sh|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a health path is refused"
+assert_contains "${LAST_OUTPUT}" "must be a systemd unit name" "the refusal names the unit grammar"
+assert_no_file "${SANDBOX}/pwned" "nothing was executed"
+
+write_config
+sed -i 's|^health_url=.*|health_unit=demo-selfcheck.service|; /^health_host=/d' "${ETC}/demo.conf"
+build_artifact v7
+run_helper demo
+assert_status 0 "a declared health unit deploys"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl start demo-selfcheck.service" \
+    "the helper starts the declared unit directly, without a shell"
+assert_state "v7" "the health-unit deploy swapped the tree"
+write_config
+
+# --- 15. A7: staging is root-created; a raced/symlinked path is not reused --
+outside="${SANDBOX}/outside-staging"
+mkdir -p "${outside}"
+ln -s "${outside}" "${STAGING}/demo.incoming"
+build_artifact v8
+run_helper demo
+assert_status 0 "a pre-existing predictable staging symlink does not break or redirect the deploy"
+assert_state "v8" "the deploy used a fresh mktemp tree"
+assert_no_file "${outside}/index.html" "nothing was written through the symlink"
+rm -f "${STAGING}/demo.incoming"
+
+mv "${STAGING}" "${STAGING}.real"
+ln -s "${STAGING}.real" "${STAGING}"
+build_artifact v9
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a symlinked staging base is refused"
+assert_contains "${LAST_OUTPUT}" "staging_dir" "the refusal names staging"
+assert_contains "${LAST_OUTPUT}" "is a symlink" "the refusal names the symlink"
+assert_state "v8" "the target is untouched"
+rm -f "${STAGING}"
+mv "${STAGING}.real" "${STAGING}"
+
+chmod 777 "${STAGING}"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a group/other-writable staging base is refused"
+assert_contains "${LAST_OUTPUT}" "group/other must not be able to write the staging base" "the refusal names the mode"
+chmod 700 "${STAGING}"
+
+# --- 16. A8: the unpacked total and free space bound the extraction --------
+# Each file is individually small (under the limit); only their running sum
+# crosses it, so this exercises the tar-table total and not the per-file net.
+big="${SANDBOX}/big"
+rm -rf "${big}"
+mkdir -p "${big}"
+for n in 1 2 3 4; do head -c 600 /dev/zero >"${big}/part-${n}"; done
+tar -czf "${ARTIFACT}" -C "${big}" .
+write_config "$(id -un)" 10485760 service 1000
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "an artifact whose unpacked total exceeds the limit is refused"
+assert_contains "${LAST_OUTPUT}" "max_unpacked_bytes" "the refusal names the unpacked limit"
+assert_state "v8" "the target is untouched by the oversized unpacked tree"
+assert_eq "$(find "${STAGING}" -mindepth 1 -print -quit 2>/dev/null)" "" "nothing was extracted into staging"
+
+write_config
+build_artifact v10
+printf '#!/bin/sh\necho 0\n' >"${FAKEBIN}/df"
+chmod +x "${FAKEBIN}/df"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "insufficient free space is refused"
+assert_contains "${LAST_OUTPUT}" "bytes free" "the refusal names the free-space check"
+assert_state "v8" "the target is untouched when the disk is full"
+rm -f "${FAKEBIN}/df"
+
+finish

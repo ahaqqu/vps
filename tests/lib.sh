@@ -254,7 +254,24 @@ make_root() {
         "${ROOT}/usr/local/sbin" \
         "${ROOT}/var/lib/vps" \
         "${ROOT}/etc/kajianq" \
+        "${ROOT}/etc/homepage" \
+        "${ROOT}/etc/gunbatte" \
+        "${ROOT}/etc/rumaq-scraper" \
+        "${ROOT}/etc/vps/deploy" \
+        "${ROOT}/srv/homepage" \
+        "${ROOT}/srv/gunbatte/website" \
+        "${ROOT}/srv/rumaq-scraper/browsers" \
+        "${ROOT}/srv/vps-incoming" \
+        "${ROOT}/srv/vps-staging" \
+        "${ROOT}/srv/gunbatte.vps-staging" \
+        "${ROOT}/srv/vps-ops" \
+        "${ROOT}/home/kajianq-deploy/gunbatte" \
+        "${ROOT}/var/lib/rumaq-scraper" \
         "${ROOT}/certs"
+    # The applier re-parses the installed sudoers tree after a grant change;
+    # the fixture needs the root file visudo -cf reads (its stubbed tool only
+    # records the invocation, the container gate runs the real one).
+    printf '# fixture sudoers; includedir is the box configuration\n' >"${ROOT}/etc/sudoers"
     printf 'fixture certificate\n' >"${ROOT}/certs/fullchain.pem"
     printf 'fixture key\n' >"${ROOT}/certs/privkey.pem"
     # A bootstrapped box records the branch-protection decision before the first
@@ -264,7 +281,7 @@ make_root() {
     chmod 600 "${ROOT}/var/lib/vps/protection"
 }
 
-# make_env — the root-only render env file the applier sources. Mode 0600 with
+# make_env — the root-only render env files the applier sources. Mode 0600 with
 # values that identify the fixture, so a test can prove a value never reached
 # the log.
 make_env() {
@@ -275,15 +292,48 @@ KAJIANQ_TLS_KEY=${ROOT}/certs/privkey.pem
 KAJIANQ_API_UPSTREAM=http://127.0.0.1:8787
 EOF
     chmod 600 "${ROOT}/etc/kajianq/proxy.env"
+
+    cat >"${ROOT}/etc/homepage/proxy.env" <<EOF
+HOMEPAGE_DOMAIN=homepage.fixture.example.org
+EOF
+    chmod 600 "${ROOT}/etc/homepage/proxy.env"
+
+    cat >"${ROOT}/etc/gunbatte/proxy.env" <<EOF
+GUNBATTE_GAME_HOST=play.gunbatte.fixture.example.org
+GUNBATTE_SITE_HOST=gunbatte.fixture.example.org
+GUNBATTE_WEB_ROOT=${ROOT}/srv/gunbatte/website
+GUNBATTE_PORT=8321
+GUNBATTE_DIR=${ROOT}/home/kajianq-deploy/gunbatte
+GUNBATTE_USER=kajianq-deploy
+GUNBATTE_STAGING=${ROOT}/srv/gunbatte.vps-staging
+EOF
+    chmod 600 "${ROOT}/etc/gunbatte/proxy.env"
+
+    cat >"${ROOT}/etc/rumaq-scraper/env" <<EOF
+GEMINI_API_KEY=fixture
+RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
+RUMAQ_INGEST_SECRET=fixture
+RUMAQ_PUBLISH=true
+EOF
+    chmod 600 "${ROOT}/etc/rumaq-scraper/env"
+    cat >"${ROOT}/etc/rumaq-scraper/render.env" <<EOF
+RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
+EOF
+    chmod 600 "${ROOT}/etc/rumaq-scraper/render.env"
 }
 
 # make_repo — a working copy of this repository with a local bare origin, on
-# main and clean. Every test that runs a guarded mode starts here.
+# main and clean. Every test that runs a guarded mode starts here. Every project
+# directory is copied: the applier reads every tracked `*/manifest` at the
+# verified commit, so a fixture with only KajianQ would test a different set
+# from the one the repository installs.
 make_repo() {
     REPO="${SANDBOX}/repo"
     ORIGIN="${SANDBOX}/origin.git"
     mkdir -p "${REPO}"
     cp -a "${REPO_UNDER_TEST}/bin" "${REPO_UNDER_TEST}/kajianq" \
+        "${REPO_UNDER_TEST}/homepage" "${REPO_UNDER_TEST}/gunbatte" \
+        "${REPO_UNDER_TEST}/rumaq" "${REPO_UNDER_TEST}/ops" \
         "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/vps" "${REPO}/"
     git -C "${REPO}" init -q -b main
     git -C "${REPO}" add -A

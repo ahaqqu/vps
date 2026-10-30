@@ -1,0 +1,20 @@
+# vps/identities — the login identities the bootstrap creates.
+#
+# One line per deploy identity: name|group|home|shell|app|upload-group.
+# bin/bootstrap ensures each account exists, creates its home and .ssh, and
+# adds it to the shared upload group; the applier installs the sudoers grant
+# that names it (each app's `*/sudoers/<identity>` row). docs/ACCESS.md is the
+# human-readable mapping of repository key -> identity -> authorized_keys.
+#
+# The point of one account per app is that a repository key can run only its
+# own app's `vps-deploy`: no account appears twice, so no grant is additive on
+# another app's identity. `kajianq-deploy` is the phase-2 exception: it is the
+# account the frozen KajianQ grant already targets and the service user
+# gunbatte runs as, so it keeps its legacy grant and gains no vps-deploy right
+# until KajianQ switches (phase 3).
+#
+# name|group|home|shell|app|upload-group
+kajianq-deploy|kajianq-deploy|/home/kajianq-deploy|/bin/bash|kajianq|vps-upload
+homepage-deploy|homepage-deploy|/home/homepage-deploy|/bin/bash|homepage|vps-upload
+gunbatte-deploy|gunbatte-deploy|/home/gunbatte-deploy|/bin/bash|gunbatte|vps-upload
+rumaq-deploy|rumaq-deploy|/home/rumaq-deploy|/bin/bash|rumaq|vps-upload

@@ -46,12 +46,19 @@ assert_contains "${post_block}" "-F body=@comment.md" "the plan is posted as a f
 assert_not_contains "$(job_block plan-render)" "GITHUB_ENV" "the render job exports no environment into a later job"
 
 # --- B2: one systemd defect regex ------------------------------------------
-assert_eq "$(grep -c '^SYSTEMD_DEFECT_RE=' "${REPO_UNDER_TEST}/bin/lib.sh")" "1" \
-    "the systemd defect regex is defined once in bin/lib.sh"
+# shellcheck disable=SC2126  # one logical count across several files
+defect_defs="$(grep -h '^SYSTEMD_DEFECT_RE=' "${REPO_UNDER_TEST}/bin/lib.sh" "${REPO_UNDER_TEST}"/bin/lib/*.sh | wc -l | tr -d ' ')"
+assert_eq "${defect_defs}" "1" "the systemd defect regex is defined once in the lib modules"
 assert_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" 'SYSTEMD_DEFECT_RE' \
     "verify-units uses the shared regex"
 assert_not_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" "failed to parse" \
     "verify-units does not carry a second copy of the pattern"
+
+# --- B1: the split modules and the shared deploy grammar are linted ---------
+assert_contains "$(job_block shellcheck)" "bin/lib/*.sh" \
+    "shellcheck covers the split lib modules"
+assert_contains "$(job_block shellcheck)" "vps/lib/vps-deploy-config.sh" \
+    "shellcheck covers the shared deploy grammar"
 
 # --- B1: the deploy env template names the preflight variable --------------
 deploy_env="$(cat "${REPO_UNDER_TEST}/kajianq/env/deploy.env.example")"

@@ -67,6 +67,10 @@ assert_status 0 "bootstrap with enforced protection"
 assert_contains "$(cat "${ROOT}/var/lib/vps/protection")" "state=enforced" "the enforced decision is recorded"
 assert_file_exists "${ROOT}/etc/systemd/system/vps-apply.timer"
 assert_file_exists "${SYSTEMCTL_STATE_DIR}/vps-apply.timer.enabled" "the timer is armed by the first apply"
+assert_contains "${LAST_OUTPUT}" "would ensure deploy identity homepage-deploy" \
+    "bootstrap creates the per-app deploy identities before the first apply"
+assert_contains "${LAST_OUTPUT}" "would ensure deploy identity rumaq-deploy" \
+    "bootstrap creates rumaq's own identity"
 
 # --- 4. explicit accepted risk: loud, recorded, and applies ----------------
 case_dir accepted

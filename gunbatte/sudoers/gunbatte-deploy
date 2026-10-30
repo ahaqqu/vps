@@ -1,0 +1,25 @@
+# gunbatte/sudoers/gunbatte-deploy — the gunbatte deploy identity's entire root
+# grant, installed by the applier at /etc/sudoers.d/gunbatte-deploy (root:root
+# 0440) after `visudo -cf` accepts it.
+#
+# The identity is `gunbatte-deploy`, created by bin/bootstrap for the gunbatte
+# repository only (docs/ACCESS.md maps the repository key to it). It is NOT the
+# account the game server runs as: gunbatte.service runs as `kajianq-deploy`,
+# whose home holds the app tree and state. The deploy identity never owns that
+# tree, so it cannot write the deployed bytes directly even unprivileged; its
+# one privileged operation is `vps-deploy gunbatte`.
+#
+# The read-only diagnostics are for the shared doctor gate every deploy ends
+# with (`nginx -t` validates, `certbot certificates` lists; neither writes).
+#
+# Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
+# is the classic privilege-escalation footgun. What this grant does NOT give
+# the identity: a root shell, daemon-reload, unit-file edits, any other app's
+# helper invocation, any write under /etc, or a read of /etc/gunbatte/proxy.env.
+
+Defaults:gunbatte-deploy !requiretty
+
+gunbatte-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy gunbatte, \
+                                     /usr/local/sbin/vps-deploy gunbatte --rollback, \
+                                     /usr/sbin/nginx -t, \
+                                     /usr/bin/certbot certificates

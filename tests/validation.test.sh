@@ -199,4 +199,21 @@ assert_ne "${LAST_STATUS}" "0" "check mode refuses a bad render"
 assert_contains "${LAST_OUTPUT}" "left unrendered" "check mode names the cause"
 assert_nothing_installed "check mode failure"
 
+# --- B4: deploy_exec is refused outside the project's own host paths -------
+case_dir deploy-exec-etc
+printf 'deploy_exec|/etc/evil\n' >>"${REPO}/kajianq/manifest"
+commit_repo "declare an /etc deploy_exec"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a deploy_exec under /etc is refused"
+assert_contains "${LAST_OUTPUT}" "deploy_exec must not name a file under /etc" "the refusal names the deploy_exec rule"
+assert_nothing_installed "deploy_exec refusal"
+
+case_dir deploy-exec-traversal
+printf 'deploy_exec|/srv/kajianq/../etc/evil\n' >>"${REPO}/kajianq/manifest"
+commit_repo "declare a traversing deploy_exec"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a traversing deploy_exec is refused"
+assert_contains "${LAST_OUTPUT}" "deploy_exec must be an absolute path" "the refusal names the absolute-path rule"
+assert_nothing_installed "deploy_exec traversal refusal"
+
 finish

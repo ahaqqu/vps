@@ -1,0 +1,45 @@
+# host/logrotate/vps-nginx-logs — box-level nginx log rotation.
+#
+# Owns the nginx logs that neither app's own stanza claims: the distro's
+# access.log/error.log plus the gunbatte and homepage virtual-host logs.
+# kajianq's two logs are deliberately excluded — /etc/logrotate.d/kajianq-proxy
+# claims them with its own 14-day policy, and a second stanza naming the same
+# file is the "duplicate log entry" hard error this file exists to end
+# (ahaqqu/KajianQ#330).
+#
+#   daily          — one segment per calendar day, like the app stanzas
+#   rotate 13      — current day + 13 segments = 14 calendar days, the same
+#                    window the apps declare, so the whole box retires logs on
+#                    one schedule instead of Debian's weekly/rotate 10
+#   maxsize 100M   — a busy day cannot wait for tomorrow's rotation
+#   compress / delaycompress / missingok / notifempty — as the app stanzas
+#   create 0640 www-data adm — matches what nginx and the packaged stanza
+#                    expected, so the process can keep writing after rotation
+#   sharedscripts + USR1 — nginx reopens its logs on SIGUSR1 (`nginx -s
+#                    reopen`); copytruncate would be the wrong tool here (and
+#                    could split a line). sharedscripts runs the reopen once
+#                    for the whole set instead of once per file.
+
+/var/log/nginx/access.log
+/var/log/nginx/error.log
+/var/log/nginx/gunbatte.access.log
+/var/log/nginx/gunbatte.error.log
+/var/log/nginx/gunbatte-site.access.log
+/var/log/nginx/gunbatte-site.error.log
+/var/log/nginx/homepage.access.log
+/var/log/nginx/homepage.error.log {
+    daily
+    rotate 13
+    maxsize 100M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        if [ -s /run/nginx.pid ]; then
+            kill -USR1 "$(cat /run/nginx.pid)"
+        fi
+    endscript
+}

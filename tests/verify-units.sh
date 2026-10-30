@@ -19,12 +19,27 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 failed=0
 checked=0
 
-for unit in "${REPO}"/kajianq/systemd/* "${REPO}"/vps/systemd/*; do
+for unit in "${REPO}"/*/systemd/*; do
     [ -f "${unit}" ] || continue
     name="$(basename "${unit}")"
     root="$(mktemp -d "${TMPDIR:-/tmp}/vps-unit.XXXXXX")"
     mkdir -p "${root}/etc/systemd/system"
-    cp -- "${unit}" "${root}/etc/systemd/system/${name}"
+    # Gunbatte's unit is a template rendered from /etc/gunbatte/proxy.env. The
+    # gate verifies the file the applier would install, so substitute the same
+    # kinds of values here; anything left is a placeholder the applier would
+    # have refused.
+    case "${name}" in
+        gunbatte.service)
+            sed -e 's|__GUNBATTE_USER__|kajianq-deploy|g' \
+                -e 's|__GUNBATTE_DIR__|/home/kajianq-deploy/gunbatte|g' \
+                -e 's|__GUNBATTE_GAME_HOST__|play.gunbatte.example.org|g' \
+                -e 's|__GUNBATTE_PORT__|8321|g' \
+                "${unit}" >"${root}/etc/systemd/system/${name}"
+            ;;
+        *)
+            cp -- "${unit}" "${root}/etc/systemd/system/${name}"
+            ;;
+    esac
     out="$(systemd-analyze verify --root="${root}" "${name}" 2>&1 || true)"
     rm -rf "${root}"
     checked=$((checked + 1))

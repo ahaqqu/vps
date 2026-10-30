@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# rumaq/bin/rumaq-scraper-ingest-url — repair the box env's ingest URL.
+#
+# Installed root-owned (0755, no arguments) at /usr/local/sbin/ by the applier.
+# It exists so pointing the nightly job back at the production ingest route is
+# a mechanical operation: the canonical URL is NOT in this repository (no
+# hostname is), it lives in the root-only /etc/rumaq-scraper/render.env, and
+# this helper copies that one line into /etc/rumaq-scraper/env. Only the
+# RUMAQ_INGEST_URL line is rewritten — the env file's key lines are never read
+# here, only preserved in place (and the 0600 mode is re-asserted).
+#
+# This helper is root-only: it writes /etc. The phase-2 sudoers fragment does
+# not grant it to the deploy identity (vps-deploy never writes /etc), so the
+# repair path is the owner's one-time root session.
+#
+# The template value is not a URL: the helper refuses CHANGE_ME and the
+# documented .example hostnames before it opens the env file, so copying
+# render.env.example without editing it cannot overwrite the live route.
+set -euo pipefail
+
+ENV_FILE=/etc/rumaq-scraper/env
+RENDER_ENV=/etc/rumaq-scraper/render.env
+
+if [ ! -f "${RENDER_ENV}" ]; then
+    echo "rumaq-scraper-ingest-url: ${RENDER_ENV} missing — create it from rumaq/env/render.env.example" >&2
+    exit 1
+fi
+INGEST_URL="$(sed -n 's/^RUMAQ_INGEST_URL=//p' "${RENDER_ENV}" | head -1)"
+case "${INGEST_URL}" in
+    '') echo "rumaq-scraper-ingest-url: RUMAQ_INGEST_URL is empty in ${RENDER_ENV}" >&2; exit 1 ;;
+    *CHANGE_ME* | *.example.org* | *.example.com* | *.example.net*)
+        echo "rumaq-scraper-ingest-url: RUMAQ_INGEST_URL in ${RENDER_ENV} is still the template value (${INGEST_URL}); fill in the production route first — nothing was written" >&2
+        exit 1
+        ;;
+esac
+if ! [[ "${INGEST_URL}" =~ ^https://[A-Za-z0-9/._-]+$ ]]; then
+    echo "rumaq-scraper-ingest-url: RUMAQ_INGEST_URL in ${RENDER_ENV} is not an https URL" >&2
+    exit 1
+fi
+
+if [ ! -f "${ENV_FILE}" ]; then
+    echo "rumaq-scraper-ingest-url: ${ENV_FILE} missing — provision first (see docs/DEPLOY.md)" >&2
+    exit 1
+fi
+if ! grep -q '^RUMAQ_INGEST_URL=' "${ENV_FILE}"; then
+    echo "rumaq-scraper-ingest-url: RUMAQ_INGEST_URL line missing from ${ENV_FILE}" >&2
+    exit 1
+fi
+
+sed -i "s|^RUMAQ_INGEST_URL=.*|RUMAQ_INGEST_URL=${INGEST_URL}|" "${ENV_FILE}"
+chmod 0600 "${ENV_FILE}"
+grep '^RUMAQ_INGEST_URL=' "${ENV_FILE}"

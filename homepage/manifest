@@ -1,0 +1,49 @@
+# homepage/manifest — the host artifacts the root applier installs for the
+# ahaqqu.com homepage. One directive per line, `|`-separated; see
+# kajianq/manifest for the field-by-field format.
+#
+# The homepage is a static site with no process of its own. What it needs from
+# the box is an nginx server block, its root-only render env file, the deploy
+# contract, the deploy grant and a deploy target. The content itself is still
+# deployed by the legacy rsync as `kajianq-deploy` until the project switches to
+# `vps-deploy` (phase 3; the deploy-target row below states it); this manifest
+# owns the host configuration around it.
+#
+# The nginx site is `once-render`, not `render`: the first install is HTTP-only
+# and certbot (`certbot --nginx`) edits the live file in place to add the 443
+# listener and redirects. Re-rendering the template on every applier pass would
+# silently undo those edits and break TLS. A template change is therefore a
+# deliberate operator action (see docs/DEPLOY.md), the same pattern the box has
+# used for gunbatte.
+#
+# The env file /etc/homepage/proxy.env is root-only and never committed; env/
+# holds the template. The applier sources it only to render this project's
+# placeholders and refuses a file that is group/other readable.
+
+project|homepage
+env|/etc/homepage/proxy.env
+env_example|env/proxy.env.example
+requires|HOMEPAGE_DOMAIN
+
+# --- reverse proxy -----------------------------------------------------------
+artifact|once-render|nginx/homepage.conf|/etc/nginx/sites-available/homepage.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/homepage.conf|/etc/nginx/sites-enabled/homepage.conf|root|root|-|none
+
+# --- deploy contract ---------------------------------------------------------
+artifact|render|deploy.conf|/etc/vps/deploy/homepage.conf|root|root|600|deploy
+
+# --- deploy grant ------------------------------------------------------------
+# `homepage-deploy` is homepage's own login identity; its only privileged
+# operation is `vps-deploy homepage` (plus the read-only doctor diagnostics).
+# No other app's key authenticates as this account.
+artifact|sudoers|sudoers/homepage-deploy|/etc/sudoers.d/homepage-deploy|root|root|440|sudoers
+
+# --- deploy target -----------------------------------------------------------
+# Live ownership is the admin login plus `kajianq-deploy`'s group: homepage's
+# current content deploy is still an rsync as that shared account, so the 2775
+# group write stays until the project switches to `vps-deploy` (phase 3). The
+# helper is the only *privileged* writer of this tree; it is not a write
+# barrier while that legacy rsync is live. Phase 3 flips the target to
+# root:root 0755, once no deploy writes it directly. `docs/ACCESS.md` states
+# the same residual risk.
+dir|/srv/homepage|ahaqqu|kajianq-deploy|2775

@@ -99,6 +99,7 @@ render_tree() {
     local repo="$1" rev="$2" out="$3" project i kind dst staged file env_tmp
     mkdir -p "${out}/files"
     : >"${out}/manifest"
+    : >"${out}/retire"
     if [ -z "$(manifest_files "${repo}" "${rev}")" ]; then
         return 0
     fi
@@ -108,6 +109,7 @@ render_tree() {
             if [ -n "${ENV_EXAMPLE[${project}]:-}" ]; then
                 env_tmp="${out}/env-${project}"
                 materialize_source "${repo}" "${rev}" "${project}" "${ENV_EXAMPLE[${project}]}" "${env_tmp}"
+                validate_envfile "${env_tmp}" "${project}/${ENV_EXAMPLE[${project}]}"
                 # shellcheck disable=SC1090
                 . "${env_tmp}"
             elif [ -n "${ENV_FILE[${project}]:-}" ]; then
@@ -127,12 +129,27 @@ render_tree() {
                 staged="${out}/${file}"
                 materialize_source "${repo}" "${rev}" "${project}" "${ART_SRC[i]}" "${out}/source-${i}"
                 case "${kind}" in
-                    render) render_file "${out}/source-${i}" "${staged}" "${project}" ;;
-                    config | sudoers) cp -- "${out}/source-${i}" "${staged}" ;;
+                    render | once-render) render_file "${out}/source-${i}" "${staged}" "${project}" ;;
+                    config | sudoers | once) cp -- "${out}/source-${i}" "${staged}" ;;
                 esac
                 printf '%s|%s|%s|%s|%s|%s|%s\n' "${project}" "${kind}" "${dst}" "${file}" \
                     "${ART_OWNER[i]}" "${ART_GROUP[i]}" "${ART_MODE[i]}" >>"${out}/manifest"
             done
+        done
+        # Directory rows are part of the plan too: they create the deploy
+        # targets and state dirs the artifacts below depend on.
+        local d
+        for d in $(seq 0 $((DIR_COUNT - 1))); do
+            printf '%s|dir|%s|%s|%s|%s|%s\n' "${DIR_PROJECT[d]}" "${DIR_PATH[d]}" "-" \
+                "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${DIR_MODE[d]}" >>"${out}/manifest"
+        done
+        # Legacy retirements are declared, not installed: they are listed
+        # separately so they cannot read as an artifact diff.
+        local r
+        for r in $(seq 0 $((RETIRE_COUNT - 1))); do
+            [ "${RETIRE_COUNT}" -gt 0 ] || break
+            printf '%s|%s|%s\n' "${RETIRE_PROJECT[r]}" "${RETIRE_PATH[r]}" "${RETIRE_SHA256[r]}" \
+                >>"${out}/retire"
         done
     )
 }
@@ -147,7 +164,7 @@ if [ -n "${BASE}" ]; then
 fi
 
 declare -A H_KIND=() H_REF=() H_OWNER=() H_GROUP=() H_MODE=()
-declare -A B_KIND=() B_REF=()
+declare -A B_KIND=() B_REF=() B_OWNER=() B_GROUP=() B_MODE=()
 declare -A PROJECT_OF=()
 while IFS='|' read -r project kind dst ref owner group mode; do
     [ -n "${dst}" ] || continue
@@ -163,6 +180,9 @@ if [ -n "${BASE}" ]; then
         [ -n "${dst}" ] || continue
         B_KIND[${dst}]="${kind}"
         B_REF[${dst}]="${ref}"
+        B_OWNER[${dst}]="${_owner}"
+        B_GROUP[${dst}]="${_group}"
+        B_MODE[${dst}]="${_mode}"
         PROJECT_OF[${dst}]="${project:-${PROJECT_OF[${dst}]:-}}"
     done <"${WORK}/base/manifest"
 fi
@@ -199,6 +219,15 @@ action_for() {
         fi
         return 0
     fi
+    if [ "${H_KIND[${dst}]}" = "dir" ]; then
+        if [ "${H_OWNER[${dst}]}:${H_GROUP[${dst}]} ${H_MODE[${dst}]}" = \
+            "${B_OWNER[${dst}]:-}:${B_GROUP[${dst}]:-} ${B_MODE[${dst}]:-}" ]; then
+            printf 'unchanged\n'
+        else
+            printf 'modified\n'
+        fi
+        return 0
+    fi
     if cmp -s "${WORK}/head/${H_REF[${dst}]}" "${WORK}/base/${B_REF[${dst}]}"; then
         printf 'unchanged\n'
     else
@@ -217,6 +246,13 @@ declare -a STALE_RESOLVED=()
 decide_target() {
     local dst="$1"
     local kind="${H_KIND[${dst}]}" resolved staged action
+    if [ "${kind}" = "dir" ]; then
+        resolved="${TARGET_ROOT}${dst}"
+        H_RESOLVED[${dst}]="${resolved}"
+        printf '%s\n' "$(decide_dir_action "${resolved}" "${H_MODE[${dst}]}" \
+            "${H_OWNER[${dst}]}" "${H_GROUP[${dst}]}" "${FIXTURE}")"
+        return 0
+    fi
     if [ "${kind}" = "link" ]; then
         resolved="${TARGET_ROOT}${dst}"
     else
@@ -345,6 +381,51 @@ for stale in "${STALE_RESOLVED[@]}"; do
     fi
 done
 
+# Legacy retirements are declared by a manifest, not installed by it, so they
+# are reported on their own: the pinned hash is the authorization to delete, and
+# with --root the state says whether this pass would use it.
+if [ -s "${WORK}/head/retire" ]; then
+    printf '\n### Legacy retirements\n\n'
+    if [ "${FORMAT}" = "markdown" ]; then
+        if [ -n "${TARGET_ROOT}" ]; then
+            printf '| Project | Path | Pinned sha256 | This pass |\n'
+            printf '| --- | --- | --- | --- |\n'
+        else
+            printf '| Project | Path | Pinned sha256 |\n'
+            printf '| --- | --- | --- |\n'
+        fi
+    fi
+    while IFS='|' read -r project path hash; do
+        [ -n "${path}" ] || continue
+        state="not checked (no --root)"
+        if [ -n "${TARGET_ROOT}" ]; then
+            resolved="${TARGET_ROOT}${path}"
+            if [ -L "${resolved}" ]; then
+                state="refuse — symlink"
+            elif [ ! -e "${resolved}" ]; then
+                state="already retired"
+            elif [ ! -f "${resolved}" ]; then
+                state="refuse — not a regular file"
+            elif ! found="$(sha256sum "${resolved}" 2>/dev/null | cut -d' ' -f1)"; then
+                state="refuse — cannot read (run as root)"
+            elif [ "${found}" = "${hash}" ]; then
+                state="retire"
+            else
+                state="refuse — sha256 mismatch (found ${found})"
+            fi
+        fi
+        if [ "${FORMAT}" = "markdown" ]; then
+            if [ -n "${TARGET_ROOT}" ]; then
+                printf '| %s | `%s` | `%s` | %s |\n' "${project}" "${path}" "${hash}" "${state}"
+            else
+                printf '| %s | `%s` | `%s` |\n' "${project}" "${path}" "${hash}"
+            fi
+        else
+            printf '%-10s %-10s %s (%s) → %s\n' "retire-row" "${project}" "${path}" "${hash}" "${state}"
+        fi
+    done <"${WORK}/head/retire"
+fi
+
 if [ "${changed}" -eq 0 ] && [ "${#STALE_RESOLVED[@]}" -eq 0 ]; then
     printf '\nNo rendered changes.\n'
     exit 0
@@ -354,7 +435,9 @@ if [ -z "${BASE}" ]; then
     printf '\n'
     for dst in "${DESTS[@]}"; do
         printf '### `%s` (%s)\n\n' "${dst}" "${H_KIND[${dst}]}"
-        if [ "${H_KIND[${dst}]}" = "link" ]; then
+        if [ "${H_KIND[${dst}]}" = "dir" ]; then
+            printf '`%s:%s %s`\n\n' "${H_OWNER[${dst}]}" "${H_GROUP[${dst}]}" "${H_MODE[${dst}]}"
+        elif [ "${H_KIND[${dst}]}" = "link" ]; then
             printf 'symlink → `%s`\n\n' "${H_REF[${dst}]}"
         else
             print_fence_open "${WORK}/head/${H_REF[${dst}]}"
@@ -371,6 +454,11 @@ for dst in "${DESTS[@]}"; do
     action="$(action_for "${dst}")"
     [ "${action}" = "unchanged" ] || case "${action}" in
         added)
+            if [ "${H_KIND[${dst}]}" = "dir" ]; then
+                printf '### `%s` (directory added)\n\n`%s:%s %s`\n\n' \
+                    "${dst}" "${H_OWNER[${dst}]}" "${H_GROUP[${dst}]}" "${H_MODE[${dst}]}"
+                continue
+            fi
             printf '### `%s` (added)\n\n' "${dst}"
             diff -u --label "/dev/null" --label "head:${dst}" /dev/null \
                 "${WORK}/head/${H_REF[${dst}]}" >"${WORK}/diff" || true
@@ -380,6 +468,10 @@ for dst in "${DESTS[@]}"; do
             printf '%s\n\n' "${fence}"
             ;;
         removed)
+            if [ "${B_KIND[${dst}]}" = "dir" ]; then
+                printf '### `%s` (directory row removed; the directory itself is kept)\n\n' "${dst}"
+                continue
+            fi
             printf '### `%s` (removed)\n\n' "${dst}"
             diff -u --label "base:${dst}" --label "/dev/null" \
                 "${WORK}/base/${B_REF[${dst}]}" /dev/null >"${WORK}/diff" || true
@@ -389,6 +481,11 @@ for dst in "${DESTS[@]}"; do
             printf '%s\n\n' "${fence}"
             ;;
         modified)
+            if [ "${H_KIND[${dst}]}" = "dir" ]; then
+                printf '### `%s` (directory metadata changed)\n\n`%s:%s` → `%s:%s`\n\n' \
+                    "${dst}" "${B_OWNER[${dst}]:-?}" "${B_GROUP[${dst}]:-?}" "${H_OWNER[${dst}]}" "${H_GROUP[${dst}]}"
+                continue
+            fi
             if [ "${H_KIND[${dst}]}" = "link" ]; then
                 printf '### `%s` (link retargeted)\n\n`%s` → `%s`\n\n' \
                     "${dst}" "${B_REF[${dst}]}" "${H_REF[${dst}]}"

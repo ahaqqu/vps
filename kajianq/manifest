@@ -1,36 +1,106 @@
-# kajianq/manifest — the host artifacts the root applier installs for KajianQ.
+# kajianq/manifest — the manifest-format reference and KajianQ's host artifacts.
 #
-# One directive per line, `|`-separated, no spaces inside a field; blank lines
-# and lines starting with `#` are ignored. Read by bin/apply and bin/plan — no
-# other file decides what gets installed.
+# This is the canonical description of the manifest grammar: every other
+# `*/manifest` cites this file, and README.md links to it. One directive per
+# line, `|`-separated, no spaces inside a field; blank lines and lines starting
+# with `#` are ignored. Read by bin/apply and bin/plan — no other file decides
+# what gets installed.
 #
 # Directives
 #   project|<name>        first line; must equal this directory's name
-#   env|<abs path>        root-only env file the render placeholders read
+#   env|<abs path>        root-only env file the applier checks (0600, root:root)
+#                         and sources for render values; repeatable. A project
+#                         with no `requires` may still declare env files so
+#                         their ownership/mode is gated on every pass.
 #   env_example|<rel>     placeholder env file bin/plan renders with
-#   requires|<VARS>       variables env must define and that the renderer
-#                         substitutes as __VARS__; a missing or multi-line one
-#                         refuses the whole apply
+#   requires|<VARS>       variables env must define; a missing, multi-line or
+#                         CHANGE_ME value refuses the whole apply. The renderer
+#                         substitutes them as __VARS__ when a row renders a
+#                         placeholder; a project with no rendered placeholder
+#                         may still require an operator-owned value (rumaq's
+#                         ingest URL)
 #   artifact|<kind>|<source>|<destination>|<owner>|<group>|<mode>|<validator>
+#   dir|<path>|<owner>|<group>|<mode>
+#                         ensure a directory and its metadata; never removed by
+#                         the applied-set diff (it may hold state)
+#   retire|<abs path>|<sha256>
+#                         delete one file this applier did not install (a
+#                         legacy artifact of a project's old installer) only
+#                         while its bytes still hash to <sha256>. The path must
+#                         be one file directly under /etc/sudoers.d whose
+#                         basename carries the project's name (host/ and ops/
+#                         exempt, as for artifacts). The hash is the
+#                         authorization: a mismatch refuses the whole apply
+#                         before anything is written, a match is journaled with
+#                         its bytes and deleted, a missing file is a no-op, and
+#                         the row stays as a standing guard. Every sudoers
+#                         change is re-checked with `visudo -cf` on the root
+#                         sudoers file afterwards
+#   deploy_exec|<abs path>
+#                         an executable the project's own deploy ships; the only
+#                         extra path systemd-analyze may report "not executable"
 #   enable|<unit>         systemctl enable after a successful install
 #   enable_now|<unit>     systemctl enable --now after a successful install
 #   reset_failed|<unit>   systemctl reset-failed when this unit's file changed
 #
-# Kinds:  config (verbatim) | render (placeholders) | link (symlink to <source>)
-#         | sudoers (visudo -cf before install)
-# Validators: nginx | systemd | logrotate | sudoers | shell | postgres | journald
-# A file row must name the validator its destination requires (the applier
-# derives it: /etc/nginx -> nginx, /etc/systemd/system -> systemd,
-# /etc/logrotate.d -> logrotate, /etc/sudoers.d -> sudoers, /usr/local/sbin ->
-# shell, /etc/postgresql -> postgres, journald.conf.d -> journald). `none` is
-# only valid on a link row, which installs no bytes to validate.
+# Kinds
+#   config        verbatim file; rewritten when its bytes change
+#   render        file whose __PLACEHOLDERS__ come from the project's env
+#   link          symlink to <source> (absolute); mode is `-`, validator none
+#   once          installed only when the destination is absent; never rewritten
+#                 or removed, because a later writer owns it
+#   once-render   `once` whose placeholders render on the first install
+#   sudoers       verbatim file gated by `visudo -cf` before install
+#
+# Validators
+#   nginx | systemd | logrotate | sudoers | shell | postgres | journald |
+#   deploy
+# A file row must name the validator its destination requires; the applier
+# derives it and refuses a mismatch:
+#   /etc/nginx -> nginx            /etc/systemd/system -> systemd
+#   /etc/systemd/journald.conf.d -> journald
+#   /etc/logrotate.d -> logrotate  /etc/sudoers.d -> sudoers
+#   /etc/postgresql -> postgres    /etc/vps/deploy -> deploy
+#   /usr/local/sbin -> shell
+# `none` is only valid on a link row, which installs no bytes to validate.
+#
+# An env file is operator-owned bytes, not an artifact: an artifact row may not
+# target `/etc/*/env` or `/etc/*/*.env`; declare it with `env|` instead. The
+# applier never installs an env file, and an artifact row would let a manifest
+# overwrite the root-only file it sources.
+#
+# The `deploy` validator is the shared grammar in
+# `vps/lib/vps-deploy-config.sh` (also installed for `vps-deploy`): app, kind,
+# service_user, target_dir, staging_dir, artifact, upload_user, units,
+# health_url or health_unit, health_host, health_retries, preserve, publish,
+# target_owner, target_group, target_mode, max_bytes, max_unpacked_bytes. The
+# installed file is `/etc/vps/deploy/<app>.conf`, root:root 0600.
+#
+# Namespaces
+# A file destination's basename must carry the project name; only `host/` and
+# `ops/` may write a shared basename. A `dir` row is stricter: it must fall
+# inside the project's explicit directory namespace, and `host/` and `ops/` are
+# not exempt —
+#   kajianq   /srv/kajianq /etc/kajianq /var/lib/kajianq
+#   homepage  /srv/homepage
+#   gunbatte  /srv/gunbatte /srv/gunbatte.vps-staging /home/kajianq-deploy/gunbatte
+#   rumaq     /srv/rumaq-scraper /srv/rumaq-scraper.vps-staging
+#             /etc/rumaq-scraper /var/lib/rumaq-scraper
+#   vps       /etc/vps/deploy /srv/vps-incoming /srv/vps-staging
+#   ops       /srv/vps-ops
+#   host      (none — a shared directory needs an owning project)
+# No namespace contains `/etc` itself, `/usr`, `/boot`, `/root` or the
+# applier's state, so a typo cannot chmod a host tree; `..` is refused by the
+# absolute-path check before the namespace is consulted. A symlink in any
+# existing component of a declared directory refuses the transaction instead of
+# chmod/chowning through it.
 # Mode: the form `stat -c %a` prints (644, not 0644); a link's is `-`.
 #
-# The destinations, ownership and modes are the host's current truth, migrated
-# unchanged from KajianQ's provision/vps/apply.sh. Changing any of them is a
-# host change: it needs the owner's review (CODEOWNERS), because a destination
-# outside this project's name is how one project would reach another project's
-# files.
+# The destinations, ownership and modes below are the host's current truth,
+# migrated unchanged from KajianQ's provision/vps/apply.sh. Changing any of
+# them is a host change: it needs the owner's review (CODEOWNERS), because a
+# destination outside this project's namespace is how one project would reach
+# another project's files.
 
 project|kajianq
 env|/etc/kajianq/proxy.env

@@ -1,0 +1,21 @@
+# ops/manifest — the shared, non-web-served operational surface.
+#
+# `/srv/vps-ops` is one directory every app's deploy reads from. The canonical
+# doctor.sh is installed here; homepage's deploy still publishes its own copy
+# into the same path until the phase-3 cutover, so the directory keeps the
+# group-writable 2775 posture and the file is owned by the publishing identity.
+# Installing root:root 0755 now would make homepage's rsync fail after the site
+# content is already live. docs/DEPLOY.md § `/srv/vps-ops` carries the exact
+# cutover order; the flip to root:root is a separate phase-3 pull request.
+#
+# `ops/` has its own directory namespace (`/srv/vps-ops`) rather than the
+# basename exemption `host/` used to have; CODEOWNERS routes it to the host
+# owner.
+#
+# The file is not executed as root: every deploy identity runs it to sweep the
+# shared machinery. Never put a secret in doctor.sh.
+
+project|ops
+
+dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775
+artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell

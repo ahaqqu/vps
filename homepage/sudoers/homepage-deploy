@@ -1,0 +1,27 @@
+# homepage/sudoers/homepage-deploy — the homepage deploy identity's entire
+# privileged surface, installed by the applier at
+# /etc/sudoers.d/homepage-deploy (root:root 0440) after `visudo -cf` accepts it.
+#
+# The identity is `homepage-deploy`, created by bin/bootstrap for the homepage
+# repository only (docs/ACCESS.md maps the repository key to it). Its one
+# privileged operation is to run the root-installed vps-deploy helper for THIS
+# app. The legacy content rsync still runs as `kajianq-deploy` against the
+# group-writable /srv/homepage until the homepage deploy switches to the
+# helper; this grant does not cover that account.
+#
+# The two read-only diagnostics ride the same NOPASSWD rules because every
+# app's deploy ends with the shared doctor gate, which runs `nginx -t` and
+# `certbot certificates`: without the grant the sweep can only warn that the
+# shared machinery is unverifiable. Neither writes state.
+#
+# Exact commands, absolute paths, no wildcards: a wildcard argument in sudoers
+# is the classic privilege-escalation footgun. What this grant does NOT give
+# the identity: a root shell, daemon-reload, unit-file edits, any other app's
+# helper invocation, any write under /etc, or a read of /etc/homepage/proxy.env.
+
+Defaults:homepage-deploy !requiretty
+
+homepage-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy homepage, \
+                                     /usr/local/sbin/vps-deploy homepage --rollback, \
+                                     /usr/sbin/nginx -t, \
+                                     /usr/bin/certbot certificates

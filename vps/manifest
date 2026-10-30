@@ -1,9 +1,11 @@
-# vps/manifest — the applier's own installed files.
+# vps/manifest — the applier's own installed files and the deploy contract's
+# shared surface.
 #
-# These are ordinary manifest rows on purpose: the wrapper, the unit and the
-# timer are executed by root, so a pull request that edits any of them must be
-# applied by the applier like every other artifact. Installing them only once
-# from bin/bootstrap would leave later edits reviewed but never deployed.
+# These are ordinary manifest rows on purpose: the wrapper, the deploy helper,
+# the unit and the timer are executed by root, so a pull request that edits any
+# of them must be applied by the applier like every other artifact. Installing
+# them only once from bin/bootstrap would leave later edits reviewed but never
+# deployed.
 #
 # `enable_now` keeps the timer armed: a pass over a box whose timer was stopped
 # or disabled re-arms it. The first bootstrap still starts the first apply
@@ -12,7 +14,21 @@
 project|vps
 
 artifact|config|bin/vps-apply|/usr/local/sbin/vps-apply|root|root|755|shell
+# The deploy-config grammar, installed where the helper resolves it from
+# /usr/local/sbin/../lib. The applier sources the repository copy.
+artifact|config|lib/vps-deploy-config.sh|/usr/local/lib/vps-deploy-config.sh|root|root|644|shell
+artifact|config|bin/vps-deploy|/usr/local/sbin/vps-deploy|root|root|755|shell
 artifact|config|systemd/vps-apply.service|/etc/systemd/system/vps-apply.service|root|root|644|systemd
 artifact|config|systemd/vps-apply.timer|/etc/systemd/system/vps-apply.timer|root|root|644|systemd
+
+# The deploy contract's fixed locations. The per-app configs are installed by
+# the apps themselves (/etc/vps/deploy/<app>.conf); these are the shared
+# directories the helper needs. /srv/vps-incoming is the only place the deploy
+# identity may upload an artifact; /srv/vps-staging is where the helper unpacks
+# and verifies a /srv target's artifact. Each app's config names a staging
+# directory with the same parent as its target, so the swap is a rename.
+dir|/etc/vps/deploy|root|root|755
+dir|/srv/vps-incoming|root|vps-upload|2775
+dir|/srv/vps-staging|root|root|700
 
 enable_now|vps-apply.timer

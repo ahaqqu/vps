@@ -25,7 +25,10 @@ docker run --rm -v "${REPO}:/m:ro" debian:12 sh -c '
     apt-get update -qq >/dev/null
     apt-get install -y -qq sudo logrotate >/dev/null
 
-    visudo -cf /m/kajianq/sudoers/kajianq-deploy
+    for grant in /m/*/sudoers/*; do
+        [ -f "$grant" ] || continue
+        visudo -cf "$grant"
+    done
     printf "not_a_rule\n" >/tmp/bad-sudoers
     if visudo -cf /tmp/bad-sudoers >/dev/null 2>&1; then
         echo "config-container: sudoers negative control passed — gate is vacuous" >&2
@@ -38,7 +41,7 @@ docker run --rm -v "${REPO}:/m:ro" debian:12 sh -c '
     # that account for the same reason the box has it.
     useradd -r -U -M -s /usr/sbin/nologin postgres 2>/dev/null || true
     mkdir -p /tmp/conf
-    cp /m/kajianq/logrotate/* /tmp/conf/
+    cp /m/kajianq/logrotate/* /m/host/logrotate/* /tmp/conf/
     chown root:root /tmp/conf/*
     for conf in /tmp/conf/*; do
         if ! out="$(logrotate --debug "$conf" 2>&1)"; then

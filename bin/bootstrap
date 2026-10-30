@@ -2,7 +2,7 @@
 # bin/bootstrap — the one-time sudo step that installs the applier and its timer.
 #
 # Run it once, as root, from the canonical checkout after the deploy key, the
-# pinned host key and the root-only env files are in place. It does five things
+# pinned host key and the root-only env files are in place. It does six things
 # and then gets out of the way:
 #
 #   1. verifies the checkout is the protected branch, clean, root-owned and
@@ -11,12 +11,14 @@
 #      answers with protection, or `accepted-unprotected` only when
 #      --accept-unprotected is passed and the printed risk is accepted. Without
 #      either, it refuses to arm the timer;
-#   3. installs /usr/local/sbin/vps-apply and the applier unit, then runs the
+#   3. creates the per-app deploy identities (vps/identities) and the shared
+#      upload group before any manifest row needs them;
+#   4. installs /usr/local/sbin/vps-apply and the applier unit, then runs the
 #      FIRST apply through systemd — so the first write proves the unit works,
 #      not only the script. That apply also installs/arms the timer (the vps
 #      manifest owns it);
-#   4. verifies the result (unit result, applied state, nginx config);
-#   5. confirms the timer is armed, which is what removes every future sudo.
+#   5. verifies the result (unit result, applied state, nginx config);
+#   6. confirms the timer is armed, which is what removes every future sudo.
 #
 # The timer is enabled by the vps manifest on a successful apply, so a box whose
 # first config failed does not get an automated retry loop over a broken
@@ -41,7 +43,7 @@ ACCEPT_UNPROTECTED=0
 . "${SCRIPT_DIR}/lib.sh"
 
 usage() {
-    sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -161,6 +163,61 @@ EOF
         ;;
 esac
 
+# --- deploy identities -------------------------------------------------------
+# One login account per app repository, so a repository key can run only its
+# own app's helper. The manifest rows install the sudoers grants; the accounts
+# and their .ssh/authorized_keys are host state a file cannot express, and the
+# first apply needs the upload group before it creates /srv/vps-incoming.
+IDENTITY_FILE="${REPO}/vps/identities"
+UPLOAD_GROUP="vps-upload"
+
+ensure_deploy_identities() {
+    local line name group home shell app upload
+    [ -f "${IDENTITY_FILE}" ] || die "${IDENTITY_FILE} is missing; the bootstrap cannot create the deploy identities"
+    if [ "${FIXTURE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
+        while IFS='|' read -r name group home shell app upload; do
+            case "${name}" in '' | '#'*) continue ;; esac
+            log "would ensure deploy identity ${name} (app ${app}, home ${home}, upload group ${upload})"
+        done <"${IDENTITY_FILE}"
+        return 0
+    fi
+    getent group "${UPLOAD_GROUP}" >/dev/null 2>&1 ||
+        groupadd --system "${UPLOAD_GROUP}" ||
+        die "cannot create the ${UPLOAD_GROUP} group"
+    while IFS='|' read -r name group home shell app upload; do
+        case "${name}" in
+            '' | '#'*) continue ;;
+        esac
+        valid_name "${name}" || die "${IDENTITY_FILE}: invalid identity name ${name}"
+        valid_name "${group}" || die "${IDENTITY_FILE}: invalid group ${group}"
+        valid_name "${app}" || die "${IDENTITY_FILE}: invalid app ${app}"
+        valid_absolute_path "${home}" || die "${IDENTITY_FILE}: home must be absolute: ${home}"
+        valid_absolute_path "${shell}" || die "${IDENTITY_FILE}: shell must be absolute: ${shell}"
+        [ "${upload}" = "${UPLOAD_GROUP}" ] ||
+            die "${IDENTITY_FILE}: ${name} names upload group ${upload}, not ${UPLOAD_GROUP}"
+        if ! id -u "${name}" >/dev/null 2>&1; then
+            useradd --create-home --home-dir "${home}" --shell "${shell}" \
+                --user-group --comment "${app} deploy identity (vps)" "${name}" ||
+                die "cannot create the ${name} deploy identity"
+        fi
+        usermod -aG "${UPLOAD_GROUP}" "${name}" ||
+            die "cannot add ${name} to ${UPLOAD_GROUP}"
+        install -d -o "${name}" -g "${group}" -m 0700 "${home}/.ssh" ||
+            die "cannot create ${home}/.ssh"
+        [ -f "${home}/.ssh/authorized_keys" ] ||
+            install -o "${name}" -g "${group}" -m 0600 /dev/null "${home}/.ssh/authorized_keys" ||
+            die "cannot create ${home}/.ssh/authorized_keys"
+        log "deploy identity ${name}: app ${app}, authorized_keys ${home}/.ssh/authorized_keys"
+    done <"${IDENTITY_FILE}"
+    # The applier unit hides /home except for the one tree it manages there:
+    # gunbatte's service-owned app directory. It must exist before systemd
+    # binds ReadWritePaths.
+    install -d -o kajianq-deploy -g kajianq-deploy -m 0755 /home/kajianq-deploy/gunbatte ||
+        die "cannot create gunbatte's app tree"
+}
+
+ensure_deploy_identities
+
 step install -d -m 0755 "${STATE_DIR}"
 if [ "${FIXTURE}" -eq 1 ]; then
     step install -d -m 0755 "${TARGET_ROOT}/usr/local/sbin" "${TARGET_ROOT}/etc/systemd/system"
@@ -224,8 +281,9 @@ vps: rollback drill (run it once now, then again after a real change):
   /usr/local/sbin/vps-apply
   systemctl start vps-apply.timer
 
-vps: what was NOT installed: the service account, /srv trees and the sudoers
-vps: grant come from the project's own provisioning (KajianQ's provision/vps/)
-vps: until the phase-2 switchover. The applier owns the files its manifests
-vps: declare and nothing else.
+vps: what was NOT installed: the project service accounts, the deploy keys in
+vps: each identity's authorized_keys, and the root-only env files. Append each
+vps: repository's deploy public key to its own identity's authorized_keys
+vps: (docs/ACCESS.md maps repository -> identity -> path); the applier owns the
+vps: files its manifests declare and nothing else.
 EOF
