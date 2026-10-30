@@ -35,12 +35,12 @@ step between an approved change and the live host, and there is no second writer
 | `gunbatte/` | GUNBATTE ROYALE: unit, nginx site (install-once), add-only reconcile helper, sudoers, deploy contract |
 | `rumaq/` | RumaQ scraper: four units/timer, ingest-url helper, sudoers, deploy contract, env templates |
 | `ops/` | The shared operational surface: canonical `doctor.sh` installed at `/srv/vps-ops/doctor.sh` |
-| `host/` | Configuration shared by more than one project (still empty) |
+| `host/` | Configuration shared by more than one project: the box-level nginx log rotation |
 | `bin/apply` | The applier: guard → render → validate → plan → install (transaction) or `--dry-run` / `--check` / `--rollback` / `--status` |
 | `bin/bootstrap` | The one-time sudo step that installs the applier and arms the timer |
 | `bin/plan` | Renders a checkout with example values and prints a plan/diff — what CI posts on a pull request |
 | `bin/check-secrets` | Fails when a secret-shaped file or value is committed |
-| `vps/` | The applier's own wrapper/unit/timer, plus the `vps-deploy` helper and the deploy contract's shared directories |
+| `vps/` | The applier's own wrapper/unit/timer, the `vps-deploy` helper and its shared config grammar, the deploy identities, and the deploy contract's shared directories |
 | `docs/` | `ACCESS.md` (identities), `RESOURCES.md` (inventory with owners), `DEPLOY.md` (the one deploy contract) |
 | `tests/` | The fixture-driven applier suite, the `vps-deploy` tests, the docs-consistency and secret gates, and the container gates for `nginx -t`, sudoers and logrotate |
 | `runbook/BOOTSTRAP.md` | The owner's one-time runbook, including the rollback drill |
@@ -50,19 +50,14 @@ Each project's `manifest` is its entire contract: which file goes where, with
 which owner/group/mode, how placeholders render, and which validator gates it.
 The applier reads no other list, so the set a reviewer sees is the set installed.
 
-### Manifest classes
+### Manifest rows
 
-| Row | Meaning |
-| --- | --- |
-| `artifact|config` | Verbatim file; rewritten when its bytes change |
-| `artifact|render` | File whose `__PLACEHOLDERS__` come from the project's root-only env |
-| `artifact|once` / `once-render` | Installed only when absent; never rewritten or removed, because a later writer (certbot, the operator) owns it |
-| `artifact|link` | Symlink into a project's own file (e.g. `sites-enabled/`) |
-| `artifact|sudoers` | Verbatim file gated by `visudo -cf` before install |
-| `dir` | Directory ensured with owner/group/mode; never removed, because it may hold state |
-| `deploy_exec` | An executable a project's own deploy ships (not the applier); the only extra path `systemd-analyze` may report "not executable" |
-| `enable` / `enable_now` | systemd enable after a successful install |
-
+Each project's `manifest` is its entire contract: which file goes where, with
+which owner/group/mode, how placeholders render, and which validator gates it.
+The canonical field-by-field reference — every directive, kind, validator and
+the directory namespace each project may write — is
+[`kajianq/manifest`](kajianq/manifest). `bin/plan` prints the same rows the
+applier reads, so a reviewer sees the set that will be installed.
 
 ## How a change reaches the box
 
@@ -135,12 +130,17 @@ with its journal and previous state, an `applied` record naming the commit, and
 ## The deploy path — `vps-deploy <app>`
 
 Host files are the applier's business; an app's own tree is `vps-deploy`'s.
-The helper is installed by the applier as `/usr/local/sbin/vps-deploy` and the
-deploy identity may run only `vps-deploy <app>` (plus `--rollback`) through a
-per-app sudoers fragment. It reads a root-only `/etc/vps/deploy/<app>.conf`,
+The helper is installed by the applier as `/usr/local/sbin/vps-deploy` and
+each app repository has its **own** deploy identity (`homepage-deploy`,
+`gunbatte-deploy`, `rumaq-deploy`; `kajianq-deploy` stays frozen for phase 3).
+An identity may run only its own `vps-deploy <app>` (plus `--rollback`), and
+the two read-only doctor diagnostics, through its own sudoers fragment. The
+repository-to-identity/key mapping is in `docs/ACCESS.md`. It reads a root-only `/etc/vps/deploy/<app>.conf`,
 verifies the uploaded artifact (ownership, mode, size, no traversal/symlinks),
-unpacks to a same-filesystem staging tree, swaps the target, preserves declared
-state paths, restarts the app's units, runs the health check, and on failure
+creates a fresh root-owned staging tree on the target's filesystem after
+checking the tar table's unpacked total and the free space, swaps the target,
+preserves declared state paths, restarts the app's units, starts the declared
+health unit or checks the health URL (never a shell command), and on failure
 swaps back and restarts. `--rollback` restores the previous tree.
 
 The full contract, per-app values and the shared Bun/Chromium/Postgres rules are
@@ -154,6 +154,16 @@ Merge rights to this repository equal control of the box's web tier: the applier
 runs as root and installs whatever the protected branch says, including the
 sudoers grant and the units. Review is the load-bearing control; validation and
 rollback bound accidents, not a malicious merge.
+
+What is enforced versus review-enforced is stated precisely in
+`docs/ACCESS.md` and `docs/DEPLOY.md`. Enforced: one identity per app, each
+sudoers fragment naming one account and one `vps-deploy <app>`; a root-only
+config; an artifact owned by the contract's `upload_user`; the path denylist;
+the root-created staging tree. Review-enforced: which file a manifest row
+targets, the owner/mode it declares, and the tree ownership a legacy deploy
+still relies on (homepage's group-writable target until phase 3). The helper is
+the only *privileged* writer of an app tree, not a write barrier against the
+service identity that owns its own state directory.
 
 - `CODEOWNERS` routes each directory to its reviewer (KajianQ's configuration
   to the KajianQ maintainer, shared files and the applier to the host owner).

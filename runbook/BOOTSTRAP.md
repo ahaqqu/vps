@@ -4,10 +4,12 @@ Follow this literally, as root, on the box. It is the only time you need `sudo`
 for configuration: after step 6 the timer owns the files this repository
 declares, and a merged pull request is the deploy.
 
-Time: about 25 minutes. What it does **not** do: create service accounts, touch
-`/srv`, fill secrets, issue certificates, or switch the project deploy scripts.
-Those are the owner's separate steps, listed in § 0b and `docs/DEPLOY.md`
-§ Deferred.
+Time: about 25 minutes. What it does **not** do: create the project service
+accounts, fill secrets, append the repository deploy keys, issue certificates,
+or switch the project deploy scripts. It **does** create the four per-app deploy
+identities from `vps/identities` and their `authorized_keys` files; the public
+key lines are the owner's separate step in § 3c. Everything else is listed in
+§ 3b and `docs/DEPLOY.md` § Deferred.
 
 ## 0. Prerequisites (check before starting)
 
@@ -107,12 +109,16 @@ id -u rumaq-scraper >/dev/null 2>&1 ||
   sudo useradd --system --home-dir /var/lib/rumaq-scraper \
     --shell /usr/sbin/nologin rumaq-scraper
 
-# 2. root-only env files, filled in from the repository templates
+# 2. root-only env files. CREATE ONLY WHEN ABSENT: /etc/rumaq-scraper/env on
+#    the live box already holds the production keys and RUMAQ_PUBLISH, and the
+#    nightly timer is live. Overwriting it would break production.
 sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-scraper
-sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
-sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
-sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
-sudo install -o root -g root -m 0600 rumaq/env/render.env.example    /etc/rumaq-scraper/render.env
+[ -f /etc/homepage/proxy.env ]  || sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
+[ -f /etc/gunbatte/proxy.env ]  || sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
+[ -f /etc/rumaq-scraper/env ]   || sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
+[ -f /etc/rumaq-scraper/render.env ] || sudo install -o root -g root -m 0600 rumaq/env/render.env.example /etc/rumaq-scraper/render.env
+# Fill only the placeholders in files the step above created; leave every
+# existing value (especially RUMAQ_PUBLISH=true) alone.
 sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
          /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
 # Every file is 0600 root:root; the applier refuses a group/other-readable
@@ -124,12 +130,37 @@ sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled
 sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
 ```
 
-Do **not** enable `rumaq-scraper.timer` yet; make sure it is off if the old
-RumaQ apply had armed it. The timer being disabled is the go-live switch
-(`docs/DEPLOY.md` § Deferred); enabling it spends Gemini quota on every run.
+Do **not** disable or enable `rumaq-scraper.timer`. It is live production: it
+is enabled and active today, it spends Gemini quota every night, and the apply
+must preserve that. Record its next elapse before the first apply so § 6 can
+prove nothing moved:
 
 ```sh
-sudo systemctl disable --now rumaq-scraper.timer
+systemctl is-enabled rumaq-scraper.timer     # expected: enabled
+systemctl is-active rumaq-scraper.timer      # expected: active
+systemctl list-timers rumaq-scraper.timer --no-pager   # record NEXT
+```
+
+## 3c. Append each repository's deploy public key
+
+After `bin/bootstrap` has created the identities and their
+`authorized_keys` files, append each repository's **public** key line to the
+matching account. This is the only step that makes a repository key map to its
+identity; the mapping and the private-key path per repository are in
+`docs/ACCESS.md`.
+
+```sh
+# as ahaqqu, with each repository's existing public key on the workstation
+# homepage  -> /home/homepage-deploy/.ssh/authorized_keys
+# gunbatte  -> /home/gunbatte-deploy/.ssh/authorized_keys
+# RumaQ     -> /home/rumaq-deploy/.ssh/authorized_keys
+# KajianQ   -> /home/kajianq-deploy/.ssh/authorized_keys   (frozen phase-2 account)
+sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < homepage.pub
+sudo -u gunbatte-deploy tee -a /home/gunbatte-deploy/.ssh/authorized_keys < gunbatte.pub
+sudo -u rumaq-deploy    tee -a /home/rumaq-deploy/.ssh/authorized_keys    < rumaq.pub
+# Never put two repositories' keys in one identity: that is the shared-account
+# bug A1 closed. Check with:
+sudo grep -c . /home/*-deploy/.ssh/authorized_keys
 ```
 
 ## 4. Confirm the root-only env files
@@ -141,6 +172,7 @@ sudo stat -c '%U:%G %a %n' \
 # expect: root:root 600 for every line
 sudo grep -c '^KAJIANQ_' /etc/kajianq/proxy.env   # expect 4
 id rumaq-scraper                                  # the service account exists
+id homepage-deploy gunbatte-deploy rumaq-deploy   # bootstrap created them
 ```
 
 `/etc/kajianq/proxy.env` must define `KAJIANQ_DOMAIN`, `KAJIANQ_TLS_CERT`,
@@ -169,51 +201,127 @@ result. The vps manifest's `enable_now` row enables the timer on that first
 apply, and bootstrap confirms it. The timer is never armed before the first
 apply succeeds.
 
-On a box that already runs KajianQ's `provision/vps/apply.sh` files, expect
-`vps: no changes to apply` and `last_pass` — the migration is byte-identical on
-purpose, so nothing is rewritten and no mtime the deploy reads changes.
+On a box that already runs KajianQ's `provision/vps/apply.sh` files, the
+KajianQ rows are byte-identical and stay untouched, but this **is not a no-op
+pass**: the phase-2 set creates the homepage/gunbatte/rumaq sites, units,
+grants, deploy contracts, the shared doctor, the log rotation and the shared
+`vps/` directories it did not own before. Expect `vps: applied <commit>` and a
+transaction, not `vps: no changes to apply`. The **second** `vps-apply` is the
+no-op pass (`last_pass`) that proves convergence; run it before accepting § 6.
 
 ## 6. Verify
 
 ```sh
 systemctl status vps-apply.timer --no-pager          # active (waiting)
 systemctl list-timers vps-apply.timer --no-pager
-sudo /usr/local/sbin/vps-apply --status              # either applied <commit> or last_pass
+sudo /usr/local/sbin/vps-apply --status              # applied <commit>
+sudo /usr/local/sbin/vps-apply                       # second pass: last_pass, no changes
 systemctl is-enabled kajianq-api.service kajianq-cron.timer kajianq-backup.timer
 systemctl is-enabled gunbatte.service rumaq-scraper-agent.service
-systemctl is-enabled rumaq-scraper.timer             # expected: disabled (go-live switch)
+systemctl is-enabled rumaq-scraper.timer             # expected: enabled
+systemctl is-active rumaq-scraper.timer              # expected: active (waiting)
+systemctl list-timers rumaq-scraper.timer --no-pager # NEXT unchanged from § 3b
 sudo nginx -t
 bash /srv/vps-ops/doctor.sh
 sudo journalctl -u vps-apply.service -n 40 --no-pager
 sudo journalctl -t vps-deploy -n 20 --no-pager
 ```
 
+### 6a. Pre-cutover byte check (homepage and gunbatte)
+
+The phase-2 templates are reconstructed for gunbatte and migrated for homepage.
+The first apply rewrites `gunbatte.service` (it is `config`, not `once`), so
+compare the live bytes with the rendered candidate **before** treating the
+restart as expected. The live hashes observed during preparation are:
+
+| File | Live SHA-256 |
+| --- | --- |
+| `/etc/systemd/system/gunbatte.service` | `7661bf5fbd7d4e8586005ff9c680b3503cb007d766f3c2c7f4b454d94b9130c0` |
+| `/etc/nginx/sites-available/gunbatte.conf` | `41f4b7e831316d8a4de719a2dba8728ada9f3d788d0259fa9d26a1d12d1cce62` |
+| `/etc/nginx/sites-available/homepage.conf` | `9e908ff34f83d090810847bf84fb9255dbaf03b013be6a53f438a0384a12ac23` |
+
+```sh
+sha256sum /etc/systemd/system/gunbatte.service \
+          /etc/nginx/sites-available/gunbatte.conf \
+          /etc/nginx/sites-available/homepage.conf
+# Render the candidate with the real env (bin/apply --dry-run prints the plan;
+# `bin/plan --root / --repo /var/lib/vps/repo` prints the rendered diff):
+sudo /var/lib/vps/repo/bin/apply --dry-run | grep -E 'modify|create'
+sudo systemctl cat gunbatte.service --no-pager > /tmp/gunbatte.live
+sudo diff -u /tmp/gunbatte.live <(rendered template) || true
+```
+
+If a hash or the rendered diff does **not** match the live file, stop and
+report the diff before the first apply. A mismatch is not assumed benign: the
+reconstruction may have dropped a live directive (the service has been running
+since before this repository owned its unit).
+
+Once the diff is understood and accepted, prove the new unit deliberately
+rather than discovering it on the next timer tick:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart gunbatte.service
+systemctl is-active gunbatte.service
+journalctl -u gunbatte.service -n 40 --no-pager
+curl -fsS http://127.0.0.1:8321/ladder >/dev/null && echo gunbatte-healthy
+```
+
+The same check applies to both site links. The site file is `once`, so the
+applier will not rewrite it; but the `sites-enabled` entry must be the symlink
+the manifest declares. gunbatte's live entry is a root-owned **regular file**
+(size 6104), because certbot rewrote it in place. A `link` row refuses to
+replace a regular file and the first apply would abort. Check both:
+
+```sh
+ls -l /etc/nginx/sites-enabled/homepage.conf /etc/nginx/sites-enabled/gunbatte.conf
+# expected: -> /etc/nginx/sites-available/<name>.conf
+sudo cmp /etc/nginx/sites-available/gunbatte.conf /etc/nginx/sites-enabled/gunbatte.conf
+```
+
+If an entry is a regular file and `cmp` says the two files are identical, remove
+the enabled copy and let the applier create the link:
+
+```sh
+sudo mv /etc/nginx/sites-enabled/gunbatte.conf /root/gunbatte.conf.phase2-backup
+```
+
+If they differ, reconcile first: copy the reviewed live file into
+`sites-available` (the `once` row then matches live TLS), run `sudo nginx -t`,
+and only then remove the enabled copy and apply. Never let the applier create a
+link to an `sites-available` file that does not carry the live TLS blocks.
+
 Accept the bootstrap only when:
 
 - `vps-apply.timer` is active and `vps-apply.service`'s last run is `successful`;
-- the applied commit (or `last_pass`) matches `git -C /var/lib/vps/repo rev-parse HEAD`;
+- the applied commit matches `git -C /var/lib/vps/repo rev-parse HEAD`, and the
+  second pass reports `last_pass` with no changes;
 - `nginx -t` is green and the API answers its health check;
-- `/srv/vps-ops/doctor.sh`, `/usr/local/sbin/vps-deploy`,
-  `/usr/local/sbin/gunbatte-nginx-reconcile` and
-  `/usr/local/sbin/rumaq-scraper-ingest-url` exist and are root-owned;
+- `/usr/local/sbin/vps-deploy` and its
+  `/usr/local/lib/vps-deploy-config.sh` grammar exist and are root-owned;
+- `/srv/vps-ops/doctor.sh` exists and runs (phase 2: `kajianq-deploy`-owned in
+  the 2775 directory; the phase-3 cutover flips both to root:root — see
+  `docs/DEPLOY.md` § `/srv/vps-ops`);
 - `/etc/vps/deploy/{homepage,gunbatte,rumaq}.conf` are root:root 0600;
+- `/etc/sudoers.d/{homepage,gunbatte,rumaq}-deploy` each name only their own
+  identity and app (the per-app grants), and `kajianq-deploy` gained no
+  `vps-deploy` line;
+- the rumaq timer is still `enabled` + `active (waiting)` and its next elapse is
+  unchanged;
 - the applier's journal contains no `ERROR`.
 
 ## 7. Rollback drill
 
-The applier is only proven when it has restored real bytes. A box that was
-already provisioned gets a no-op first pass, so there is nothing to roll back
-yet: `--rollback` will refuse with "no applied transaction to roll back". That
-refusal is the first half of the drill; run the second half on the first real
-configuration change.
-
-**Now — prove the guard:**
+The applier is only proven when it has restored real bytes. Do **not** roll
+back the phase-2 first apply: it installed the applier and the timer that the
+rollback would remove beneath you. Prove the state now, then run the drill on
+the first **subsequent** merged change (for example a logrotate stanza edit):
 
 ```sh
-sudo /usr/local/sbin/vps-apply --rollback      # expected: no applied transaction to roll back
+sudo /usr/local/sbin/vps-apply --status   # names the phase-2 transaction
 ```
 
-**On the first real change after bootstrap** (any merged change to `kajianq/`):
+**On the first change after bootstrap** (any merged change to this repository):
 
 ```sh
 sudo systemctl stop vps-apply.timer
@@ -242,11 +350,16 @@ switched:
   fail closed until the project repos adopt the contract (`docs/DEPLOY.md`
   § Deferred). Coordinate the switch; do not widen the grant to make an old
   deploy pass.
-- Service accounts (`rumaq-scraper`, created in § 0b), `/srv` trees, the deploy
-  identity's key and the one-time `restic init` (KajianQ's setup path);
+- The project service account `rumaq-scraper`, `/srv` trees, the repository
+  deploy private keys and their `authorized_keys` lines (the accounts exist
+  after bootstrap; only the owner can paste a public key), and the one-time
+  `restic init` (KajianQ's setup path);
 - application deploys and secrets (`/etc/*/env`, `/etc/vps/deploy.key`);
-- certificates (`certbot --nginx` / `certbot certonly`) and the go-live
-  `systemctl enable --now rumaq-scraper.timer` + `RUMAQ_PUBLISH=true`;
+- certificates (`certbot --nginx` / `certbot certonly`);
+- the `/srv/vps-ops` phase-3 cutover (root-owned dir + doctor), which needs the
+  homepage publish removed first — `docs/DEPLOY.md` § `/srv/vps-ops`;
+- the live RumaQ timer and `RUMAQ_PUBLISH=true`: already on, and the apply must
+  preserve them (never reset from the template);
 - enabling branch protection (step 0) — until then the recorded decision lives
   in `/var/lib/vps/protection` and `vps-apply --status` keeps printing the gap.
 
