@@ -537,6 +537,27 @@ assert_eq "$(grep -c 'systemctl is-active --quiet demo.service' "${FAKE_LOG}")" 
     "the start wait is bounded at ten checks"
 rm -f "${FAKE_DIR}/systemctl-no-activate"
 
+# A kind=oneshot unit is inactive after a successful run, so a start or restart
+# that systemctl accepts is the whole verdict: only a kind=service contract
+# waits for active. The no-activate flag makes the fake behave like a completed
+# oneshot, and the zero is-active calls are the gate itself.
+write_config "$(id -un)" 1048576 oneshot 1048576
+touch "${FAKE_DIR}/systemctl-no-activate"
+rm -f "${FAKE_STATE}/demo.service.active"
+for verb in start restart; do
+    : >"${FAKE_LOG}"
+    run_main demo "${verb}"
+    assert_status 0 "a kind=oneshot ${verb} succeeds when systemctl returns 0"
+    assert_contains "${LAST_OUTPUT}" "${verb}ing demo.service (demo)" \
+        "the oneshot ${verb} logs the action"
+    assert_contains "$(cat "${FAKE_LOG}")" "systemctl ${verb} demo.service" \
+        "the oneshot ${verb} calls systemctl directly"
+    assert_eq "$(grep -c 'systemctl is-active --quiet demo.service' "${FAKE_LOG}")" "0" \
+        "a kind=oneshot ${verb} does not wait for active"
+done
+rm -f "${FAKE_DIR}/systemctl-no-activate"
+write_config
+
 # A contract may declare more than one service; every one is acted on.
 write_config "$(id -un)" 1048576 service 1048576 "demo.service,worker.service"
 rm -f "${FAKE_STATE}/demo.service.active" "${FAKE_STATE}/worker.service.active"
@@ -608,5 +629,47 @@ assert_ne "${LAST_STATUS}" "0" "an app mismatch is refused"
 assert_contains "${LAST_OUTPUT}" "does not match demo.conf" "the app mismatch is named"
 assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "an app mismatch runs no systemctl"
 write_config
+
+# --- 22. the default deploy and --rollback dispatch through main ---------
+# Neither mode has a verb: a dispatch that dropped either arm would exit 0
+# without doing anything. Each is driven through the real CLI with its
+# precondition missing first (so the refusal names the path the dispatch
+# chose), then through a full flow that leaves the side effects behind.
+write_config
+rm -f "${ARTIFACT}"
+rm -rf "${TARGET}.previous" "${TARGET}.failed"
+: >"${FAKE_LOG}"
+run_main demo
+assert_ne "${LAST_STATUS}" "0" "a bare vps-deploy <app> with no artifact fails"
+assert_contains "${LAST_OUTPUT}" "artifact ${ARTIFACT} is missing" \
+    "a bare vps-deploy <app> takes the deploy path"
+assert_state "v8" "a refused bare deploy does not swap the tree"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "a refused bare deploy runs no systemctl"
+
+: >"${FAKE_LOG}"
+run_main demo --rollback
+assert_ne "${LAST_STATUS}" "0" "vps-deploy <app> --rollback with no previous tree fails"
+assert_contains "${LAST_OUTPUT}" "nothing to roll back" \
+    "vps-deploy <app> --rollback takes the rollback path"
+assert_state "v8" "a refused rollback leaves the live tree in place"
+assert_no_file "${TARGET}.failed" "a refused rollback creates no failed slot"
+assert_not_contains "$(cat "${FAKE_LOG}")" "systemctl" "a refused rollback runs no systemctl"
+
+build_artifact v11
+: >"${FAKE_LOG}"
+run_main demo
+assert_status 0 "a bare vps-deploy <app> deploys"
+assert_state "v11" "the bare deploy swapped the new tree into place"
+assert_contains "$(cat "${TARGET}.previous/index.html")" "v8" "the bare deploy kept the previous tree"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" \
+    "the bare deploy restarted the declared unit"
+
+: >"${FAKE_LOG}"
+run_main demo --rollback
+assert_status 0 "a bare vps-deploy <app> --rollback rolls back"
+assert_state "v8" "the rollback restored the previous tree"
+assert_file_exists "${TARGET}.failed/index.html" "the rollback kept the undone tree"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" \
+    "the rollback restarted the declared unit"
 
 finish

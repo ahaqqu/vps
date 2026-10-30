@@ -32,9 +32,11 @@
 #
 # Service verbs are the app deploy identity's day-to-day surface:
 #
-#   start    systemctl start, then wait (bounded) for the unit to be active
+#   start    systemctl start; a kind=service contract then waits (bounded) for
+#            the unit to be active, while a kind=oneshot contract succeeds on
+#            systemctl's exit status (the unit ends inactive after its run)
 #   stop     systemctl stop
-#   restart  systemctl restart, then wait (bounded) for the unit to be active
+#   restart  systemctl restart, with the same kind-dependent wait as start
 #   status   systemctl is-active plus `show -p ActiveState,SubState`; prints
 #            the state and exits 0 when the query succeeded, even when the
 #            unit is inactive
@@ -369,6 +371,22 @@ restart_units() {
 }
 
 # --- service verbs -----------------------------------------------------------
+# SERVICE_VERBS is the one home of the verb set: parsing, validation and
+# dispatch all ask is_service_verb, so a verb added here is accepted by the CLI
+# and routed to do_control without a second list to keep in step.
+SERVICE_VERBS=(start stop restart status)
+
+is_service_verb() {
+    local verb="$1" candidate
+    [ -n "${verb}" ] || return 1
+    for candidate in "${SERVICE_VERBS[@]}"; do
+        if [ "${candidate}" = "${verb}" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # load_control_units <verb> — the units= line of the root-installed contract is
 # the only source of names a service verb may pass to systemctl. The shared
 # grammar accepts timers because a contract may name one for the deploy
@@ -422,33 +440,43 @@ control_status() {
     fi
 }
 
+# wait_control_active <verb> <unit> — after a start or restart, a kind=service
+# contract must report the unit active. A kind=oneshot unit legitimately ends
+# inactive once its process exits successfully, so waiting would report a
+# completed oneshot as a failed start; the exit status of systemctl is the whole
+# verdict there. restart_units applies the same kind gate on the deploy path.
+wait_control_active() {
+    local verb="$1" unit="$2"
+    if [ "${CFG_KIND}" = "service" ]; then
+        wait_unit_active "${unit}" || die "${unit} did not become active after ${verb}"
+    fi
+}
+
 # do_control <verb> — one systemctl invocation per declared unit, with fixed
-# verb and unit arguments and no shell. A failure exits non-zero; a start or
-# restart that systemd accepts but that does not reach active is a failure.
+# verb and unit arguments and no shell. A failed systemctl call exits non-zero,
+# and so does a kind=service start or restart that never reaches active. The
+# final arm is the drift alarm: a verb accepted by SERVICE_VERBS but not
+# implemented here must fail, never fall through as a silent no-op.
 do_control() {
     local verb="$1" unit
+    is_service_verb "${verb}" || die "unknown service verb '${verb}'"
     load_control_units "${verb}"
     for unit in "${CONTROL_UNITS[@]}"; do
         case "${verb}" in
-            start)
-                log "starting ${unit} (${CFG_APP})"
-                systemctl start "${unit}" || die "systemctl start ${unit} failed"
-                wait_unit_active "${unit}" || die "${unit} did not become active after start"
+            start | restart)
+                log "${verb}ing ${unit} (${CFG_APP})"
+                systemctl "${verb}" "${unit}" || die "systemctl ${verb} ${unit} failed"
+                wait_control_active "${verb}" "${unit}"
                 ;;
             stop)
                 log "stopping ${unit} (${CFG_APP})"
                 systemctl stop "${unit}" || die "systemctl stop ${unit} failed"
                 ;;
-            restart)
-                log "restarting ${unit} (${CFG_APP})"
-                systemctl restart "${unit}" || die "systemctl restart ${unit} failed"
-                wait_unit_active "${unit}" || die "${unit} did not become active after restart"
-                ;;
             status)
                 control_status "${unit}"
                 ;;
             *)
-                die "unknown service verb '${verb}'"
+                die "service verb '${verb}' has no defined action"
                 ;;
         esac
     done
@@ -720,19 +748,16 @@ main() {
                 positional=$((positional + 1))
                 case "${positional}" in
                     1)
-                        case "$1" in
-                            start | stop | restart | status)
-                                die "a service verb must follow the app: vps-deploy <app> $1"
-                                ;;
-                        esac
+                        if is_service_verb "$1"; then
+                            die "a service verb must follow the app: vps-deploy <app> $1"
+                        fi
                         APP="$1"
                         ;;
                     2)
                         verb="$1"
-                        case "${verb}" in
-                            start | stop | restart | status) ;;
-                            *) die "unknown service verb '${verb}' (expected start, stop, restart or status)" ;;
-                        esac
+                        if ! is_service_verb "${verb}"; then
+                            die "unknown service verb '${verb}' (expected one of: ${SERVICE_VERBS[*]})"
+                        fi
                         ;;
                     *)
                         die "one app and at most one service verb per invocation"
@@ -760,8 +785,13 @@ main() {
     fi
     case "${MODE}" in
         rollback) do_rollback ;;
-        start | stop | restart | status) do_control "${MODE}" ;;
-        *) do_deploy ;;
+        deploy) do_deploy ;;
+        *)
+            if ! is_service_verb "${MODE}"; then
+                die "unknown mode '${MODE}'"
+            fi
+            do_control "${MODE}"
+            ;;
     esac
 }
 

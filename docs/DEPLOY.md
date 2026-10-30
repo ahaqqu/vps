@@ -112,13 +112,17 @@ sudo -n /usr/local/sbin/vps-deploy rumaq status
 
 Each verb reads the same root-installed `/etc/vps/deploy/<app>.conf` and acts
 only on the `.service` units its `units=` line declares. `start` and `restart`
-call `systemctl` directly (no shell) and wait through at most ten one-second
-checks for the unit to become active; `stop` calls `systemctl stop`; `status`
-queries `systemctl is-active` and `systemctl show -p ActiveState,SubState`,
-prints `<unit>: <state> (<substate>)`, and exits 0 when the query succeeded even
-if the unit is inactive. A failed `systemctl` call or a start/restart that never
-reaches active exits non-zero. The verbs are not transactional: if a multi-unit
-verb fails at the second unit, the first unit keeps the state the verb set.
+call `systemctl` directly (no shell); for a `kind=service` contract they then
+wait through at most ten one-second checks for the unit to become active, while
+a `kind=oneshot` contract's start is successful when `systemctl` returns 0
+because the unit legitimately ends inactive after it completes. `stop` calls
+`systemctl stop`; `status` queries `systemctl is-active` and
+`systemctl show -p ActiveState,SubState`, prints
+`<unit>: <state> (<substate>)`, and exits 0 when the query succeeded even if the
+unit is inactive. A failed `systemctl` call, or a `kind=service` start/restart
+that never becomes active, exits non-zero. The verbs are not transactional: if a
+multi-unit verb fails at the second unit, the first unit keeps the state the
+verb set.
 
 The helper refuses an app whose contract declares no units (homepage is
 `kind=static`) and refuses every `.timer`: the live `rumaq-scraper.timer`
