@@ -28,9 +28,11 @@ URL, so a copied-but-unedited file refuses the apply.
 
 The owner creates the file once, or moves the live file into place at the
 cutover described in `runbook/BOOTSTRAP.md`; the applier never installs or
-rewrites an env file. No helper rewrites `RUMAQ_INGEST_URL`: a URL repair is a
-root edit of the same file, and `RUMAQ_PUBLISH` is never reset from the
-template.
+rewrites an env file. The runbook bridges the old path during the move so the
+installed units keep working until the apply installs the new ones, and keeps
+that bridge through a failed pass or rollback. No helper rewrites
+`RUMAQ_INGEST_URL`: a URL repair is a root edit of the same file, and
+`RUMAQ_PUBLISH` is never reset from the template.
 
 ## State and browsers
 
