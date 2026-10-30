@@ -353,13 +353,62 @@ assert_contains "$(cat "${RUNBOOK}")" "gunbatte.service is a \`render\`" \
 assert_contains "$(cat "${REPO_UNDER_TEST}/gunbatte/README.md")" "it is a \`render\` row" \
     "the gunbatte README calls its unit a render row"
 
-# --- D7: the render.env template is not a working URL ----------------------
-assert_contains "$(cat "${REPO_UNDER_TEST}/rumaq/env/render.env.example")" "RUMAQ_INGEST_URL=CHANGE_ME" \
-    "the render.env template ships CHANGE_ME, not a URL"
+# --- D7: one env template, and it is not a working URL --------------------
+assert_file_exists "${REPO_UNDER_TEST}/rumaq/env/scraper.env.example"
+assert_no_file "${REPO_UNDER_TEST}/rumaq/env/render.env.example"
+assert_no_file "${REPO_UNDER_TEST}/rumaq/bin/rumaq-scraper-ingest-url"
+assert_contains "$(cat "${REPO_UNDER_TEST}/rumaq/env/scraper.env.example")" "RUMAQ_INGEST_URL=CHANGE_ME" \
+    "the single scraper template ships CHANGE_ME, not a URL"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" "env|/etc/rumaq/scraper.env" \
+    "rumaq declares the single operator-owned env file"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" "dir|/etc/rumaq|root|root|750" \
+    "rumaq declares the root-only config directory"
 assert_contains "$(cat "${RUMAQ_MANIFEST}")" "requires|RUMAQ_INGEST_URL" \
     "rumaq requires the operator-owned ingest URL"
 assert_contains "$(cat "${RUNBOOK}")" "A template value is not a production value" \
     "the runbook checks for template values, not only file modes"
+
+# --- D10: the single file is the documented path everywhere ----------------
+for doc in "${ACCESS}" "${RESOURCES}" "${DEPLOY}" "${RUNBOOK}" "${RUMAQ_README}"; do
+    assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
+        "$(basename "${doc}") names the single RumaQ env file"
+done
+# shellcheck disable=SC2016  # backticks below are literal markdown, not substitution
+assert_contains "$(cat "${REPO_UNDER_TEST}/README.md")" '`/etc/rumaq/scraper.env`' \
+    "the README secrets table names the single RumaQ env file"
+assert_contains "$(cat "${ACCESS}")" "one-time owner action" \
+    "ACCESS states the owner moves the live file at cutover"
+assert_contains "$(cat "${DEPLOY}")" "move that file" \
+    "DEPLOY states the cutover move"
+assert_contains "$(cat "${RUNBOOK}")" "MOVE that" \
+    "the runbook moves the live file, not the template"
+assert_contains "$(cat "${RUNBOOK}")" \
+    "sudo ln -s /etc/rumaq/scraper.env /etc/rumaq-scraper/env" \
+    "the runbook bridges the old env path before the apply"
+assert_contains "$(cat "${RUNBOOK}")" "If the apply aborts after the move" \
+    "the runbook documents the failed-cutover branch"
+assert_contains "$(cat "${RUNBOOK}")" "Keep the bridge in place while rollback runs" \
+    "the runbook keeps the bridge through rollback"
+assert_contains "$(cat "${RUNBOOK}")" "expected 3 EnvironmentFile lines" \
+    "the runbook asserts the exact unit count"
+assert_contains "$(cat "${RUNBOOK}")" "a unit still names /etc/rumaq-scraper/" \
+    "the runbook rejects a unit that still names the old path"
+assert_not_contains "$(cat "${RUNBOOK}")" "remove it in a root session" \
+    "the runbook never hand-deletes a hash-mismatched render.env"
+assert_contains "$(cat "${RUMAQ_README}")" "No helper rewrites" \
+    "the rumaq README states no helper rewrites the file"
+# shellcheck disable=SC2016  # the pipe table cell is literal markdown
+assert_not_contains "$(cat "${RESOURCES}")" '| `rumaq-scraper-ingest-url` |' \
+    "the resource table no longer lists the retired helper"
+# shellcheck disable=SC2016  # the pipe table cell is literal markdown
+assert_not_contains "$(cat "${RESOURCES}")" '| `/etc/rumaq-scraper/render.env` |' \
+    "the resource table no longer lists the retired render.env"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" \
+    'retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561' \
+    "the manifest pins the live render.env bytes"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" \
+    'retire|/usr/local/sbin/rumaq-scraper-ingest-url|db220c16b94eddb6ec1f7e5cecbec4acf4d9987f7c7b677e48d8419ddaca06f4' \
+    "the manifest pins the live helper bytes"
 
 # --- D8: env is an operator-owned directive, not an artifact validator -----
 assert_contains "$(cat "${REPO_UNDER_TEST}/kajianq/manifest")" "operator-owned bytes, not an artifact" \

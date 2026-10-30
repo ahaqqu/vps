@@ -302,7 +302,7 @@ make_root() {
         "${ROOT}/etc/kajianq" \
         "${ROOT}/etc/homepage" \
         "${ROOT}/etc/gunbatte" \
-        "${ROOT}/etc/rumaq-scraper" \
+        "${ROOT}/etc/rumaq" \
         "${ROOT}/etc/vps/deploy" \
         "${ROOT}/srv/homepage" \
         "${ROOT}/srv/gunbatte/website" \
@@ -327,7 +327,7 @@ make_root() {
     chmod 600 "${ROOT}/var/lib/vps/protection"
 }
 
-# make_env — the root-only render env files the applier sources. Mode 0600 with
+# make_env — the root-only env files the applier sources. Mode 0600 with
 # values that identify the fixture, so a test can prove a value never reached
 # the log.
 make_env() {
@@ -355,17 +355,13 @@ GUNBATTE_STAGING=${ROOT}/srv/gunbatte.vps-staging
 EOF
     chmod 600 "${ROOT}/etc/gunbatte/proxy.env"
 
-    cat >"${ROOT}/etc/rumaq-scraper/env" <<EOF
+    cat >"${ROOT}/etc/rumaq/scraper.env" <<EOF
 GEMINI_API_KEY=fixture
 RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
 RUMAQ_INGEST_SECRET=fixture
 RUMAQ_PUBLISH=true
 EOF
-    chmod 600 "${ROOT}/etc/rumaq-scraper/env"
-    cat >"${ROOT}/etc/rumaq-scraper/render.env" <<EOF
-RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
-EOF
-    chmod 600 "${ROOT}/etc/rumaq-scraper/render.env"
+    chmod 600 "${ROOT}/etc/rumaq/scraper.env"
 }
 
 # make_repo — a working copy of this repository with a local bare origin, on

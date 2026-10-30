@@ -27,7 +27,7 @@ Type=oneshot
 User=rumaq-scraper
 Group=rumaq-scraper
 WorkingDirectory=/var/lib/rumaq-scraper
-EnvironmentFile=/etc/rumaq-scraper/env
+EnvironmentFile=/etc/rumaq/scraper.env
 # Browser revision ships with the deploy tree, not with the OS package set.
 Environment=PLAYWRIGHT_BROWSERS_PATH=/srv/rumaq-scraper/browsers
 ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/run.lock /usr/bin/bun /srv/rumaq-scraper/dist/index.js --state-dir=/var/lib/rumaq-scraper

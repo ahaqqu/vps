@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# tests/rumaq-env.test.sh
+#
+# Invariant under test: RumaQ has one root-only service environment, read from
+# the same path by every unit, and the retired helper/render.env have no active
+# path left. The manifest declares the single file, the `/etc/rumaq` directory,
+# the three hash-pinned retirements and no helper artifact. The path guards are
+# mutation-checked: a copy that points a unit or the manifest back at the
+# retired directory must fail the guard.
+
+# shellcheck disable=SC2119  # bare run_apply uses the default install mode
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+
+RUMAQ="${REPO_UNDER_TEST}/rumaq"
+MANIFEST="${RUMAQ}/manifest"
+OLD_DIR=/etc/rumaq-scraper
+NEW_ENV=/etc/rumaq/scraper.env
+
+# unit_env_guard <systemd-dir> — every service in the directory reads the single
+# env file and none names the retired directory.
+unit_env_guard() {
+    local dir="$1" unit
+    for unit in "${dir}"/*.service; do
+        [ -f "${unit}" ] || continue
+        grep -qxF "EnvironmentFile=${NEW_ENV}" "${unit}" || return 1
+        if grep -qF "${OLD_DIR}" "${unit}"; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# manifest_env_guard <manifest> — the active env and directory rows are the
+# single path, and no artifact installs the retired helper.
+manifest_env_guard() {
+    local manifest="$1"
+    [ "$(grep -c '^env|' "${manifest}")" = "1" ] || return 1
+    grep -qxF "env|${NEW_ENV}" "${manifest}" || return 1
+    grep -qxF 'env_example|env/scraper.env.example' "${manifest}" || return 1
+    grep -qxF 'requires|RUMAQ_INGEST_URL' "${manifest}" || return 1
+    grep -qxF 'dir|/etc/rumaq|root|root|750' "${manifest}" || return 1
+    if grep -qE "^env\\|${OLD_DIR}|^dir\\|${OLD_DIR}" "${manifest}"; then
+        return 1
+    fi
+    if grep -q '^artifact|.*rumaq-scraper-ingest-url' "${manifest}"; then
+        return 1
+    fi
+    return 0
+}
+
+# --- 1. the committed units and manifest pass their guards -----------------
+assert_file_exists "${RUMAQ}/systemd/rumaq-scraper.service"
+assert_file_exists "${RUMAQ}/systemd/rumaq-scraper-agent.service"
+assert_file_exists "${RUMAQ}/systemd/rumaq-scraper-selfcheck.service"
+assert_file_exists "${RUMAQ}/systemd/rumaq-scraper.timer"
+unit_env_guard "${RUMAQ}/systemd" || bad "a rumaq unit does not read the single env file"
+manifest_env_guard "${MANIFEST}" || bad "the rumaq manifest does not declare the single env file"
+
+# The timer has no EnvironmentFile; it starts the nightly unit.
+assert_not_contains "$(cat "${RUMAQ}/systemd/rumaq-scraper.timer")" "EnvironmentFile=" \
+    "the timer itself reads no env file"
+
+# --- 2. the retired helper/render.env are declared, not installed ----------
+assert_no_file "${RUMAQ}/bin/rumaq-scraper-ingest-url" "the helper source is deleted"
+assert_no_file "${RUMAQ}/env/render.env.example" "the separate render.env template is deleted"
+assert_file_exists "${RUMAQ}/env/scraper.env.example" "the single template exists"
+assert_contains "$(cat "${MANIFEST}")" \
+    'retire|/usr/local/sbin/rumaq-scraper-ingest-url|db220c16b94eddb6ec1f7e5cecbec4acf4d9987f7c7b677e48d8419ddaca06f4' \
+    "the helper retirement pins its installed bytes"
+assert_contains "$(cat "${MANIFEST}")" \
+    'retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561' \
+    "the render.env retirement pins the runbook-produced bytes"
+assert_contains "$(cat "${MANIFEST}")" \
+    'retire|/etc/sudoers.d/rumaq-scraper-deploy|aaff61380c85bd2456c617d997a5697203695220c8cc503e5891d85d81ada196' \
+    "the legacy sudoers grant keeps its pinned retirement"
+
+# --- 3. no grant exposes the retired helper --------------------------------
+for file in "${RUMAQ}/sudoers/rumaq-deploy" \
+    "${REPO_UNDER_TEST}/kajianq/sudoers/kajianq-deploy"; do
+    assert_file_exists "${file}"
+    active="$(grep -v '^[[:space:]]*#' "${file}")"
+    assert_not_contains "${active}" "rumaq-scraper-ingest-url" \
+        "$(basename "${file}") grants no retired helper"
+    assert_not_contains "${active}" "rumaq-scraper-deploy" \
+        "$(basename "${file}") grants no retired fragment command"
+done
+
+# --- 4. a fixture apply installs no helper and keeps the env untouched ------
+new_sandbox
+make_stubs
+make_root
+make_env
+make_repo
+env_before="$(sha256sum "${ROOT}${NEW_ENV}" | cut -d' ' -f1)"
+run_apply
+assert_status 0 "the consolidated rumaq set applies"
+assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq")" "750" "the single config directory is root-only 0750"
+assert_file_exists "${ROOT}${NEW_ENV}" "the live env file is untouched"
+assert_eq "$(sha256sum "${ROOT}${NEW_ENV}" | cut -d' ' -f1)" "${env_before}" \
+    "the applier never rewrites the operator env file"
+assert_no_file "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "no helper is installed"
+assert_no_file "${ROOT}${OLD_DIR}" "the retired directory is not created"
+for unit in rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service; do
+    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}")" "EnvironmentFile=${NEW_ENV}" \
+        "${unit} reads the single env file"
+done
+
+# --- 5. mutation check: the unit path guard rejects the old path ------------
+mutated="${SANDBOX}/mutated-systemd"
+cp -a "${RUMAQ}/systemd" "${mutated}"
+sed -i "s#EnvironmentFile=${NEW_ENV}#EnvironmentFile=${OLD_DIR}/env#" "${mutated}/rumaq-scraper.service"
+if unit_env_guard "${mutated}"; then
+    bad "the unit path guard accepted a unit that names the retired directory"
+else
+    ok
+fi
+
+# --- 6. mutation check: the manifest path guard rejects the old env row -----
+mutated_manifest="${SANDBOX}/manifest.mutated"
+sed "s#^env|${NEW_ENV}#env|${OLD_DIR}/env#" "${MANIFEST}" >"${mutated_manifest}"
+if manifest_env_guard "${mutated_manifest}"; then
+    bad "the manifest path guard accepted the retired env path"
+else
+    ok
+fi
+
+finish

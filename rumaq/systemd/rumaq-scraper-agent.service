@@ -23,7 +23,7 @@ Type=simple
 User=rumaq-scraper
 Group=rumaq-scraper
 WorkingDirectory=/var/lib/rumaq-scraper
-EnvironmentFile=/etc/rumaq-scraper/env
+EnvironmentFile=/etc/rumaq/scraper.env
 # Browser revision ships with the deploy tree, not with the OS package set.
 Environment=PLAYWRIGHT_BROWSERS_PATH=/srv/rumaq-scraper/browsers
 # The agent derives the lock file and the child's --state-dir from this (the

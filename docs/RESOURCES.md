@@ -59,7 +59,6 @@ itself consumes no box resources.
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs for its own `.service` units; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
-| `rumaq-scraper-ingest-url` | root helper | `/usr/local/sbin/rumaq-scraper-ingest-url` | rumaq | `rumaq/bin/rumaq-scraper-ingest-url` | Repairs the ingest URL from `render.env`; root-only |
 | `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | Installed by the applier; run by every deploy gate |
 | Port 80 / 443 | listening socket | nginx (`www-data`) | host | `host/manifest` | Package-managed; sites are the project artifacts |
 | Port 8787 | loopback socket | `kajianq-api.service` | kajianq | `kajianq/systemd/kajianq-api.service` | Bound on `127.0.0.1` only |
@@ -81,7 +80,7 @@ itself consumes no box resources.
 | `/srv/gunbatte.vps-staging` | staging base | fresh root-owned tree beside `/home/kajianq-deploy/gunbatte` | gunbatte | `gunbatte/manifest` | Root-only 0700; replaces the old staging inside the deploy identity's home |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
-| `/etc/rumaq-scraper` | config dir | `env`, `render.env` | rumaq | `rumaq/manifest` | Root-only 0750; both files 0600 |
+| `/etc/rumaq` | config dir | `scraper.env` | rumaq | `rumaq/manifest` | Root-only 0750; the single env file is 0600 |
 | `/etc/kajianq` | config dir | `api.env`, `proxy.env`, `backup.env`, `deploy.env`, `restic.pass` | kajianq | `kajianq/manifest` | Root-only 0700; never committed |
 | `/etc/vps` | applier config | `deploy.key`, `known_hosts`, `deploy/` | vps | `runbook/BOOTSTRAP.md` | Root-only; deploy configs are 0600 |
 | `/etc/vps/deploy/homepage.conf` | deploy config | static target contract | homepage | `homepage/deploy.conf` | Root-only 0600; installed by the applier |
@@ -93,8 +92,7 @@ itself consumes no box resources.
 | `/etc/kajianq/deploy.env` | env file | deploy preflight values | kajianq | `kajianq/env/deploy.env.example` | Root-only 0600; template only in git |
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
-| `/etc/rumaq-scraper/env` | env file | scraper keys + ingest URL | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; created by the owner at bootstrap |
-| `/etc/rumaq-scraper/render.env` | env file | canonical ingest URL | rumaq | `rumaq/env/render.env.example` | Root-only 0600; the repair helper's source |
+| `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env. The owner moves the live file here at cutover; the applier never installs or rewrites it |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | KajianQ's legacy grant | kajianq | `kajianq/sudoers/kajianq-deploy` | Byte-identical in phase 2; not switched |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
@@ -112,6 +110,13 @@ itself consumes no box resources.
 | TLS lineage `play.gunbatte.ahaqqu.com` + `gunbatte.ahaqqu.com` | certificate | `/etc/letsencrypt/live/...` | gunbatte | `gunbatte/nginx/gunbatte.conf` | In-place certbot; one lineage, two names |
 | certbot renewal timer | systemd timer | package-managed | host | `host/manifest` | Not declared; package owns it |
 | Packaged logrotate stanzas | logrotate | `nginx.disabled`, `postgresql-common.disabled` | host | `host/manifest` | Retired by rename at bootstrap; see `docs/DEPLOY.md` |
+
+RumaQ's old config directory and its two files are not resources after the
+cutover. The owner moves the live secrets file to `/etc/rumaq/scraper.env`
+before the first apply; the same pass retires the old
+`/usr/local/sbin/rumaq-scraper-ingest-url` helper and
+`/etc/rumaq-scraper/render.env` on their pinned hashes. Nothing installs or
+rewrites the new env file — only the owner does.
 
 ## DNS (the `ahaqqu.com` zone)
 

@@ -11,27 +11,25 @@
 # did not move. The agent is enabled because it is an idle poller until an
 # admin queues a command, and it runs the code vps-deploy just shipped.
 #
-# The real env files are root-only and never committed:
-#   /etc/rumaq-scraper/env         service configuration + keys (0600)
-#   /etc/rumaq-scraper/render.env  the canonical ingest URL (0600)
-# `env/` holds the templates; the owner creates both files at bootstrap
-# (docs/DEPLOY.md). The applier does not install them: an env file is
+# The real env file is root-only and never committed:
+#   /etc/rumaq/scraper.env   service configuration + keys + ingest URL (0600)
+# `env/` holds the template; the owner creates the file at bootstrap
+# (docs/DEPLOY.md). The applier does not install it: an env file is
 # operator-owned bytes, and rewriting it on every pass would erase the keys.
 
 project|rumaq
-# Both operator-owned files are gated on every pass: root:root 0600, and a
-# missing or loose one refuses the transaction. The applier never installs
-# them (env/ holds placeholders only).
-env|/etc/rumaq-scraper/env
-env|/etc/rumaq-scraper/render.env
+# The operator-owned env file is gated on every pass: root:root 0600, and a
+# missing or loose one refuses the transaction. The applier never installs it
+# (env/ holds placeholders only).
+env|/etc/rumaq/scraper.env
 env_example|env/scraper.env.example
-# The ingest URL is operator-owned (the render.env template ships CHANGE_ME, not
-# a URL), so it is checked even though no rumaq artifact renders a placeholder:
-# an unedited render.env must refuse the pass, not reach the nightly job.
+# The ingest URL is operator-owned (the template ships CHANGE_ME, not a URL),
+# so it is checked even though no rumaq artifact renders a placeholder: an
+# unedited copy must refuse the pass, not reach the nightly job.
 requires|RUMAQ_INGEST_URL
 
-# --- the legacy grant this phase retires -------------------------------------
-# RumaQ's old installer wrote a fifth sudoers fragment for the shared
+# --- the legacy artifacts this phase retires --------------------------------
+# The old RumaQ installer wrote a fifth sudoers fragment for the shared
 # kajianq-deploy account (start the nightly job, reset its failed state, restart
 # the agent, run the ingest-url helper). The applier never installed it, so the
 # applied-set diff cannot remove it: this row names that exact file and pins the
@@ -41,15 +39,20 @@ requires|RUMAQ_INGEST_URL
 # re-running the old installer re-installs the file, and the next pass retires
 # it again.
 retire|/etc/sudoers.d/rumaq-scraper-deploy|aaff61380c85bd2456c617d997a5697203695220c8cc503e5891d85d81ada196
+# The separate helper and render.env were the old repair path: the helper copied
+# the canonical URL from render.env into the service env. The single env file
+# now owns RUMAQ_INGEST_URL, so neither file has a job. The helper's pinned
+# bytes are the applier-installed source this repository shipped; render.env's
+# are the runbook-produced file (the template with the production URL). A
+# missing file is already retired, so both rows are no-ops after the first pass.
+retire|/usr/local/sbin/rumaq-scraper-ingest-url|db220c16b94eddb6ec1f7e5cecbec4acf4d9987f7c7b677e48d8419ddaca06f4
+retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561
 
 # --- units and timer ---------------------------------------------------------
 artifact|config|systemd/rumaq-scraper.service|/etc/systemd/system/rumaq-scraper.service|root|root|644|systemd
 artifact|config|systemd/rumaq-scraper.timer|/etc/systemd/system/rumaq-scraper.timer|root|root|644|systemd
 artifact|config|systemd/rumaq-scraper-selfcheck.service|/etc/systemd/system/rumaq-scraper-selfcheck.service|root|root|644|systemd
 artifact|config|systemd/rumaq-scraper-agent.service|/etc/systemd/system/rumaq-scraper-agent.service|root|root|644|systemd
-
-# --- the ingest-url repair helper --------------------------------------------
-artifact|config|bin/rumaq-scraper-ingest-url|/usr/local/sbin/rumaq-scraper-ingest-url|root|root|755|shell
 
 # --- deploy contract ---------------------------------------------------------
 artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
@@ -59,13 +62,13 @@ artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|
 
 # --- directories -------------------------------------------------------------
 # The service user owns the code tree and the state dir; the deploy identity
-# owns only the browser revision. /etc/rumaq-scraper is root-only because the
-# units source it before dropping privileges.
+# owns only the browser revision. /etc/rumaq is root-only because the units
+# source the env file there before dropping privileges.
 dir|/srv/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
 dir|/srv/rumaq-scraper/browsers|rumaq-deploy|rumaq-deploy|755
 dir|/srv/rumaq-scraper.vps-staging|root|root|700
 dir|/var/lib/rumaq-scraper|rumaq-scraper|rumaq-scraper|750
-dir|/etc/rumaq-scraper|root|root|750
+dir|/etc/rumaq|root|root|750
 
 # The agent is an idle poller until a command is queued; vps-deploy restarts
 # it after a successful swap. The nightly timer stays enabled (live scrape).

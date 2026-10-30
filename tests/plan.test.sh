@@ -90,4 +90,36 @@ assert_contains "${LAST_OUTPUT}" "symlink where a regular file is declared" "the
 assert_contains "${LAST_OUTPUT}" "${ROOT}/etc/logrotate.d/kajianq-old" "the applied-set removal is named"
 assert_contains "${LAST_OUTPUT}" "→ remove" "the removal's target action is remove"
 
+# --- a historical base may predate a tightened namespace -------------------
+# The base tree is only read for the removal diff. A directory namespace this
+# revision no longer allows (RumaQ's old /etc/rumaq-scraper) must not make the
+# plan unusable; the head tree is still authorized by the apply rules.
+case_dir legacy-namespace
+sed -i 's#^dir|/etc/rumaq|root|root|750$#dir|/etc/rumaq-scraper|root|root|750#' \
+    "${SANDBOX}/base/rumaq/manifest"
+git -C "${SANDBOX}/base" add -A
+git -C "${SANDBOX}/base" -c user.name=test -c user.email=test@example.org \
+    commit -qm "base: pre-consolidation namespace"
+run_tool "${REPO}/bin/plan" --repo "${REPO}" --base "${SANDBOX}/base" --format text
+assert_status 0 "a base with a directory namespace this revision retired still renders"
+assert_contains "${LAST_OUTPUT}" "removed    rumaq      /etc/rumaq-scraper (dir)" \
+    "the plan row for the removed legacy directory is exact"
+assert_contains "${LAST_OUTPUT}" "added      rumaq      /etc/rumaq (dir)" \
+    "the plan row for the new directory is exact, not a substring of the old path"
+
+# --- a base retire row still needs current authorization --------------------
+# The base exemption is only the directory namespace. A retirement is a
+# deletion authorization, so a historical row outside the current exact set
+# must fail the plan rather than inherit a looser base rule.
+case_dir legacy-retire
+printf 'retire|/opt/rumaq-legacy/old.env|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' \
+    >>"${SANDBOX}/base/rumaq/manifest"
+git -C "${SANDBOX}/base" add -A
+git -C "${SANDBOX}/base" -c user.name=test -c user.email=test@example.org \
+    commit -qm "base: retire path outside the current namespace"
+run_tool "${REPO}/bin/plan" --repo "${REPO}" --base "${SANDBOX}/base" --format text
+assert_ne "${LAST_STATUS}" "0" "a base retire row outside the current namespace fails the plan"
+assert_contains "${LAST_OUTPUT}" "is not a legacy path declared for rumaq" \
+    "the failure names the current retire authorization"
+
 finish

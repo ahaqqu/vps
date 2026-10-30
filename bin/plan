@@ -22,6 +22,8 @@
 # Rendering uses each project's committed `env_example` file, so no root-only
 # value is needed and nothing here can read a real env file. A placeholder the
 # example does not define is a plan failure, exactly as it is an apply failure.
+# The one exception is the example's deliberate CHANGE_ME: the live apply
+# refuses it, but the plan renders the template and never installs.
 
 # Markdown backticks in the output are literal text, not an expansion.
 # shellcheck disable=SC2016
@@ -96,7 +98,7 @@ trap 'rm -rf "${WORK}"' EXIT
 # line per artifact) and <outdir>/files/<n> for the rendered bytes. Runs in a
 # subshell so two checkouts' env values never mix.
 render_tree() {
-    local repo="$1" rev="$2" out="$3" project i kind dst staged file env_tmp
+    local repo="$1" rev="$2" out="$3" parse_mode="$4" project i kind dst staged file env_tmp
     mkdir -p "${out}/files"
     : >"${out}/manifest"
     : >"${out}/retire"
@@ -104,7 +106,7 @@ render_tree() {
         return 0
     fi
     (
-        parse_manifests "${repo}" "${rev}"
+        parse_manifests "${repo}" "${rev}" "${parse_mode}"
         for project in "${MANIFEST_PROJECTS[@]}"; do
             if [ -n "${ENV_EXAMPLE[${project}]:-}" ]; then
                 env_tmp="${out}/env-${project}"
@@ -115,7 +117,7 @@ render_tree() {
             elif [ -n "${ENV_FILE[${project}]:-}" ]; then
                 die "${project}: renders placeholders but declares no env_example, so no plan can be rendered"
             fi
-            require_env_values "${project}"
+            require_env_values "${project}" template
             for i in $(seq 0 $((ART_COUNT - 1))); do
                 [ "${ART_PROJECT[i]}" = "${project}" ] || continue
                 kind="${ART_KIND[i]}"
@@ -156,11 +158,14 @@ render_tree() {
 
 HEAD_REV="$(git -C "${REPO}" rev-parse HEAD 2>/dev/null)" ||
     die "${REPO} is not a git checkout; the plan renders the committed tree"
-render_tree "${REPO}" "${HEAD_REV}" "${WORK}/head"
+render_tree "${REPO}" "${HEAD_REV}" "${WORK}/head" apply
 if [ -n "${BASE}" ]; then
     BASE_REV="$(git -C "${BASE}" rev-parse HEAD 2>/dev/null)" ||
         die "${BASE} is not a git checkout; the plan renders the committed tree"
-    render_tree "${BASE}" "${BASE_REV}" "${WORK}/base"
+    # A base tree is history: it may name a directory namespace this revision
+    # has since tightened. `base` relaxes only that one check, so the plan can
+    # show the removal; retire rows are still authorized exactly as an apply.
+    render_tree "${BASE}" "${BASE_REV}" "${WORK}/base" base
 fi
 
 declare -A H_KIND=() H_REF=() H_OWNER=() H_GROUP=() H_MODE=()

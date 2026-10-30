@@ -27,7 +27,12 @@ listed in `docs/ACCESS.md`.
   `kajianq-deploy`.
 - **The retired RumaQ grant is gone.** `/etc/sudoers.d/rumaq-scraper-deploy`,
   which granted the shared `kajianq-deploy` six root commands, was removed by
-  a hash-pinned `retire|` row. `docs/ACCESS.md` names what it granted.
+  a hash-pinned `retire|` row. `docs/ACCESS.md` names what it granted. RumaQ's
+  ingest-url helper and separate `render.env` are retired by their own
+  hash-pinned rows when this change applies, and the owner moves the live env
+  file to `/etc/rumaq/scraper.env` immediately before that pass; the single
+  file owns `RUMAQ_INGEST_URL`, and no helper rewrites it. `docs/DEPLOY.md`
+  names the cutover.
 - KajianQ's `provision/vps/` path is **frozen**, not retired: it is still the
   deploy's drift baseline and still deploys through the legacy
   `kajianq-deploy` grant. Its switch to `vps-deploy` is phase 3 (KajianQ
@@ -40,7 +45,7 @@ listed in `docs/ACCESS.md`.
 | `kajianq/` | KajianQ's host configuration: `manifest`, nginx site, units and timers, logrotate, Postgres posture, journald retention, the deploy grant, the backup start marker, and `env/*.example` templates |
 | `homepage/` | ahaqqu.com: nginx site (install-once), box nginx log rotation, deploy contract, env template |
 | `gunbatte/` | GUNBATTE ROYALE: unit, nginx site (install-once), add-only reconcile helper, sudoers, deploy contract |
-| `rumaq/` | RumaQ scraper: four units/timer, ingest-url helper, sudoers, deploy contract, env templates |
+| `rumaq/` | RumaQ scraper: four units/timer, the single `scraper.env` template, sudoers, deploy contract |
 | `ops/` | The shared operational surface: canonical `doctor.sh` installed at `/srv/vps-ops/doctor.sh` |
 | `host/` | Configuration shared by more than one project: the box-level nginx log rotation |
 | `bin/apply` | The applier: guard → render → validate → plan → install (transaction) or `--dry-run` / `--check` / `--rollback` / `--status` |
@@ -225,8 +230,7 @@ repository:
 | `/etc/kajianq/deploy.env` | the deploying machine's ssh target (not on the box) |
 | `/etc/homepage/proxy.env` | the homepage domain the site and health check render with |
 | `/etc/gunbatte/proxy.env` | game/site hostnames, loopback port, app and web-root paths |
-| `/etc/rumaq-scraper/env` | Gemini key, ingest URL and secret, publish switch |
-| `/etc/rumaq-scraper/render.env` | the canonical ingest URL the repair helper copies |
+| `/etc/rumaq/scraper.env` | the scraper's single service env: Gemini key, ingest URL and secret, live publish switch |
 | `/etc/vps/deploy.key` | the read-only deploy key the applier fetches with |
 | `/etc/vps/deploy/*.conf` | per-app deploy contracts (0600 root; read by `vps-deploy`) |
 
@@ -235,6 +239,11 @@ with placeholder values only. CI runs `bin/check-secrets`, which fails on
 private keys, known token prefixes, credentialed database URLs, JWTs and
 secret-shaped filenames; the applier refuses an env file that is group/other
 readable or still contains `CHANGE_ME`.
+
+RumaQ's live secrets are moved from their old path to `/etc/rumaq/scraper.env`
+once at cutover, as root, by the owner. The applier never installs or rewrites
+an env file, and after the first pass no helper or `render.env` exists to
+rewrite the ingest URL; a repair is a root edit of the single file.
 
 ## CI gates
 

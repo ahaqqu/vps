@@ -24,9 +24,8 @@ DIR_PATH=()
 DIR_OWNER=()
 DIR_GROUP=()
 DIR_MODE=()
-# Every `env|` row, in declaration order. A project may declare more than one
-# (rumaq has two operator-owned files); ENV_FILE keeps the first path for
-# messages and bin/plan.
+# Every `env|` row, in declaration order. A project may declare more than one;
+# ENV_FILE keeps the first path for messages and bin/plan.
 ENV_PROJECTS=()
 ENV_PATHS=()
 declare -A ENV_FILE=()
@@ -165,7 +164,7 @@ VPS_DIR_NAMESPACE_homepage="/srv/homepage"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_gunbatte="/srv/gunbatte /srv/gunbatte.vps-staging /home/kajianq-deploy/gunbatte"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
-VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/rumaq-scraper /var/lib/rumaq-scraper"
+VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/rumaq /var/lib/rumaq-scraper"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_vps="/etc/vps/deploy /srv/vps-incoming /srv/vps-staging"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
@@ -185,6 +184,38 @@ valid_dir_namespace() {
         case "${path}" in
             "${root}"/*) return 0 ;;
         esac
+    done
+    return 1
+}
+
+# --- retire namespaces -------------------------------------------------------
+# A `retire|` row deletes a file the applier never installed, so the directory
+# namespace above is not enough: the path must name the exact legacy file the
+# project is replacing, never a directory root or another project's file. The
+# sudoers drop-in set keeps its own rule in parse_manifests; every other
+# retirement must name one of these exact paths.
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_rumaq="/usr/local/sbin/rumaq-scraper-ingest-url /etc/rumaq-scraper/render.env"
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_kajianq=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_homepage=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_gunbatte=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_vps=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_ops=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_host=""
+
+# valid_retire_path <project> <path>
+valid_retire_path() {
+    local project="$1" path="$2" root
+    local var="VPS_RETIRE_NAMESPACE_${project}"
+    local allowed="${!var-}"
+    for root in ${allowed}; do
+        [ "${path}" = "${root}" ] && return 0
     done
     return 1
 }
@@ -211,7 +242,7 @@ dir_components_are_real() {
     return 0
 }
 
-# parse_manifests <repo> <rev>
+# parse_manifests <repo> <rev> [apply|base]
 #
 # Fills the arrays above or exits with a message naming the row. Every rule that
 # keeps one project out of another project's files is enforced here, before a
@@ -223,14 +254,25 @@ dir_components_are_real() {
 #     and tracked as a regular file at <rev>;
 #   - a destination that is a glob must carry its literal directory prefix;
 #   - the row's validator is the one its destination requires, an env file is
-#     declared with `env|` (never as an artifact), and a `retire|` row names one
-#     file directly under /etc/sudoers.d with a pinned 64-hex sha256.
+#     declared with `env|` (never as an artifact), and a `retire|` row names
+#     one exact legacy path (a sudoers drop-in or a project-specific file) with
+#     a pinned 64-hex sha256.
+#
+# The `base` argument is only for bin/plan's read-only historical tree: it
+# allows a directory row that a later revision removed from the namespace, so
+# the plan can show the removal. Artifact, env and retire rules still apply,
+# and `bin/apply` always parses in `apply` mode.
 parse_manifests() {
-    local repo="$1" rev="$2" manifest dir project first_line name
+    local repo="$1" rev="$2" parse_mode="${3:-apply}" manifest dir project first_line name
     local line kind src dst owner group mode validator required
     local -A seen_project=() seen_dest=() tracked=()
     local -a f
     local worktree_manifest rel content
+
+    case "${parse_mode}" in
+        apply | base) ;;
+        *) die "parse_manifests: unknown mode ${parse_mode} (expected apply or base)" ;;
+    esac
 
     for worktree_manifest in "${repo}"/*/manifest; do
         [ -e "${worktree_manifest}" ] || continue
@@ -420,9 +462,14 @@ parse_manifests() {
                         die "${manifest}: directory mode ${f[4]} must be the form stat -c %a prints (750, not 0750)"
                     # A directory row is confined to the project's explicit
                     # namespace. host/ and ops/ are not exempt; they have their
-                    # own (small) maps above.
-                    valid_dir_namespace "${project}" "${f[1]}" ||
-                        die "${manifest}: directory ${f[1]} is outside ${project}'s directory namespace (a project may only declare its own app-scoped trees)"
+                    # own (small) maps above. bin/plan may render a historical
+                    # base under this same parser to show a removal, and that
+                    # tree predates any namespace tightening; only there is the
+                    # check relaxed. Every apply parses in `apply` mode.
+                    if [ "${parse_mode}" = "apply" ]; then
+                        valid_dir_namespace "${project}" "${f[1]}" ||
+                            die "${manifest}: directory ${f[1]} is outside ${project}'s directory namespace (a project may only declare its own app-scoped trees)"
+                    fi
                     if [ -n "${seen_dest[${f[1]}]:-}" ]; then
                         die "${manifest}: destination ${f[1]} is already declared by ${seen_dest[${f[1]}]}"
                     fi
@@ -439,27 +486,34 @@ parse_manifests() {
                     [ -n "${project}" ] || die "${manifest}: retire before project"
                     valid_absolute_path "${f[1]}" ||
                         die "${manifest}: retire path must be absolute and clean: ${f[1]}"
-                    # The retirement is only allowed where the legacy grants
-                    # live, and only for one file directly in that directory:
-                    # a broader path would let a manifest delete a host file
-                    # outside the sudoers drop-in set.
+                    # A retirement is allowed only for the two legacy classes:
+                    # one file directly in the sudoers drop-in set (where the
+                    # grants live), or one exact path in the project's retire
+                    # namespace. A directory root or a wildcard would let a
+                    # manifest delete a host file it does not own. This check is
+                    # never relaxed for a base render: history cannot authorize
+                    # a deletion the current revision would refuse.
                     case "${f[1]}" in
                         /etc/sudoers.d/?*)
                             case "${f[1]#/etc/sudoers.d/}" in
                                 */*) die "${manifest}: retire path must name one file directly under /etc/sudoers.d: ${f[1]}" ;;
                             esac
+                            # One project may not retire another project's
+                            # grant. The basename rule is the same one artifact
+                            # destinations use; host/ and ops/ are the
+                            # shared-surface exemption.
+                            if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
+                                case "$(basename "${f[1]}")" in
+                                    *"${project}"*) ;;
+                                    *) die "${manifest}: retire path ${f[1]} does not carry project ${project} in its basename" ;;
+                                esac
+                            fi
                             ;;
-                        *) die "${manifest}: retire path must be under /etc/sudoers.d: ${f[1]}" ;;
+                        *)
+                            valid_retire_path "${project}" "${f[1]}" ||
+                                die "${manifest}: retire path ${f[1]} is not a legacy path declared for ${project}"
+                            ;;
                     esac
-                    # One project may not retire another project's grant. The
-                    # basename rule is the same one artifact destinations use;
-                    # host/ and ops/ are the shared-surface exemption.
-                    if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
-                        case "$(basename "${f[1]}")" in
-                            *"${project}"*) ;;
-                            *) die "${manifest}: retire path ${f[1]} does not carry project ${project} in its basename" ;;
-                        esac
-                    fi
                     [[ "${f[2]}" =~ ^[0-9a-f]{64}$ ]] ||
                         die "${manifest}: retire sha256 must be 64 lowercase hex characters: ${f[2]}"
                     if [ -n "${seen_dest[${f[1]}]:-}" ]; then
