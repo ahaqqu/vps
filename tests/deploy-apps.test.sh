@@ -53,7 +53,7 @@ assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service" 
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.timer" "rumaq timer installed (live, enabled)"
 assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
-assert_file_exists "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "rumaq ingest-url helper installed"
+assert_no_file "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "the retired rumaq ingest-url helper is not installed"
 assert_file_exists "${ROOT}/srv/vps-ops/doctor.sh" "shared doctor installed"
 # A4 phase 2: the directory and file keep the transitional posture; homepage
 # no longer publishes into it, so the phase-3 flip is the only remaining change.
@@ -106,13 +106,23 @@ done
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
-assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq-scraper")" "750" "rumaq config dir is group-readable"
+assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq")" "750" "rumaq config dir is group-readable"
+assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq/scraper.env")" "600" "rumaq's single env file stays root-only"
+assert_no_file "${ROOT}/etc/rumaq-scraper" "the retired rumaq config dir is not created"
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
+    "EnvironmentFile=/etc/rumaq/scraper.env" "the nightly unit reads the single env file"
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service")" \
+    "EnvironmentFile=/etc/rumaq/scraper.env" "the agent reads the single env file"
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service")" \
+    "EnvironmentFile=/etc/rumaq/scraper.env" "the self-check reads the single env file"
 
 # The state records the two new classes, so a later removal can tell them apart.
 assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" \
     "homepage|once|/etc/nginx/sites-available/homepage.conf" "the once row is recorded"
 assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" \
     "rumaq|dir|/srv/rumaq-scraper/browsers" "the browsers directory row is recorded"
+assert_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" \
+    "rumaq|dir|/etc/rumaq" "the single config directory row is recorded"
 
 # --- 2. a pass over the applied tree is a no-op and does not rewrite `once` -
 before_inode="$(stat -c '%i' "${ROOT}/etc/nginx/sites-available/homepage.conf")"
@@ -309,25 +319,25 @@ assert_contains "${LAST_OUTPUT}" "symlink in its path" "the refusal names the sy
 assert_no_file "${ROOT}/etc/nginx/sites-available/homepage.conf" "nothing is installed through the symlink"
 assert_eq "$(stat -c '%a' "${SANDBOX}/outside-homepage")" "755" "the symlink target's mode is untouched"
 
-# --- 17. A10: both rumaq env files are gated, not only the service one ------
+# --- 17. A10: the single rumaq env file is gated on every pass --------------
 reset_fixture
-chmod 644 "${ROOT}/etc/rumaq-scraper/render.env"
+chmod 644 "${ROOT}/etc/rumaq/scraper.env"
 run_apply
-assert_ne "${LAST_STATUS}" "0" "a loose render.env is refused"
+assert_ne "${LAST_STATUS}" "0" "a loose single env file is refused"
 assert_contains "${LAST_OUTPUT}" "must be 0600" "the refusal names the mode"
 assert_install_root_clean
 
 reset_fixture
-rm -f "${ROOT}/etc/rumaq-scraper/render.env"
+rm -f "${ROOT}/etc/rumaq/scraper.env"
 run_apply
-assert_ne "${LAST_STATUS}" "0" "a missing render.env is refused"
+assert_ne "${LAST_STATUS}" "0" "a missing single env file is refused"
 assert_contains "${LAST_OUTPUT}" "is missing" "the refusal names the missing file"
 assert_install_root_clean
 
-# The env validator runs on the declared env files, so a file that is not a
+# The env validator runs on the declared env file, so a file that is not a
 # KEY=value grammar is refused before it is sourced as root.
 reset_fixture
-printf 'this is not a setting\n' >>"${ROOT}/etc/rumaq-scraper/render.env"
+printf 'this is not a setting\n' >>"${ROOT}/etc/rumaq/scraper.env"
 run_apply
 assert_ne "${LAST_STATUS}" "0" "a malformed env file is refused"
 assert_contains "${LAST_OUTPUT}" "not a KEY=value setting" "the refusal names the env grammar"

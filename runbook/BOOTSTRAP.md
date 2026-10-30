@@ -110,22 +110,33 @@ id -u rumaq-scraper >/dev/null 2>&1 ||
   sudo useradd --system --home-dir /var/lib/rumaq-scraper \
     --shell /usr/sbin/nologin rumaq-scraper
 
-# 2. root-only env files. CREATE ONLY WHEN ABSENT: /etc/rumaq-scraper/env on
-#    the live box already holds the production keys and RUMAQ_PUBLISH, and the
-#    nightly timer is live. Overwriting it would break production.
-sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-scraper
+# 2. root-only env files. RumaQ has ONE file: /etc/rumaq/scraper.env. On the
+#    live box the secrets are still at /etc/rumaq-scraper/env, so MOVE that
+#    file into place as root immediately before the first apply — never copy
+#    the template over it, and never reset RUMAQ_PUBLISH. The applier never
+#    installs or rewrites an env file.
+sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq
+if sudo test -f /etc/rumaq-scraper/env && ! sudo test -e /etc/rumaq/scraper.env; then
+    sudo mv /etc/rumaq-scraper/env /etc/rumaq/scraper.env
+fi
+if sudo test -f /etc/rumaq/scraper.env; then
+    sudo chown root:root /etc/rumaq/scraper.env
+    sudo chmod 0600 /etc/rumaq/scraper.env
+else
+    sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example /etc/rumaq/scraper.env
+fi
 [ -f /etc/homepage/proxy.env ]  || sudo install -o root -g root -m 0600 homepage/env/proxy.env.example  /etc/homepage/proxy.env
 [ -f /etc/gunbatte/proxy.env ]  || sudo install -o root -g root -m 0600 gunbatte/env/proxy.env.example  /etc/gunbatte/proxy.env
-[ -f /etc/rumaq-scraper/env ]   || sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
-[ -f /etc/rumaq-scraper/render.env ] || sudo install -o root -g root -m 0600 rumaq/env/render.env.example /etc/rumaq-scraper/render.env
-# Fill only the placeholders in files the step above created; leave every
-# existing value (especially RUMAQ_PUBLISH=true) alone. render.env ships
+# The moved live file must keep its URL and its live publish switch. This must
+# print both lines; if either is missing, stop — do not apply.
+sudo grep -E '^(RUMAQ_INGEST_URL|RUMAQ_PUBLISH)=' /etc/rumaq/scraper.env
+# Fill only the placeholders in files this step created; leave every existing
+# value (especially RUMAQ_PUBLISH=true) alone. The template ships
 # RUMAQ_INGEST_URL=CHANGE_ME deliberately: an unedited copy refuses the apply
 # (§ 4), so it must become the production ingest route.
-sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
-         /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
+sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env /etc/rumaq/scraper.env
 # Every file is 0600 root:root; the applier refuses a group/other-readable
-# env file, a missing render variable, or a value still containing CHANGE_ME.
+# env file, a missing required variable, or a value still containing CHANGE_ME.
 
 # 3. retire the packaged logrotate stanzas (rename, never delete: dpkg must
 #    not prompt on a future nginx/postgresql upgrade)
@@ -181,28 +192,34 @@ nothing to break and no key left behind in two accounts.
 ```sh
 sudo stat -c '%U:%G %a %n' \
   /etc/kajianq/proxy.env /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
-  /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
-# expect: root:root 600 for every line
+  /etc/rumaq/scraper.env /etc/rumaq
+# expect: root:root 600 for every file; /etc/rumaq is root:root 750
 sudo grep -c '^KAJIANQ_' /etc/kajianq/proxy.env   # expect 4
 id rumaq-scraper                                  # the service account exists
 id homepage-deploy gunbatte-deploy rumaq-deploy   # bootstrap created them
+sudo grep -q '^RUMAQ_INGEST_URL=' /etc/rumaq/scraper.env && echo "ingest URL present"
+sudo grep -q '^RUMAQ_PUBLISH=true$' /etc/rumaq/scraper.env && echo "publish live"
+sudo test ! -e /etc/rumaq-scraper/env && echo "old env path moved"
+sudo test ! -e /etc/rumaq-scraper/render.env && echo "render.env retired or absent"
 
 # A template value is not a production value. This must print nothing: a
-# CHANGE_ME or a documented .example hostname means the file was copied and not
-# edited. render.env's CHANGE_ME is also a hard refusal (rumaq's manifest
-# requires RUMAQ_INGEST_URL), and the repair helper refuses both forms.
+# CHANGE_ME or a documented .example hostname means a file was copied and not
+# edited. rumaq's manifest requires RUMAQ_INGEST_URL, so CHANGE_ME is a hard
+# refusal; there is no repair helper to fall back to.
 sudo grep -nE 'CHANGE_ME|\.example\.(org|com|net)' \
-  /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
-  /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
+  /etc/homepage/proxy.env /etc/gunbatte/proxy.env /etc/rumaq/scraper.env
 ```
 
 `/etc/kajianq/proxy.env` must define `KAJIANQ_DOMAIN`, `KAJIANQ_TLS_CERT`,
 `KAJIANQ_TLS_KEY` and `KAJIANQ_API_UPSTREAM`; the homepage/gunbatte/rumaq files
 must define every `requires` variable in their manifests, and rumaq's
-`RUMAQ_INGEST_URL` must be the production ingest route. The applier refuses a
-file that is missing, not root-owned, readable by group/other, or still carrying
-`CHANGE_ME`. `api.env` and `backup.env` are the application's files and are not
-read by the applier; `render.env` is read only by the root repair helper.
+`RUMAQ_INGEST_URL` must be the production ingest route in the same file as its
+keys. The applier refuses a file that is missing, not root-owned, readable by
+group/other, or still carrying `CHANGE_ME`. `api.env` and `backup.env` are the
+application's files and are not read by the applier. RumaQ's `render.env` is no
+longer an env row: its hash-pinned `retire|` row removes it during the same
+pass, after the new units are installed. After the first apply the old
+directory is empty and no helper remains to rewrite the URL.
 
 ## 5. Bootstrap
 
@@ -231,14 +248,16 @@ grants, deploy contracts, the shared doctor, the log rotation and the shared
 transaction, not `vps: no changes to apply`. The **second** `vps-apply` is the
 no-op pass (`last_pass`) that proves convergence; run it before accepting § 6.
 
-The first apply also retires RumaQ's legacy grant: the plan shows
+The first apply also retires RumaQ's legacy artifacts: the plan shows
 `vps: plan: retire /etc/sudoers.d/rumaq-scraper-deploy (legacy file, pinned
-sha256 …)` and the transaction logs `retired: …` before it deletes the file.
-The row pins the exact bytes RumaQ's installer wrote; if the file on the box has
-any other bytes the pass aborts **before installing anything** and prints both
-hashes. That is a stop-and-report condition: do not delete the file by hand and
-do not edit the pinned hash without a reviewed pull request. A missing file is
-already retired and is a no-op.
+sha256 …)`, plus the two rows for `/usr/local/sbin/rumaq-scraper-ingest-url`
+and `/etc/rumaq-scraper/render.env`, and the transaction logs `retired: …` as
+each file is deleted. Each row pins the exact bytes the old installer or the
+runbook produced; if a file on the box has any other bytes the pass aborts
+**before installing anything** and prints both hashes. That is a
+stop-and-report condition: do not delete a file by hand and do not edit a
+pinned hash without a reviewed pull request. A missing file is already retired
+and is a no-op, so the rows stay as standing guards.
 
 ## 6. Verify
 
@@ -254,6 +273,18 @@ systemctl is-active rumaq-scraper.timer              # expected: active (waiting
 systemctl list-timers rumaq-scraper.timer --no-pager # NEXT unchanged from § 3b
 sudo nginx -t
 bash /srv/vps-ops/doctor.sh
+sudo stat -c '%U:%G %a %n' /etc/rumaq /etc/rumaq/scraper.env
+# expected: root:root 750 for the directory and root:root 600 for the file
+systemctl cat rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service |
+  grep -F 'EnvironmentFile=/etc/rumaq/scraper.env'
+# expected: three lines, one per unit; no unit names /etc/rumaq-scraper
+sudo grep -E '^(RUMAQ_INGEST_URL|RUMAQ_PUBLISH)=' /etc/rumaq/scraper.env
+# expected: the production ingest route and RUMAQ_PUBLISH=true
+sudo test ! -e /usr/local/sbin/rumaq-scraper-ingest-url && echo "helper retired"
+sudo test ! -e /etc/rumaq-scraper/render.env && echo "render.env retired"
+# The old directory is empty after the move and the retirement; remove it in
+# this root session (the applier no longer declares or manages it).
+sudo rmdir /etc/rumaq-scraper 2>/dev/null || true
 sudo ls -l /etc/sudoers.d
 # expected: README, kajianq-deploy, homepage-deploy, gunbatte-deploy and
 # rumaq-deploy — four grants. rumaq-scraper-deploy (the retired RumaQ grant) is
@@ -332,6 +363,12 @@ Accept the bootstrap only when:
   the four grants (`kajianq-deploy`, `homepage-deploy`, `gunbatte-deploy`,
   `rumaq-deploy`) plus the packaged README, and the first transaction's journal
   records the retirement with the old bytes;
+- `/etc/rumaq/scraper.env` is root:root 0600, the three rumaq units read exactly
+  that path, and `RUMAQ_PUBLISH=true` plus the production `RUMAQ_INGEST_URL` are
+  still in it;
+- `/usr/local/sbin/rumaq-scraper-ingest-url` and
+  `/etc/rumaq-scraper/render.env` are gone (the journal records both
+  retirements), and the old `rmdir` left no directory behind;
 - the rumaq timer is still `enabled` + `active (waiting)` and its next elapse is
   unchanged;
 - the applier's journal contains no `ERROR`.
@@ -380,13 +417,14 @@ switched:
   deploy private keys and their `authorized_keys` lines (the accounts exist
   after bootstrap; every key is appended at its project's switch, § 8a), and the
   one-time `restic init` (KajianQ's setup path);
-- application deploys and secrets (`/etc/*/env`, `/etc/vps/deploy.key`);
+- application deploys and secrets (`/etc/*/*.env`, `/etc/vps/deploy.key`);
 - certificates (`certbot --nginx` / `certbot certonly`);
 - the `/srv/vps-ops` phase-3 cutover (root-owned dir + doctor): homepage no
   longer publishes the file, so the flip is a separate applier change when the
   owner is ready — `docs/DEPLOY.md` § `/srv/vps-ops`;
-- the live RumaQ timer and `RUMAQ_PUBLISH=true`: already on, and the apply must
-  preserve them (never reset from the template);
+- the live RumaQ timer, `RUMAQ_PUBLISH=true` and the single
+  `/etc/rumaq/scraper.env`: already on/live, and the apply must preserve them
+  (never reset from the template, never rewrite the file);
 - enabling branch protection (step 0) — until then the recorded decision lives
   in `/var/lib/vps/protection` and `vps-apply --status` keeps printing the gap.
 
@@ -491,9 +529,12 @@ was retired by the first apply, and the code tree is owned by the service user.
 | `refusing: ... uncommitted or untracked changes` | someone edited the checkout | inspect `git -C /var/lib/vps/repo status`; restore the tracked files, then let the timer run |
 | `refusing: commits that are not on origin/main` | an unpushed or unmerged commit is in the checkout | inspect `git log origin/main..HEAD`; do not reset blindly |
 | `cannot fetch` | key or known_hosts problem | re-run step 3's `GIT_SSH_COMMAND` by hand and read the ssh error |
-| `env file ... must be 0600` | permissions drifted | `chown root:root` and `chmod 600 /etc/kajianq/proxy.env` |
+| `env file ... must be 0600` | permissions drifted | `chown root:root` and `chmod 600 /etc/kajianq/proxy.env` (or the named file) |
 | `still carries the CHANGE_ME template value` | an env file was copied from its template and not edited | fill the value in the named file (§ 3b/§ 4), then let the next pass run |
+| `env file /etc/rumaq/scraper.env is missing` | the cutover move did not happen | move the live `/etc/rumaq-scraper/env` to `/etc/rumaq/scraper.env` as root (§ 3b); never copy the template over it |
 | `refusing to retire /etc/sudoers.d/rumaq-scraper-deploy: sha256 is ...` | the legacy grant's bytes are not the pinned ones (hand edit or another RumaQ revision) | stop and report both hashes; compare the file with RumaQ's `scraper/provision/vps/sudoers/rumaq-scraper-deploy`; never delete it by hand |
+| `refusing to retire /usr/local/sbin/rumaq-scraper-ingest-url: sha256 is ...` | the live helper is not the applier-installed source this row pins | stop and report both hashes; do not delete it by hand and do not edit the pin without a reviewed pull request |
+| `refusing to retire /etc/rumaq-scraper/render.env: sha256 is ...` | `render.env` is not the runbook-produced file the row pins | stop and report both hashes; if it is the superseded file, remove it in a root session and let the next pass run — never edit the pin to force it |
 | validation failed | nothing was installed | fix the config in a pull request; the next tick retries |
 | install failed, `rollback complete` | the box is back to its previous files | fix the cause; the transaction is in `/var/lib/vps/transactions/` |
 | `rollback FAILED` | do not apply again | inspect `/var/lib/vps/transactions/<id>/journal`, restore by hand, then re-run the bootstrap verification |

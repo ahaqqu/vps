@@ -281,12 +281,17 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
    key is appended at that repository's switch (§ 8a of the runbook), not at
    bootstrap; the mapping is in `docs/ACCESS.md`.
 3. Create the root-only env files from the templates and fill them in:
-   `/etc/homepage/proxy.env`, `/etc/gunbatte/proxy.env`,
-   `/etc/rumaq-scraper/env`, `/etc/rumaq-scraper/render.env` (0600 root:root).
-   **Never overwrite an existing file** — `/etc/rumaq-scraper/env` on the live
-   box holds the production keys and `RUMAQ_PUBLISH`, and the timer is already
-   enabled. The first apply refuses to render a project whose env file is
-   missing or loose.
+   `/etc/homepage/proxy.env`, `/etc/gunbatte/proxy.env` and
+   `/etc/rumaq/scraper.env` (0600 root:root; `/etc/rumaq` is 0750).
+   RumaQ's live secrets are in `/etc/rumaq-scraper/env`: **move that file** to
+   `/etc/rumaq/scraper.env` as root immediately before the first apply, then
+   verify `RUMAQ_INGEST_URL` and `RUMAQ_PUBLISH=true` are still present. The
+   move is the cutover; do not copy the template over the live file.
+   **Never overwrite an existing file** — the live file holds the production
+   keys and `RUMAQ_PUBLISH`, and the timer is already enabled. The first apply
+   refuses to render a project whose env file is missing or loose. It also
+   retires the old `render.env` and ingest-url helper on their pinned hashes;
+   do not remove those by hand.
 4. Retire the packaged logrotate stanzas by rename (keep `dpkg` from prompting
    on upgrade):
    `sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled` and the
@@ -342,7 +347,12 @@ in this PR would make the transitional state and `docs/ACCESS.md` disagree.
   artifact, upload as their own identity and run `vps-deploy <app>`. Their
   repository keys sit on `homepage-deploy`, `gunbatte-deploy` and
   `rumaq-deploy`; the old shared lines were removed from `kajianq-deploy`.
-  KajianQ's whole deploy remains on the legacy path until phase 3.
+  KajianQ's whole deploy remains on the legacy path until phase 3. RumaQ's old
+  install-path artifacts — the legacy sudoers fragment, the ingest-url helper
+  and `render.env` — are retired by hash-pinned rows when the consolidated env
+  change applies; the live env file moves to `/etc/rumaq/scraper.env`
+  immediately before that pass, so the single file owns `RUMAQ_INGEST_URL` and
+  no helper rewrites it.
 - **homepage's `/srv/vps-ops` publish** — already removed by homepage's
   contract switch; the remaining phase-3 change is the applier's root-owned
   rows — see the cutover order above.
@@ -363,7 +373,8 @@ here so they are not mistaken for omissions:
 | --- | --- |
 | create the project service account `rumaq-scraper` (`useradd`) | the applier installs files; `bin/bootstrap` creates the deploy identities, but the service account is package/project state |
 | append each repository's deploy public key to its identity's `authorized_keys` | the private key never reaches the box; the public half is added by the owner at bootstrap |
-| create `/etc/*/env` and fill secrets | secrets must never be committed; the applier refuses a missing/loose env file |
+| create `/etc/*/*.env` and fill secrets | secrets must never be committed; the applier refuses a missing/loose env file |
+| move RumaQ's live env file to `/etc/rumaq/scraper.env` | the move is the cutover, performed by the owner as root immediately before the first apply; the applier never installs or rewrites an env file |
 | rename packaged logrotate stanzas to `.disabled` | a one-time rename of package-owned files, not a file we own |
 | `certbot --nginx` / `certbot certonly` | certbot issues and edits certificates; the repository never holds a key or cert path |
 | install Chromium's apt shared libraries | package state, once, after the first RumaQ deploy |

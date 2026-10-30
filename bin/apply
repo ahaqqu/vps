@@ -958,7 +958,7 @@ plan_retirements() {
         current="$(sha256sum "${path}" | cut -d' ' -f1)" ||
             die "refusing to retire ${RETIRE_PATH[i]}: cannot read the file to hash it"
         if [ "${current}" != "${RETIRE_SHA256[i]}" ]; then
-            die "refusing to retire ${RETIRE_PATH[i]}: sha256 is ${current}, but ${RETIRE_PROJECT[i]}/manifest pins ${RETIRE_SHA256[i]}. Nothing was changed. Inspect the file; if its content is the intended legacy artifact, update the pinned hash in a pull request — never delete a sudoers grant on a hash mismatch."
+            die "refusing to retire ${RETIRE_PATH[i]}: sha256 is ${current}, but ${RETIRE_PROJECT[i]}/manifest pins ${RETIRE_SHA256[i]}. Nothing was changed. Inspect the file; if its content is the intended legacy artifact, update the pinned hash in a pull request — never delete a legacy file on a hash mismatch."
         fi
         RETIRE_ACTION[i]="retire"
     done

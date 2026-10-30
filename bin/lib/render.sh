@@ -5,8 +5,7 @@
 # shellcheck shell=bash
 
 # project_env_paths <project> — the env files this project declares, so a
-# refusal names the file(s) the value must come from. A project may declare
-# more than one (rumaq's service env and the canonical ingest URL).
+# refusal names the file(s) the value must come from.
 project_env_paths() {
     local project="$1" i paths=""
     for i in "${!ENV_PROJECTS[@]}"; do
@@ -16,13 +15,15 @@ project_env_paths() {
     printf '%s\n' "${paths:-${ENV_FILE[${project}]:-the env file}}"
 }
 
-# require_env_values <project>
+# require_env_values <project> [template]
 #
 # Every placeholder the renderer substitutes must be present and single-line:
 # a newline in a value silently splits a directive, and an empty one installs a
-# config that systemd/nginx accepts but that cannot work.
+# config that systemd/nginx accepts but that cannot work. A live apply also
+# refuses the template's deliberate CHANGE_ME; bin/plan renders the committed
+# example, where that placeholder is expected, so it passes `template`.
 require_env_values() {
-    local project="$1" var value where
+    local project="$1" mode="${2:-live}" var value where
     where="$(project_env_paths "${project}")"
     for var in ${REQUIRES[${project}]:-}; do
         value="${!var-}"
@@ -31,7 +32,10 @@ require_env_values() {
         fi
         case "${value}" in
             *$'\n'* | *$'\r'*) die "${project}: ${var} contains a newline" ;;
-            *CHANGE_ME*) die "${project}: ${var} still carries the CHANGE_ME template value; fill it in ${where}" ;;
+            *CHANGE_ME*)
+                [ "${mode}" = "template" ] ||
+                    die "${project}: ${var} still carries the CHANGE_ME template value; fill it in ${where}"
+                ;;
             *__[A-Z][A-Z0-9_]*__*) die "${project}: ${var} carries an unrendered placeholder" ;;
         esac
     done

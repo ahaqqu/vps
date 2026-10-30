@@ -22,6 +22,8 @@
 # Rendering uses each project's committed `env_example` file, so no root-only
 # value is needed and nothing here can read a real env file. A placeholder the
 # example does not define is a plan failure, exactly as it is an apply failure.
+# The one exception is the example's deliberate CHANGE_ME: the live apply
+# refuses it, but the plan renders the template and never installs.
 
 # Markdown backticks in the output are literal text, not an expansion.
 # shellcheck disable=SC2016
@@ -115,7 +117,7 @@ render_tree() {
             elif [ -n "${ENV_FILE[${project}]:-}" ]; then
                 die "${project}: renders placeholders but declares no env_example, so no plan can be rendered"
             fi
-            require_env_values "${project}"
+            require_env_values "${project}" template
             for i in $(seq 0 $((ART_COUNT - 1))); do
                 [ "${ART_PROJECT[i]}" = "${project}" ] || continue
                 kind="${ART_KIND[i]}"

@@ -20,7 +20,7 @@ Type=oneshot
 User=rumaq-scraper
 Group=rumaq-scraper
 WorkingDirectory=/var/lib/rumaq-scraper
-EnvironmentFile=/etc/rumaq-scraper/env
+EnvironmentFile=/etc/rumaq/scraper.env
 Environment=PLAYWRIGHT_BROWSERS_PATH=/srv/rumaq-scraper/browsers
 ExecStart=/usr/bin/bun /srv/rumaq-scraper/dist/index.js --self-check --state-dir=/var/lib/rumaq-scraper
 

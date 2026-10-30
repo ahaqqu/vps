@@ -26,16 +26,19 @@
 #   retire|<abs path>|<sha256>
 #                         delete one file this applier did not install (a
 #                         legacy artifact of a project's old installer) only
-#                         while its bytes still hash to <sha256>. The path must
-#                         be one file directly under /etc/sudoers.d whose
+#                         while its bytes still hash to <sha256>. The path is
+#                         either one file directly under /etc/sudoers.d whose
 #                         basename carries the project's name (host/ and ops/
-#                         exempt, as for artifacts). The hash is the
-#                         authorization: a mismatch refuses the whole apply
-#                         before anything is written, a match is journaled with
-#                         its bytes and deleted, a missing file is a no-op, and
-#                         the row stays as a standing guard. Every sudoers
-#                         change is re-checked with `visudo -cf` on the root
-#                         sudoers file afterwards
+#                         exempt, as for artifacts), or one exact path from the
+#                         project's retire namespace (not a directory root):
+#                           rumaq  /usr/local/sbin/rumaq-scraper-ingest-url
+#                                  /etc/rumaq-scraper/render.env
+#                         The hash is the authorization: a mismatch refuses the
+#                         whole apply before anything is written, a match is
+#                         journaled with its bytes and deleted, a missing file
+#                         is a no-op, and the row stays as a standing guard.
+#                         Every sudoers change is re-checked with `visudo -cf`
+#                         on the root sudoers file afterwards
 #   deploy_exec|<abs path>
 #                         an executable the project's own deploy ships; the only
 #                         extra path systemd-analyze may report "not executable"
@@ -85,7 +88,7 @@
 #   homepage  /srv/homepage
 #   gunbatte  /srv/gunbatte /srv/gunbatte.vps-staging /home/kajianq-deploy/gunbatte
 #   rumaq     /srv/rumaq-scraper /srv/rumaq-scraper.vps-staging
-#             /etc/rumaq-scraper /var/lib/rumaq-scraper
+#             /etc/rumaq /var/lib/rumaq-scraper
 #   vps       /etc/vps/deploy /srv/vps-incoming /srv/vps-staging
 #   ops       /srv/vps-ops
 #   host      (none — a shared directory needs an owning project)

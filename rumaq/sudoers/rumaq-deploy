@@ -29,9 +29,10 @@
 # shared kajianq-deploy account start/reset-failed of the nightly unit, restart
 # of the agent, and the ingest-url helper) is not managed here: the manifest's
 # `retire|` row deletes that exact file on the first apply while its pinned
-# sha256 matches, and re-runs visudo -cf afterwards. Until the project switches
-# to this contract, an operator re-runs the nightly or repairs the URL in a root
-# session.
+# sha256 matches, and re-runs visudo -cf afterwards. The helper itself and the
+# separate render.env it read are retired in the same pass; the single
+# `/etc/rumaq/scraper.env` owns RUMAQ_INGEST_URL, so a URL repair is a root edit
+# in the owner's session and no helper can rewrite the file.
 #
 # Exact commands, absolute paths, no wildcards. What this grant does NOT give
 # the identity: a root shell, daemon-reload, unit-file edits, any other app's

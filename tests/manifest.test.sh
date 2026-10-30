@@ -116,11 +116,35 @@ assert_manifest_refused "link with a mode" "a link's mode must be '-'"
 # The applier sources an env file as root and never installs it; a row that
 # could overwrite one would replace the file the next pass reads.
 case_dir artifact-env
-printf 'artifact|config|env/render.env.example|/etc/rumaq-scraper/env|root|root|600|shell\n' \
+printf 'artifact|config|env/scraper.env.example|/etc/rumaq/scraper.env|root|root|600|shell\n' \
     >>"${REPO}/rumaq/manifest"
 commit_repo "install the service env as an artifact"
 run_apply
 assert_manifest_refused "artifact env file" "is an operator-owned env file; declare it with env|"
+
+# 13. a retire row may not name a host file outside its exact legacy set -----
+# The retirement namespace is an exact-path list, not a directory root: a typo
+# or a widened path must refuse before anything is deleted.
+case_dir retire-foreign
+sed -i 's#^retire|/etc/rumaq-scraper/render.env|.*#retire|/etc/passwd|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#' \
+    "${REPO}/rumaq/manifest"
+commit_repo "retire a host file outside the legacy set"
+run_apply
+assert_manifest_refused "foreign retire path" "is not a legacy path declared for rumaq"
+
+case_dir retire-nested
+sed -i 's#^retire|/usr/local/sbin/rumaq-scraper-ingest-url|.*#retire|/usr/local/sbin/rumaq-scraper-ingest-url/extra|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#' \
+    "${REPO}/rumaq/manifest"
+commit_repo "retire a nested path outside the legacy set"
+run_apply
+assert_manifest_refused "nested retire path" "is not a legacy path declared for rumaq"
+
+case_dir retire-other-project
+sed -i 's#^retire|/usr/local/sbin/rumaq-scraper-ingest-url|.*#retire|/usr/local/sbin/gunbatte-nginx-reconcile|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#' \
+    "${REPO}/rumaq/manifest"
+commit_repo "retire another project's helper"
+run_apply
+assert_manifest_refused "another project's retire path" "is not a legacy path declared for rumaq"
 
 # 12. `env` is not an artifact validator: the env directive owns that gate ----
 case_dir env-validator

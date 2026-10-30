@@ -112,18 +112,27 @@ no group write, no setgid, and no helper involved. Gunbatte's and RumaQ's
 current deploys still authenticate as `kajianq-deploy`; their new identities'
 grants fail closed until each project changes to `vps-deploy`.
 
-Before the first apply the box carries a fifth fragment, RumaQ's
-`/etc/sudoers.d/rumaq-scraper-deploy`, written by RumaQ's old installer. It
-grants the shared `kajianq-deploy` account six commands: start the nightly job
-blocking and `--no-block`, reset its failed state, restart the Scrape Now agent,
-and run the root ingest-url helper. `rumaq/manifest` declares a `retire|` row
-for that exact file: the first apply deletes it only while its bytes still hash
-to the pinned sha256, journals it for rollback, and re-runs `visudo -cf` on the
-installed sudoers tree. A hash mismatch aborts the apply before anything is
-written. **After the first apply the installed grant files are four** —
+RumaQ's old fifth fragment, `/etc/sudoers.d/rumaq-scraper-deploy`, was written
+by RumaQ's old installer. It granted the shared `kajianq-deploy` account six
+commands: start the nightly job blocking and `--no-block`, reset its failed
+state, restart the Scrape Now agent, and run the root ingest-url helper.
+`rumaq/manifest` declares a `retire|` row for that exact file: the applier
+deleted it only while its bytes still hashed to the pinned sha256, journaled it
+for rollback, and re-ran `visudo -cf` on the installed sudoers tree. A hash
+mismatch aborts the apply before anything is written, and the row stays as a
+standing guard. The consolidated env change retires the helper itself and the
+separate `render.env` it read in the same way; the single
+`/etc/rumaq/scraper.env` now owns `RUMAQ_INGEST_URL`, so no helper can rewrite
+the root-only file. **The installed grant files are four** —
 `/etc/sudoers.d/kajianq-deploy` (legacy, frozen for phase 2),
 `/etc/sudoers.d/homepage-deploy`, `/etc/sudoers.d/gunbatte-deploy` and
 `/etc/sudoers.d/rumaq-deploy` — and each names one account and one app.
+
+RumaQ's env cutover is a one-time owner action: the live secrets file is moved
+to `/etc/rumaq/scraper.env` as root immediately before that apply, mode 0600,
+and `RUMAQ_INGEST_URL` / `RUMAQ_PUBLISH=true` are kept unchanged. The applier
+never installs or rewrites an env file, so the move is the only writer of the
+new path until the owner edits it.
 
 **May run, exact commands (phase 2):**
 
@@ -192,7 +201,7 @@ reload systemd or write `/etc`.
   env template or deploy contract is PR-only through this repository and the
   root applier;
 - `rsync`/`cp`/`sed` into `/etc`, `/usr`, `/srv/vps-ops`, or another app's tree;
-- read `/etc/*/env`, `/etc/*/proxy.env`, `/etc/vps/deploy.key` or
+- read `/etc/*/*.env`, `/etc/*/proxy.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (all root-only; `vps-deploy` reads the config for
   it);
 - deploy an app it has no grant for, pass a path to `vps-deploy`, or re-point
@@ -242,7 +251,8 @@ or reach Postgres as any role but `kajianq`.
 System user, no login, no sudo. Runs the nightly oneshot, the self-check and
 the Scrape Now agent. Owns `/srv/rumaq-scraper`, reads `/srv/rumaq-scraper` as
 itself, and writes only `/var/lib/rumaq-scraper` (`ReadWritePaths`); outbound
-network only. Its env is systemd-supplied from `/etc/rumaq-scraper/env`.
+network only. Its env is systemd-supplied from `/etc/rumaq/scraper.env`, the
+single root-only file that also holds `RUMAQ_INGEST_URL`.
 
 **Can never:** sudo, write another app's files, or touch `/etc`.
 
