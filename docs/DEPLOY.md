@@ -127,11 +127,14 @@ owner/group with the existing path, and `install_dirs` runs `chown`/`chmod`
 when either differs; it is metadata-converging, not create-only, and the
 journal records the previous mode. The mode is applied exactly (the applier
 writes a five-digit mode, so GNU chmod cannot keep the legacy setgid bit). From
-then on the retired homepage rsync as
-`kajianq-deploy` fails closed, and only `vps-deploy` writes the tree. A tree a
-service identity owns (gunbatte's state, rumaq's `browsers/`) is the stated
-per-identity residual in `docs/ACCESS.md`; the per-app grants, not a
-filesystem mode, remain the boundary that closes `vps-deploy <other-app>`.
+then on the retired homepage rsync as `kajianq-deploy` fails closed, because it
+cannot create, replace or remove entries in the root-owned directory. The first
+helper deploy replaces every entry root-owned; until that swap, files already
+inside keep their previous owners, so run `vps-deploy homepage` promptly after
+the key switch. A tree a service identity owns (gunbatte's state, rumaq's
+`browsers/`) is the stated per-identity residual in `docs/ACCESS.md`; the
+per-app grants, not a filesystem mode, remain the boundary that closes
+`vps-deploy <other-app>`.
 
 ## 4. Health and rollback
 

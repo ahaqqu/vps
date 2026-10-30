@@ -69,7 +69,7 @@ itself consumes no box resources.
 | Database `kajianq` / role `kajianq` | database + role | `postgres://kajianq@localhost:5432/kajianq` | kajianq | `kajianq/env/api.env.example` | Password root-only; no shared database |
 | `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | Owned by `kajianq-deploy`; read-only to the API |
 | `/srv/kajianq-src` | checkout | re-render KajianQ provisioning | kajianq | `kajianq/README.md` | Retired at the phase-3 switchover |
-| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; `vps-deploy` is the only writer, nginx reads it world-readable, and the retired legacy rsync as `kajianq-deploy` fails closed |
+| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; `vps-deploy` is the only writer (its first swap makes every entry root-owned), nginx reads it world-readable, and the retired legacy rsync as `kajianq-deploy` fails closed |
 | `/srv/gunbatte/website` | published tree | static marketing site | gunbatte | `gunbatte/manifest` | World-readable; published from the app tree |
 | `/home/kajianq-deploy/gunbatte` | deployed tree + state | binary, viewer, website, `ladder.db`, `replays/` | gunbatte | `gunbatte/deploy.conf` | State paths preserved across a swap |
 | `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `rumaq-scraper` 0755; the deploy identity can write only `browsers/` |

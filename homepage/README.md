@@ -5,8 +5,8 @@ server block. This directory owns the host side of it — the site template, the
 root-only render env template, the deploy contract, the deploy grant, and the
 deploy target's metadata. The content itself is deployed through `vps-deploy`
 by `homepage-deploy` (see `docs/DEPLOY.md`). The target is `root:root 0755`, so
-nginx reads it world-readable and no deploy identity owns the live tree; the
-legacy homepage rsync as `kajianq-deploy` is not a writer after the first apply.
+nginx reads it world-readable and no deploy identity owns the target directory;
+the legacy homepage rsync as `kajianq-deploy` is not a writer after the first apply.
 The box-level nginx log rotation is shared with gunbatte and lives in `host/`.
 
 ## What is here
@@ -24,7 +24,8 @@ The box-level nginx log rotation is shared with gunbatte and lives in `host/`.
 `/srv/homepage` is `root:root 0755`; the applier's `dir` row converges an
 existing path to that posture on every pass, so the first apply changes the
 legacy `ahaqqu:kajianq-deploy 2775` directory instead of skipping it. Only
-`vps-deploy` writes the tree after that. The owner's key switch — append the
+`vps-deploy` writes the tree from then on; its first deploy replaces every
+entry root-owned. The owner's key switch — append the
 homepage repository's public key to `homepage-deploy`, point its deploy at the
 account, prove one deploy, then remove the old `kajianq-deploy` line — is in
 `docs/ACCESS.md` and `runbook/BOOTSTRAP.md` § 8a.

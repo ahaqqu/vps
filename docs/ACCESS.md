@@ -167,13 +167,16 @@ bash /srv/vps-ops/doctor.sh
   bounds the process; moving gunbatte to its own service account is the revisit
   trigger.
 - `/srv/homepage` is `root:root 0755` after the first apply, so no deploy
-  identity owns the live tree and the retired homepage rsync as
-  `kajianq-deploy` cannot write it. The applier's `dir` row is
-  metadata-converging, not create-only: the first apply compares the existing
-  path with `root:root 0755` and runs `chown`/`chmod` when either differs; the
-  mode is applied exactly, so the legacy setgid bit does not survive (the
-  applier journal records the old mode). `vps-deploy` is the only writer from
-  then on; nginx reads the tree world-readable.
+  identity owns the target directory and the retired homepage rsync as
+  `kajianq-deploy` cannot create, replace or remove entries. The applier's
+  `dir` row is metadata-converging, not create-only: the first apply compares
+  the existing path with `root:root 0755` and runs `chown`/`chmod` when either
+  differs; the mode is applied exactly, so the legacy setgid bit does not
+  survive (the applier journal records the old mode). Files already inside keep
+  their previous owners until the first helper deploy, which replaces every
+  entry root-owned — run `vps-deploy homepage` promptly after the key switch.
+  From that swap on, `vps-deploy` is the only writer; nginx reads the tree
+  world-readable.
 - `/srv/rumaq-scraper` is owned by the service user `rumaq-scraper` so the code
   tree cannot be rewritten directly by the deploy identity; only the
   `browsers/` cache is `rumaq-deploy`-owned. The helper still owns the swap.
