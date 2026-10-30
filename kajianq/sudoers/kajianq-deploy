@@ -2,34 +2,32 @@
 # grant, installed by the applier at /etc/sudoers.d/kajianq-deploy (root:root
 # 0440) after `visudo -cf` accepts it: a malformed file in sudoers.d can lock
 # sudo out of the box entirely, so the parse is a gate in front of the install,
-# not a check after it. KajianQ's provision/vps/ carries the same bytes.
+# not a check after it.
 #
 # The account name is a literal, not a substituted placeholder, on purpose.
 # sudoers grants are per-username, so a configurable name would let this grant
 # and the CI variable VPS_USER (which the deploy workflow passes as
 # KAJIANQ_DEPLOY_USER) disagree — the deploy would then fail with a confusing
 # "password is required" instead of a named mismatch. One name, three places
-# that must agree, and tests/scripts/vps-hardening.test.mjs fails the build when
-# they stop agreeing.
+# that must agree: `vps/identities`, this grant, and KajianQ's `vars.VPS_USER`
+# (exported as `KAJIANQ_DEPLOY_USER`); `tests/docs.test.sh` pins the first two.
 #
-# This grant is the bridge between two deploy paths. The shared contract is
-# installed at /etc/vps/deploy/kajianq.conf, so the identity may run
-# `vps-deploy kajianq` (deploy and `--rollback`) and the four bounded service
-# verbs for the units it declares — `kajianq-api.service`. The deploy workflow
-# still ships with rsync, so the legacy commands ride the same NOPASSWD line:
-# restart the API unit after the rsync, start the session-reclamation oneshot
-# once so a rotated env var fails the deploy instead of surfacing at 03:17, and
-# two READ-ONLY diagnostics (`nginx -t` validates, `certbot certificates` lists;
-# neither writes state). The post-deploy doctor gate (deploy.sh §5) runs the
-# shared-box sweep from ahaqqu/homepage as this identity, and without the
-# diagnostics the sweep can only warn that the config is unverifiable.
+# The shared contract is installed at /etc/vps/deploy/kajianq.conf, and the
+# helper is KajianQ's deploy path: `kajianq-deploy` uploads
+# /srv/vps-incoming/kajianq.tar.gz and runs `vps-deploy kajianq`, which verifies
+# the artifact, swaps /srv/kajianq, restarts kajianq-api.service and
+# health-checks /v1/health. The helper owns that restart, so the identity needs
+# no API restart command of its own; `--rollback` restores the previous tree,
+# and the four bounded verbs act only on the units the contract declares —
+# `kajianq-api.service`, never a timer.
 #
-# Only the restart line is scheduled for removal. When KajianQ's deploy
-# switches to `vps-deploy kajianq`, the helper restarts kajianq-api.service
-# itself, so /usr/bin/systemctl restart kajianq-api.service goes. The cron
-# start stays because deploy.sh still fires the session-reclamation oneshot
-# after the swap, and the two read-only diagnostics stay for the doctor gate
-# every deploy ends with.
+# The cron start is the post-swap proof deploy.sh still runs: once the helper
+# returns, the deploy fires the session-reclamation oneshot once so a rotated
+# env var fails the deploy instead of surfacing at 03:17. The two READ-ONLY
+# diagnostics feed the doctor gate that ends KajianQ's deploy (`nginx -t` validates,
+# `certbot certificates` lists; neither writes state); without them the
+# shared-box sweep this applier installs at `/srv/vps-ops/doctor.sh` can only
+# warn that the config is unverifiable.
 #
 # Exact commands, absolute binary paths, no wildcards: wildcard arguments in
 # sudoers are the classic privilege-escalation footgun. What this grant does NOT
@@ -38,10 +36,10 @@
 # provider keys and the database password stay unreadable from that session).
 #
 # Stated rather than left implicit: the deploy identity ships the code
-# kajianq-api.service executes and may restart that unit, so it is trusted
-# equivalently to the serving process. A stronger boundary needs a root-owned
-# installer that reads no deploy-supplied scripts and is recorded as ADR-0044's
-# revisit trigger, not pretended here.
+# kajianq-api.service executes and may restart that unit through the helper, so
+# it is trusted equivalently to the serving process. A stronger boundary needs
+# a root-owned installer that reads no deploy-supplied scripts and is recorded
+# as ADR-0044's revisit trigger, not pretended here.
 
 # The deploy's ssh calls are non-interactive and allocate no pty. Debian's
 # default does not set requiretty, but naming the precondition keeps this grant
@@ -54,7 +52,6 @@ kajianq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy kajianq, \
                                     /usr/local/sbin/vps-deploy kajianq stop, \
                                     /usr/local/sbin/vps-deploy kajianq restart, \
                                     /usr/local/sbin/vps-deploy kajianq status, \
-                                    /usr/bin/systemctl restart kajianq-api.service, \
                                     /usr/bin/systemctl start kajianq-cron.service, \
                                     /usr/sbin/nginx -t, \
                                     /usr/bin/certbot certificates

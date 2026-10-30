@@ -178,9 +178,9 @@ applied commit equals `git -C /var/lib/vps/repo rev-parse HEAD`, and the second
 pass reports `last_pass`; `nginx -t` is green and the API health check answers;
 `/usr/local/sbin/vps-deploy`, `/usr/local/lib/vps-deploy-config.sh` and
 `/etc/vps/deploy/*.conf` are root-owned; `/srv/vps-ops` and `doctor.sh` are
-`root:root 755`; each
-`/etc/sudoers.d/*-deploy` names only its own identity and app, `kajianq-deploy`
-carries `vps-deploy kajianq` plus its four legacy commands (only the restart goes at the switch), and four grants exist;
+`root:root 755`; each `/etc/sudoers.d/*-deploy` names only its own identity and
+app, `kajianq-deploy` may run `vps-deploy kajianq` and `--rollback`, its four
+service verbs, the cron start and the two diagnostics, and four grants exist;
 `/etc/rumaq/scraper.env` is root:root 0600, the three units read it,
 `RUMAQ_PUBLISH=true` and the production `RUMAQ_INGEST_URL` survive, the retired
 files are gone, and the rumaq timer is still enabled + active with an unchanged
@@ -213,8 +213,8 @@ gunbatte or RumaQ with [ACCESS](../docs/ACCESS.md); `kajianq-deploy` keeps Kajia
 
     # 2. switch the homepage repository's CI deploy to `homepage-deploy` /
     #    `vps-deploy homepage`, merge, and prove one deploy. No old-path fallback:
-    #    /srv/homepage is root:root 0755, so the retired rsync as `kajianq-deploy`
-    #    fails closed and has no `vps-deploy` grant.
+    #    /srv/homepage is root:root 0755, so an rsync as `kajianq-deploy` fails
+    #    closed, and that account may only run its grant.
 
     # 3. remove ONLY that key's line from the shared account, by fingerprint.
     fp="$(ssh-keygen -lf ~/.ssh/homepage-deploy.pub | awk '{print $2}')"

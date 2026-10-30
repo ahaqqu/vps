@@ -9,10 +9,9 @@
 # The point of one account per app is that a repository key can run only its
 # own app's `vps-deploy`: no account appears twice, so no grant is additive on
 # another app's identity. `kajianq-deploy` is KajianQ's deploy identity and the
-# service user gunbatte runs as: the shared contract is installed at
-# /etc/vps/deploy/kajianq.conf, and the legacy restart stays as a bridge until
-# KajianQ's deploy switches to `vps-deploy kajianq`; the cron start and the two
-# diagnostics stay.
+# service user gunbatte runs as: it uploads /srv/vps-incoming/kajianq.tar.gz,
+# runs `vps-deploy kajianq` (the helper in /etc/vps/deploy/kajianq.conf owns the
+# swap and the API restart), then the cron start and the two doctor diagnostics.
 #
 # name|group|home|shell|app|upload-group
 kajianq-deploy|kajianq-deploy|/home/kajianq-deploy|/bin/bash|kajianq|vps-upload

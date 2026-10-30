@@ -1,5 +1,5 @@
-# provision/vps/systemd/kajianq-backup.service — the daily encrypted backup
-# (ADR-0043 decision 4, #180). Installed by provision/vps/apply.sh.
+# kajianq/systemd/kajianq-backup.service — the daily encrypted backup
+# (ADR-0043 decision 4, #180). Installed by the vps applier.
 #
 # ExecStart names a DEPLOYED artifact (api/backup.js, bundled by
 # provision/vps/deploy/deploy.sh), not a path in the repository checkout. It

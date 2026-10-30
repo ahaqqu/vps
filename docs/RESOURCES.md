@@ -14,7 +14,7 @@ the grammar.
 `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (disk is scarce),
 Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
 `ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`
-and `kajianq-deploy` (its shared contract is installed; the legacy restart remains a bridge). Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
+and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
 
 ## Applications
 
@@ -47,17 +47,17 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
-| `/srv/vps-ops` | shared directory | `/srv/vps-ops` | ops | `ops/manifest` | `root:root` 755; installed by the applier; every deploy gate reads the doctor from it |
-| `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | `root:root` 755; installed by the applier; run by every deploy gate |
+| `/srv/vps-ops` | shared directory | `/srv/vps-ops` | ops | `ops/manifest` | `root:root` 755; installed by the applier; the KajianQ, RumaQ and gunbatte deploy gates read the doctor from it |
+| `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | `root:root` 755; installed by the applier; run by the KajianQ, RumaQ and gunbatte deploy gates |
 | Port 80 / 443 | listening socket | nginx (`www-data`) | host | `host/manifest` | Package-managed; sites are the project artifacts |
 | Port 8787 | loopback socket | `kajianq-api.service` | kajianq | `kajianq/systemd/kajianq-api.service` | Bound on `127.0.0.1` only |
 | Port 8321 | loopback socket | `gunbatte.service` | gunbatte | `gunbatte/systemd/gunbatte.service` | Bound on `127.0.0.1` only |
 | Port 5432 | loopback socket | Postgres 17 cluster `main` | kajianq | `kajianq/postgres/99-kajianq.conf` | `listen_addresses = 'localhost'`; no remote access |
 | Postgres cluster 17 `main` | database cluster | `/var/lib/postgresql/17/main`; `localhost:5432` | kajianq | `kajianq/postgres/99-kajianq.conf` | Only KajianQ uses Postgres; pgvector extension |
 | Database `kajianq` / role `kajianq` | database + role | `postgres://kajianq@localhost:5432/kajianq` | kajianq | `kajianq/env/api.env.example` | Password root-only; no shared database |
-| `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | After the first helper swap `root:root` 755; today `kajianq-deploy`-owned; read-only to the API |
+| `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | `root:root` 755; the helper is its only writer; read-only to the API |
 | `/srv/kajianq-src` | checkout | KajianQ provisioning re-render | kajianq | `kajianq/README.md` | Owner-managed; not a deploy target |
-| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; only `vps-deploy` writes it; nginx reads it world-readable; the legacy `kajianq-deploy` rsync fails closed |
+| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; only `vps-deploy` writes it; nginx reads it world-readable; a deploy identity's rsync fails closed |
 | `/srv/gunbatte/website` | published tree | static marketing site | gunbatte | `gunbatte/manifest` | World-readable; published from the app tree |
 | `/home/kajianq-deploy/gunbatte` | deployed tree + state | binary, viewer, website, `ladder.db`, `replays/` | gunbatte | `gunbatte/deploy.conf` | State paths preserved across a swap |
 | `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `rumaq-scraper` 0755; the deploy identity can write only `browsers/` |
@@ -83,14 +83,14 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; only the owner writes it |
-| `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` + four verbs for `kajianq-api.service`, with four legacy commands (only the restart goes at the switch) | kajianq | `kajianq/sudoers/kajianq-deploy` | Bridge: the contract is installed, the deploy still ships with rsync |
+| `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + the post-swap cron start + two read-only diagnostics | kajianq | `kajianq/sudoers/kajianq-deploy` | No raw `systemctl` restart; the helper owns the swap and the restart |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
 | `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` deploy/rollback + four bounded service verbs + diagnostics | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync; the live timer is refused |
 | `/home/homepage-deploy/.ssh/authorized_keys` | deploy key | homepage repository key | homepage | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
 | `/home/gunbatte-deploy/.ssh/authorized_keys` | deploy key | gunbatte repository key | gunbatte | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
 | `/home/rumaq-deploy/.ssh/authorized_keys` | deploy key | RumaQ repository key | rumaq | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
-| `/home/kajianq-deploy/.ssh/authorized_keys` | deploy key | KajianQ repository key + the running gunbatte service | kajianq | `vps/identities` | KajianQ's key and gunbatte's service account; `vps-deploy kajianq` grant (bridge) |
+| `/home/kajianq-deploy/.ssh/authorized_keys` | deploy key | KajianQ repository key + the running gunbatte service | kajianq | `vps/identities` | KajianQ's key and gunbatte's service account; the `vps-deploy kajianq` grant |
 | `/etc/logrotate.d/vps-nginx-logs` | logrotate stanza | nginx access/error + gunbatte/homepage vhosts | host | `host/logrotate/vps-nginx-logs` | Shared by homepage and gunbatte; one owner per log file; 14-day window |
 | `/etc/logrotate.d/kajianq-proxy` | logrotate stanza | `kajianq.access.log`, `kajianq.error.log` | kajianq | `kajianq/logrotate/kajianq-proxy` | Personal-data retention: 14 days |
 | `/etc/logrotate.d/kajianq-postgres` | logrotate stanza | `/var/log/postgresql/*.log` | kajianq | `kajianq/logrotate/kajianq-postgres` | `su postgres postgres` |
@@ -188,7 +188,7 @@ executable copy of the lists; a record change updates this table in the same PR.
 ## Runbooks
 
 - **The shared gate** — `doctor.sh` (`ops/doctor.sh` → `/srv/vps-ops/doctor.sh`),
-  run by every app's post-deploy gate; it is world-readable, so **never put a
+  run by each doctor-bearing app's post-deploy gate; it is world-readable, so **never put a
   secret in it.** If `nginx -t` fails box-wide, check
   `/etc/nginx/sites-enabled/` for a stray file first: move anything that is not
   an app symlink out (e.g. to `/root/`), then re-run `nginx -t`.

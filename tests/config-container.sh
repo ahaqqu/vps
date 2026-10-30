@@ -7,8 +7,8 @@
 # `requiretty` option the grant still sets (Debian 12 accepts it), and a
 # logrotate file with `su postgres postgres` cannot be read by a non-root CI
 # user at all. Judging them on the runner would either redden CI forever or
-# force changes to files the deploy still compares byte-for-byte. A Debian 12
-# container asks the question the box will ask.
+# force changes to files the box installs as they are. A Debian 12 container
+# asks the question the box will ask.
 #
 # Both gates have a negative control: a file the tool must reject, so a green
 # line here cannot be vacuous.

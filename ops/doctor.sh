@@ -2,10 +2,10 @@
 # ops/doctor.sh — read-only health sweep for the ahaqqu.com VPS.
 #
 # The canonical copy. The applier installs it at /srv/vps-ops/doctor.sh
-# (root:root 755; docs/DEPLOY.md records the posture); every app's post-deploy
-# gate runs that one file, so there are no vendored duplicates to drift.
-# docs/RESOURCES.md is the host inventory — including the DNS zone table — this
-# sweep checks against.
+# (root:root 755; docs/DEPLOY.md records the posture); the KajianQ, RumaQ and
+# gunbatte post-deploy gates run that one file, so there are no vendored
+# duplicates to drift. docs/RESOURCES.md is the host inventory — including the
+# DNS zone table — this sweep checks against.
 #
 # It checks the SHARED machinery — nginx config, sites-enabled hygiene, failed
 # units, certificates, public DNS, disk, expected listeners — without changing
@@ -96,7 +96,7 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
     elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ]; then
         bad "$unit: not installed (docs/RESOURCES.md says it should be)"
     else
-        note "$unit: not installed (kajianq's timers — re-run its apply.sh if the box should have them)"
+        note "$unit: not installed (kajianq's timers — re-run vps-apply if the box should have them)"
     fi
 done
 
