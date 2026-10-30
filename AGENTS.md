@@ -9,35 +9,58 @@ doctor. A merged pull request is the deploy: a root-owned applier fetches
 Read first: `README.md`, `docs/ACCESS.md`, `docs/DEPLOY.md`,
 `docs/RESOURCES.md`, and `runbook/BOOTSTRAP.md` (bootstrap and cutover).
 
-## Hard rules
+## Do
 
-- **Never edit the live box by hand for a configuration change.** No direct
+- **Read before editing:** `README.md`, `docs/ACCESS.md`, `docs/DEPLOY.md`,
+  `docs/RESOURCES.md`, `runbook/BOOTSTRAP.md`, and the app's `manifest`, units
+  and nginx source.
+- **Put host config in a manifest row**, with its tests and docs in the same
+  PR — never in an ad-hoc script, a copy under an app repository, or a live
+  edit.
+- **Run the gates:** `bash tests/run.sh`, `bin/check-secrets`, `bin/plan`; use
+  `bin/apply --dry-run` when the installed posture matters, and the container
+  gates when nginx, sudoers, logrotate or packages change.
+- **Use the app's own deploy identity** and `sudo -n /usr/local/sbin/vps-deploy
+  <app>`. For service control use only
+  `vps-deploy <app> start|stop|restart|status`, limited to the `.service` units
+  in that app's contract.
+- **Remove a live file with a hash-pinned `retire|<path>|<sha256>` row**; use
+  `once`/`once-render` only for genuinely install-once files (certbot's TLS
+  files are the example).
+- **Keep `/var/lib/vps/repo`** root-owned, clean, `main`-only,
+  fast-forward-only and symlink-free.
+- **Keep secrets in root-only env files** created by the owner; commit only
+  `*.example` templates with `CHANGE_ME`, and confirm `bin/check-secrets`.
+- **Reconcile break-glass changes here** in the same session that you make
+  them.
+- **After merge, verify** with `vps-apply --status`,
+  `journalctl -u vps-apply.service`, `/srv/vps-ops/doctor.sh` and the app's
+  live URL.
+- **Open a PR and let review and CI finish**; the owner or the manager acting
+  with the owner's authority merges it.
+
+## Don't
+
+- **Don't edit the live box by hand** for a configuration change: no direct
   edits to `/etc/nginx`, systemd units/timers, `/etc/sudoers.d`, logrotate,
-  applier files or app trees. Break-glass repair is allowed only to restore
-  service, and the same change must be reconciled here in the same session.
-- **One writer.** The applier runs as root from `/var/lib/vps/repo`; do not add
-  a second bootstrap/apply/copy path, and do not run project scripts as root.
-  The checkout must stay root-owned, clean, `main`-only, fast-forward-only,
-  and symlink-free (`require_checkout_ownership`/`verify_checkout`).
-- **Everything host-level is a manifest row.** Read the app's `manifest` and
-  the row grammar before adding a file. Use `bin/plan` and the test suite:
-  `bash tests/run.sh`, `bin/check-secrets`, `bin/plan`. Render with
-  `bin/apply --dry-run` when you need the exact installed bytes.
-- **Secrets never enter the repository.** Root-only env files are created by
-  the owner; templates are `*.example` with `CHANGE_ME`. The applier refuses a
-  missing or loose env file. Do not print, copy or commit `/etc/*/*.env`.
-- **Identities are per app:** `homepage-deploy`, `gunbatte-deploy`,
-  `rumaq-deploy`, and the frozen legacy `kajianq-deploy`. Each repository's
-  key reaches only its own identity; the grants are the app's
-  `sudoers/<identity>` fragment. Never widen a grant to make a deploy work.
-- **Service operations are bounded.** After the service-verb change, an
-  identity may run only
-  `sudo -n /usr/local/sbin/vps-deploy <app> start|stop|restart|status` on the
-  `.service` units in its contract. Timers are refused, as are apps with no
-  units (homepage). A raw `systemctl` grant is a regression.
-- **Review still applies.** Branch protection is not enforced on this
-  repository (accepted risk); that is not permission to skip the review or CI.
-  A PR is merged by the owner or the manager acting with the owner's authority.
+  `/srv/vps-ops`, `/srv/vps-incoming` or an app tree.
+- **Don't add a second writer** — no bootstrap/apply/rsync/copy path other than
+  the applier and the project's `vps-deploy` contract, and never run project
+  scripts as root.
+- **Don't widen a grant** to make a deploy work: no raw `systemctl`, `nginx`,
+  `certbot` or shared-identity command outside the app's sudoers fragment.
+- **Don't put secrets, private keys, env values or host config in an app
+  repository.**
+- **Don't delete or overwrite a live file outside a manifest row** — no
+  unpinned `rm`, and no `retire|` without the exact current hash.
+- **Don't add a timer to a service verb** or grant a timer; timers are refused
+  on purpose.
+- **Don't skip review or CI because branch protection is absent** — that
+  absence is an accepted risk, not permission.
+- **Don't run `bin/bootstrap` or `bin/apply` as a routine change**; bootstrap is
+  the one-time owner step, and apply is root-only.
+- **Don't “fix forward” by hand after a red apply or doctor**; the apply rolls
+  back, and the fix belongs in the manifest.
 
 ## Changing an app contract
 
