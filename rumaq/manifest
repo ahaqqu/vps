@@ -1,5 +1,5 @@
 # rumaq/manifest — the host artifacts the root applier installs for the RumaQ
-# price scraper. One directive per line; see kajianq/manifest for the format.
+# price scraper. One directive per line; see docs/APPLIER.md for the format.
 #
 # The scraper is a headless nightly oneshot plus a long-lived "Scrape Now"
 # agent. It has no inbound listener and no nginx site: the only network it

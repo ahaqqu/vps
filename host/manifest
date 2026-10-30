@@ -1,4 +1,4 @@
-# host/manifest — shared host files. One directive per line; see kajianq/manifest
+# host/manifest — shared host files. One directive per line; see docs/APPLIER.md
 # for the field-by-field format.
 #
 # Files here belong to the host itself, not to one project. Only this directory

@@ -1,51 +1,35 @@
-# kajianq/ — KajianQ's host configuration
+# kajianq — KajianQ host configuration
 
-Everything the box needs to serve KajianQ that is **not** application code: the
-nginx site, the service units and timers, log rotation, the Postgres posture,
-journald retention, the deploy identity's sudoers grant, the backup start
-marker, and the environment templates for the files that stay root-only on the
-box.
+Everything the box needs to serve KajianQ that is not application code: nginx
+site, units and timers, log rotation, Postgres posture, journald retention, the
+deploy grant, the backup marker and env templates. Code and deploy:
+[ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ).
 
-`manifest` is the whole contract. The root applier reads it and nothing else:
-which file goes where, who owns it, what mode it gets, how it renders and which
-validator gates it. Adding an artifact is a manifest row plus the file; the
-applier does not need a code change for a new unit or a new site in this
-project's namespace.
+| Path | Installed as |
+| --- | --- |
+| `manifest` | — (the whole contract; [grammar](../docs/APPLIER.md)) |
+| `nginx/kajianq.conf` | `/etc/nginx/sites-available/kajianq.conf`, cert-only pattern |
+| `systemd/kajianq-api.service` | `/etc/systemd/system/kajianq-api.service` |
+| `systemd/kajianq-cron.*`, `kajianq-backup.*` | units + timers (03:17 / 03:15) |
+| `logrotate/kajianq-proxy`, `kajianq-postgres` | `/etc/logrotate.d/` |
+| `postgres/99-kajianq.conf`, `journald/kajianq.conf` | server drop-ins |
+| `sudoers/kajianq-deploy` | `/etc/sudoers.d/kajianq-deploy` |
 
-## What is not here
+## Deploy
 
-- **Secrets.** `env/` holds `*.example` templates with placeholder values only.
-  The real files are root-owned on the box (`/etc/kajianq/*.env`) and never
-  enter git. `bin/check-secrets` fails CI if a secret-shaped file or value is
-  committed.
-- **Application code and the deploy path.** The API/Web bundles, the backup
-  scripts, and `deploy.sh` still ship from the KajianQ repository; the deploy
-  path is unchanged by this repository. `env/deploy.env.example` is here
-  because its values describe this host, not because the applier runs it.
+KajianQ's deploy stays in its own repository and uses its legacy identity. The
+[deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
+runs as `kajianq-deploy`, whose grant is exactly `systemctl restart
+kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and
+`certbot certificates`; no `vps-deploy`. Keep every installed file byte-identical
+to KajianQ's `provision/vps/` copy, comments included: a comment edit changes the
+mtime its deploy compares and reddens it ([ACCESS](../docs/ACCESS.md)).
 
-## Migration fidelity (phase 1)
+## Env and TLS
 
-These files are byte-identical to the ones in KajianQ's `provision/vps/` at the
-moment of migration, including their provenance comments. That is deliberate:
-KajianQ's deploy still compares the installed files against its own copies, so
-a comment-level difference would redden every deploy before the switchover. The
-provenance comments name the old path until the switchover retires it in one
-pass; do not "fix" them here without doing that pass.
+`/etc/kajianq/{proxy,api,backup}.env` are root-only (`root:root 0600`) and never
+committed; `deploy.env` lives on the deploying machine. The site is cert-only:
+certbot edits no server block, so this template stays authoritative and may be
+overwritten ([RESOURCES](../docs/RESOURCES.md) shared rules).
 
-The applier's first pass over an unchanged box writes nothing: an artifact whose
-bytes, owner and mode already match is `unchanged`, which keeps the recorded
-mtimes that KajianQ's deploy reads as "this definition changed".
-
-## Changing something here
-
-1. Branch, edit the file and, if the destination or mode changes, the manifest
-   row. One logical change per pull request.
-2. `bin/plan --repo . --base origin/main` shows the rendered diff a reviewer
-   will get. CI also renders the site and runs `nginx -t` in a container and
-   `systemd-analyze verify` on the units.
-3. Merge is the deploy: the timer on the box picks the protected branch up
-   within its interval and applies it as one transaction, rolling back on
-   failure. There is no `apply.sh` to run by hand.
-
-A destination outside this project's basename namespace is refused by the
-applier; shared files belong in `host/`.
+Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [DEPLOY](../docs/DEPLOY.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).

@@ -1,5 +1,5 @@
 # gunbatte/manifest — the host artifacts the root applier installs for
-# GUNBATTE ROYALE. One directive per line; see kajianq/manifest for the format.
+# GUNBATTE ROYALE. One directive per line; see docs/APPLIER.md for the format.
 #
 # Gunbatte is the box's one long-running game service: a unit, one nginx site
 # (two server blocks by Host header), a systemd-sandboxed process, a deploy
