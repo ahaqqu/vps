@@ -336,17 +336,13 @@ When that change lands:
 Until the phase-3 rows land, keep the current `ops/manifest` rows; changing them
 in this PR would make the transitional state and `docs/ACCESS.md` disagree.
 
-## Deferred (explicitly not in phase 2)
+## Remaining work and explicit non-goals
 
-- **Project deploy scripts** still speak their old paths (gunbatte's
-  `rsync`/`systemctl`, RumaQ's `rsync`/`selfcheck`, KajianQ's whole deploy).
-  The new sudoers fragments live on the per-app identities, so the old
-  `kajianq-deploy` deploys fail closed until each project switches its key and
-  command to `vps-deploy`. RumaQ's old deploy fails closed on every path from
-  the first apply on: its legacy fragment
-  (`/etc/sudoers.d/rumaq-scraper-deploy`) is retired by the hash-pinned
-  `retire|` row then, and its code tree is owned by the service user. This is
-  the cutover, deliberately left to the owner; no live box was touched here.
+- **Project deploy scripts:** homepage, gunbatte and RumaQ now build an
+  artifact, upload as their own identity and run `vps-deploy <app>`. Their
+  repository keys sit on `homepage-deploy`, `gunbatte-deploy` and
+  `rumaq-deploy`; the old shared lines were removed from `kajianq-deploy`.
+  KajianQ's whole deploy remains on the legacy path until phase 3.
 - **homepage's `/srv/vps-ops` publish** — already removed by homepage's
   contract switch; the remaining phase-3 change is the applier's root-owned
   rows — see the cutover order above.

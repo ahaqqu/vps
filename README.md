@@ -12,26 +12,25 @@ step between an approved change and the live host; `vps-deploy` is the only
 *privileged* writer of an app tree, and the tree owners that still exist are
 listed in `docs/ACCESS.md`.
 
-## Status — phase 2, prepared but not switched over
+## Status — phase 2 applied
 
-- **homepage, gunbatte and rumaq-scraper's host configuration is migrated
-  here** — nginx sites, units and timers, logrotate, sudoers fragments, env
-  templates, deploy contracts and the directories they need. KajianQ's set is
+- **The applier is installed and the timer is armed.** It owns
+  `/var/lib/vps/repo`, fetches `main`, and installs every manifest row in one
+  journaled transaction. A merged PR is the deploy.
+- **homepage, gunbatte and rumaq-scraper's host configuration is installed
+  from here** — nginx sites, units and timers, logrotate, sudoers fragments,
+  deploy contracts and the directories they need. KajianQ's set is
   byte-identical and untouched (`kajianq/README.md`).
-- **The applier is not installed on production.** The owner runs
-  `runbook/BOOTSTRAP.md` once, deliberately, when ready. Until then nothing in
-  this repository touches the box.
-- **The first apply closes one live gap too.** RumaQ's old
-  `/etc/sudoers.d/rumaq-scraper-deploy`, which grants the shared
-  `kajianq-deploy` account six root commands, is retired by a hash-pinned
-  `retire|` row — on exact bytes only, journaled for rollback. `docs/ACCESS.md`
-  names the file and what it granted.
-- **The project deploy scripts are not switched yet.** They still speak their
-  old paths; the new grants allow only `vps-deploy <app>` (and its bounded
-  service verbs). The owner sequences the cutover, and `docs/DEPLOY.md`
-  § Deferred states exactly what changes.
+- **Their deploys are switched.** Homepage, gunbatte and RumaQ upload as
+  `homepage-deploy`, `gunbatte-deploy` and `rumaq-deploy` and run
+  `vps-deploy <app>`; the old shared key lines are gone from
+  `kajianq-deploy`.
+- **The retired RumaQ grant is gone.** `/etc/sudoers.d/rumaq-scraper-deploy`,
+  which granted the shared `kajianq-deploy` six root commands, was removed by
+  a hash-pinned `retire|` row. `docs/ACCESS.md` names what it granted.
 - KajianQ's `provision/vps/` path is **frozen**, not retired: it is still the
-  deploy's drift baseline. Its switch to `vps-deploy` is phase 3 (KajianQ
+  deploy's drift baseline and still deploys through the legacy
+  `kajianq-deploy` grant. Its switch to `vps-deploy` is phase 3 (KajianQ
   ADR-0065).
 
 ## Layout
