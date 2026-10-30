@@ -162,7 +162,12 @@ render_tree "${REPO}" "${HEAD_REV}" "${WORK}/head"
 if [ -n "${BASE}" ]; then
     BASE_REV="$(git -C "${BASE}" rev-parse HEAD 2>/dev/null)" ||
         die "${BASE} is not a git checkout; the plan renders the committed tree"
-    render_tree "${BASE}" "${BASE_REV}" "${WORK}/base"
+# A base tree is history: it may name a directory namespace this revision has
+# since tightened. The plan only reads it to show the removal, so namespace
+# authorization applies to the head tree (what will be installed), not the base.
+export VPS_PLAN_BASE=1
+render_tree "${BASE}" "${BASE_REV}" "${WORK}/base"
+unset VPS_PLAN_BASE
 fi
 
 declare -A H_KIND=() H_REF=() H_OWNER=() H_GROUP=() H_MODE=()

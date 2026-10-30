@@ -90,4 +90,19 @@ assert_contains "${LAST_OUTPUT}" "symlink where a regular file is declared" "the
 assert_contains "${LAST_OUTPUT}" "${ROOT}/etc/logrotate.d/kajianq-old" "the applied-set removal is named"
 assert_contains "${LAST_OUTPUT}" "→ remove" "the removal's target action is remove"
 
+# --- a historical base may predate a tightened namespace -------------------
+# The base tree is only read for the removal diff. A directory namespace this
+# revision no longer allows (RumaQ's old /etc/rumaq-scraper) must not make the
+# plan unusable; the head tree is still authorized by the apply rules.
+case_dir legacy-namespace
+sed -i 's#^dir|/etc/rumaq|root|root|750$#dir|/etc/rumaq-scraper|root|root|750#' \
+    "${SANDBOX}/base/rumaq/manifest"
+git -C "${SANDBOX}/base" add -A
+git -C "${SANDBOX}/base" -c user.name=test -c user.email=test@example.org \
+    commit -qm "base: pre-consolidation namespace"
+run_tool "${REPO}/bin/plan" --repo "${REPO}" --base "${SANDBOX}/base" --format text
+assert_status 0 "a base with a directory namespace this revision retired still renders"
+assert_contains "${LAST_OUTPUT}" "/etc/rumaq-scraper" "the removed legacy directory is in the plan"
+assert_contains "${LAST_OUTPUT}" "/etc/rumaq" "the new directory is in the plan"
+
 finish

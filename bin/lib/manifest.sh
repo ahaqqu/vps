@@ -452,9 +452,14 @@ parse_manifests() {
                         die "${manifest}: directory mode ${f[4]} must be the form stat -c %a prints (750, not 0750)"
                     # A directory row is confined to the project's explicit
                     # namespace. host/ and ops/ are not exempt; they have their
-                    # own (small) maps above.
-                    valid_dir_namespace "${project}" "${f[1]}" ||
-                        die "${manifest}: directory ${f[1]} is outside ${project}'s directory namespace (a project may only declare its own app-scoped trees)"
+                    # own (small) maps above. bin/plan renders a historical base
+                    # under this same parser to show a removal, and that tree
+                    # predates any namespace tightening; it is read-only, so the
+                    # check is skipped there and still guards every apply.
+                    if [ "${VPS_PLAN_BASE:-0}" != 1 ]; then
+                        valid_dir_namespace "${project}" "${f[1]}" ||
+                            die "${manifest}: directory ${f[1]} is outside ${project}'s directory namespace (a project may only declare its own app-scoped trees)"
+                    fi
                     if [ -n "${seen_dest[${f[1]}]:-}" ]; then
                         die "${manifest}: destination ${f[1]} is already declared by ${seen_dest[${f[1]}]}"
                     fi
@@ -475,28 +480,32 @@ parse_manifests() {
                     # one file directly in the sudoers drop-in set (where the
                     # grants live), or one exact path in the project's retire
                     # namespace. A directory root or a wildcard would let a
-                    # manifest delete a host file it does not own.
-                    case "${f[1]}" in
-                        /etc/sudoers.d/?*)
-                            case "${f[1]#/etc/sudoers.d/}" in
-                                */*) die "${manifest}: retire path must name one file directly under /etc/sudoers.d: ${f[1]}" ;;
-                            esac
-                            # One project may not retire another project's
-                            # grant. The basename rule is the same one artifact
-                            # destinations use; host/ and ops/ are the
-                            # shared-surface exemption.
-                            if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
-                                case "$(basename "${f[1]}")" in
-                                    *"${project}"*) ;;
-                                    *) die "${manifest}: retire path ${f[1]} does not carry project ${project} in its basename" ;;
+                    # manifest delete a host file it does not own. A historical
+                    # base rendered by bin/plan predates the current namespace
+                    # and is read-only, so it is exempt; every apply checks it.
+                    if [ "${VPS_PLAN_BASE:-0}" != 1 ]; then
+                        case "${f[1]}" in
+                            /etc/sudoers.d/?*)
+                                case "${f[1]#/etc/sudoers.d/}" in
+                                    */*) die "${manifest}: retire path must name one file directly under /etc/sudoers.d: ${f[1]}" ;;
                                 esac
-                            fi
-                            ;;
-                        *)
-                            valid_retire_path "${project}" "${f[1]}" ||
-                                die "${manifest}: retire path ${f[1]} is not a legacy path declared for ${project}"
-                            ;;
-                    esac
+                                # One project may not retire another project's
+                                # grant. The basename rule is the same one artifact
+                                # destinations use; host/ and ops/ are the
+                                # shared-surface exemption.
+                                if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
+                                    case "$(basename "${f[1]}")" in
+                                        *"${project}"*) ;;
+                                        *) die "${manifest}: retire path ${f[1]} does not carry project ${project} in its basename" ;;
+                                    esac
+                                fi
+                                ;;
+                            *)
+                                valid_retire_path "${project}" "${f[1]}" ||
+                                    die "${manifest}: retire path ${f[1]} is not a legacy path declared for ${project}"
+                                ;;
+                        esac
+                    fi
                     [[ "${f[2]}" =~ ^[0-9a-f]{64}$ ]] ||
                         die "${manifest}: retire sha256 must be 64 lowercase hex characters: ${f[2]}"
                     if [ -n "${seen_dest[${f[1]}]:-}" ]; then
