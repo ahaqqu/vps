@@ -211,8 +211,9 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
 2. Create the service account that does not exist yet:
    `sudo useradd --system --home-dir /var/lib/rumaq-scraper --shell /usr/sbin/nologin rumaq-scraper`.
    The four **deploy identities** are created by `bin/bootstrap` from
-   `vps/identities`; append each repository's public key to its identity's
-   `authorized_keys` (mapping in `docs/ACCESS.md`).
+   `vps/identities`, each with an empty `authorized_keys`. A repository's public
+   key is appended at that repository's switch (§ 8a of the runbook), not at
+   bootstrap; the mapping is in `docs/ACCESS.md`.
 3. Create the root-only env files from the templates and fill them in:
    `/etc/homepage/proxy.env`, `/etc/gunbatte/proxy.env`,
    `/etc/rumaq-scraper/env`, `/etc/rumaq-scraper/render.env` (0600 root:root).
@@ -233,8 +234,10 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
    check and the live hashes are in `runbook/BOOTSTRAP.md` § 3b.
 6. Run the applier's first apply; then run the doctor and the rollback drill
    from `runbook/BOOTSTRAP.md`.
-6. Only then point each project's deploy at `vps-deploy` (the project repos are
-   separate changes; this repository cannot edit them).
+7. Only then point each project's deploy at `vps-deploy` (the project repos are
+   separate changes; this repository cannot edit them), one project at a time,
+   with its key appended and its old `kajianq-deploy` line removed in the same
+   session (`runbook/BOOTSTRAP.md` § 8a).
 
 ## `/srv/vps-ops` — the phase-2 publisher and the cutover order
 
@@ -279,8 +282,11 @@ this section exists to prevent.
   `rsync`/`systemctl`, RumaQ's `rsync`/`selfcheck`, KajianQ's whole deploy).
   The new sudoers fragments live on the per-app identities, so the old
   `kajianq-deploy` deploys fail closed until each project switches its key and
-  command to `vps-deploy`. This is the cutover, deliberately left to the owner;
-  no live box was touched here.
+  command to `vps-deploy`. RumaQ's old deploy fails closed on every path from
+  the first apply on: its legacy fragment
+  (`/etc/sudoers.d/rumaq-scraper-deploy`) is retired by the hash-pinned
+  `retire|` row then, and its code tree is owned by the service user. This is
+  the cutover, deliberately left to the owner; no live box was touched here.
 - **homepage's `/srv/vps-ops` publish** — see the cutover order above. The
   root-owned posture is phase 3, not this PR.
 - **KajianQ** keeps its byte-identical host configuration and grant. It is the

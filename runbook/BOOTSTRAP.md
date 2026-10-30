@@ -7,8 +7,9 @@ declares, and a merged pull request is the deploy.
 Time: about 25 minutes. What it does **not** do: create the project service
 accounts, fill secrets, append the repository deploy keys, issue certificates,
 or switch the project deploy scripts. It **does** create the four per-app deploy
-identities from `vps/identities` and their `authorized_keys` files; the public
-key lines are the owner's separate step in § 3c. Everything else is listed in
+identities from `vps/identities` and their empty `authorized_keys` files; a
+repository's public key is appended in the same session that switches that
+repository's deploy (§ 8a), never at bootstrap. Everything else is listed in
 § 3b and `docs/DEPLOY.md` § Deferred.
 
 ## 0. Prerequisites (check before starting)
@@ -118,7 +119,9 @@ sudo install -d -o root -g root -m 0750 /etc/homepage /etc/gunbatte /etc/rumaq-s
 [ -f /etc/rumaq-scraper/env ]   || sudo install -o root -g root -m 0600 rumaq/env/scraper.env.example   /etc/rumaq-scraper/env
 [ -f /etc/rumaq-scraper/render.env ] || sudo install -o root -g root -m 0600 rumaq/env/render.env.example /etc/rumaq-scraper/render.env
 # Fill only the placeholders in files the step above created; leave every
-# existing value (especially RUMAQ_PUBLISH=true) alone.
+# existing value (especially RUMAQ_PUBLISH=true) alone. render.env ships
+# RUMAQ_INGEST_URL=CHANGE_ME deliberately: an unedited copy refuses the apply
+# (§ 4), so it must become the production ingest route.
 sudoedit /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
          /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
 # Every file is 0600 root:root; the applier refuses a group/other-readable
@@ -142,9 +145,9 @@ systemctl list-timers rumaq-scraper.timer --no-pager   # record NEXT
 ```
 
 # 4. record the live bytes the apply is about to replace, and check the site
-#    links. Do this BEFORE the first apply: gunbatte.service is a `config` row,
-#    so the apply rewrites it, and a `link` row refuses to replace a regular
-#    `sites-enabled` file (gunbatte's live entry is one).
+#    links. Do this BEFORE the first apply: gunbatte.service is a `render`
+#    row, so the apply rewrites it, and a `link` row refuses to replace a
+#    regular `sites-enabled` file (gunbatte's live entry is one).
 sudo install -d -o root -g root -m 0700 /root/phase2-pre
 sudo cp -a /etc/systemd/system/gunbatte.service /root/phase2-pre/gunbatte.service
 sudo cp -a /etc/nginx/sites-available/gunbatte.conf /root/phase2-pre/gunbatte.conf
@@ -164,27 +167,14 @@ sudo cmp /etc/nginx/sites-available/gunbatte.conf /etc/nginx/sites-enabled/gunba
 # and only then move the enabled copy aside and apply. Never let the applier
 # link a sites-available file that does not carry the live TLS blocks.
 
-## 3c. Append each repository's deploy public key
+## 3c. Deploy keys are appended per project, at the switch
 
-After `bin/bootstrap` has created the identities and their
-`authorized_keys` files, append each repository's **public** key line to the
-matching account. This is the only step that makes a repository key map to its
-identity; the mapping and the private-key path per repository are in
-`docs/ACCESS.md`.
-
-```sh
-# as ahaqqu, with each repository's existing public key on the workstation
-# homepage  -> /home/homepage-deploy/.ssh/authorized_keys
-# gunbatte  -> /home/gunbatte-deploy/.ssh/authorized_keys
-# RumaQ     -> /home/rumaq-deploy/.ssh/authorized_keys
-# KajianQ   -> /home/kajianq-deploy/.ssh/authorized_keys   (frozen phase-2 account)
-sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < homepage.pub
-sudo -u gunbatte-deploy tee -a /home/gunbatte-deploy/.ssh/authorized_keys < gunbatte.pub
-sudo -u rumaq-deploy    tee -a /home/rumaq-deploy/.ssh/authorized_keys    < rumaq.pub
-# Never put two repositories' keys in one identity: that is the shared-account
-# bug A1 closed. Check with:
-sudo grep -c . /home/*-deploy/.ssh/authorized_keys
-```
+`bin/bootstrap` creates the four deploy identities with empty
+`authorized_keys` files. No repository key is appended here: a repository's key
+is added in the same session that switches that repository's deploy to
+`vps-deploy`, and the old line is removed from `kajianq-deploy` in that session
+(§ 8a). Until then the project keeps deploying as `kajianq-deploy`, so there is
+nothing to break and no key left behind in two accounts.
 
 ## 4. Confirm the root-only env files
 
@@ -196,11 +186,20 @@ sudo stat -c '%U:%G %a %n' \
 sudo grep -c '^KAJIANQ_' /etc/kajianq/proxy.env   # expect 4
 id rumaq-scraper                                  # the service account exists
 id homepage-deploy gunbatte-deploy rumaq-deploy   # bootstrap created them
+
+# A template value is not a production value. This must print nothing: a
+# CHANGE_ME or a documented .example hostname means the file was copied and not
+# edited. render.env's CHANGE_ME is also a hard refusal (rumaq's manifest
+# requires RUMAQ_INGEST_URL), and the repair helper refuses both forms.
+sudo grep -nE 'CHANGE_ME|\.example\.(org|com|net)' \
+  /etc/homepage/proxy.env /etc/gunbatte/proxy.env \
+  /etc/rumaq-scraper/env /etc/rumaq-scraper/render.env
 ```
 
 `/etc/kajianq/proxy.env` must define `KAJIANQ_DOMAIN`, `KAJIANQ_TLS_CERT`,
 `KAJIANQ_TLS_KEY` and `KAJIANQ_API_UPSTREAM`; the homepage/gunbatte/rumaq files
-must define every `requires` variable in their manifests. The applier refuses a
+must define every `requires` variable in their manifests, and rumaq's
+`RUMAQ_INGEST_URL` must be the production ingest route. The applier refuses a
 file that is missing, not root-owned, readable by group/other, or still carrying
 `CHANGE_ME`. `api.env` and `backup.env` are the application's files and are not
 read by the applier; `render.env` is read only by the root repair helper.
@@ -232,6 +231,15 @@ grants, deploy contracts, the shared doctor, the log rotation and the shared
 transaction, not `vps: no changes to apply`. The **second** `vps-apply` is the
 no-op pass (`last_pass`) that proves convergence; run it before accepting § 6.
 
+The first apply also retires RumaQ's legacy grant: the plan shows
+`vps: plan: retire /etc/sudoers.d/rumaq-scraper-deploy (legacy file, pinned
+sha256 …)` and the transaction logs `retired: …` before it deletes the file.
+The row pins the exact bytes RumaQ's installer wrote; if the file on the box has
+any other bytes the pass aborts **before installing anything** and prints both
+hashes. That is a stop-and-report condition: do not delete the file by hand and
+do not edit the pinned hash without a reviewed pull request. A missing file is
+already retired and is a no-op.
+
 ## 6. Verify
 
 ```sh
@@ -246,6 +254,10 @@ systemctl is-active rumaq-scraper.timer              # expected: active (waiting
 systemctl list-timers rumaq-scraper.timer --no-pager # NEXT unchanged from § 3b
 sudo nginx -t
 bash /srv/vps-ops/doctor.sh
+sudo ls -l /etc/sudoers.d
+# expected: README, kajianq-deploy, homepage-deploy, gunbatte-deploy and
+# rumaq-deploy — four grants. rumaq-scraper-deploy (the retired RumaQ grant) is
+# gone, and the transaction journal records its previous bytes.
 sudo journalctl -u vps-apply.service -n 40 --no-pager
 sudo journalctl -t vps-deploy -n 20 --no-pager
 ```
@@ -315,6 +327,10 @@ Accept the bootstrap only when:
 - `/etc/sudoers.d/{homepage,gunbatte,rumaq}-deploy` each name only their own
   identity and app (the per-app grants), and `kajianq-deploy` gained no
   `vps-deploy` line;
+- `/etc/sudoers.d/rumaq-scraper-deploy` is gone: `/etc/sudoers.d` holds exactly
+  the four grants (`kajianq-deploy`, `homepage-deploy`, `gunbatte-deploy`,
+  `rumaq-deploy`) plus the packaged README, and the first transaction's journal
+  records the retirement with the old bytes;
 - the rumaq timer is still `enabled` + `active (waiting)` and its next elapse is
   unchanged;
 - the applier's journal contains no `ERROR`.
@@ -361,8 +377,8 @@ switched:
   deploy pass.
 - The project service account `rumaq-scraper`, `/srv` trees, the repository
   deploy private keys and their `authorized_keys` lines (the accounts exist
-  after bootstrap; only the owner can paste a public key), and the one-time
-  `restic init` (KajianQ's setup path);
+  after bootstrap; every key is appended at its project's switch, § 8a), and the
+  one-time `restic init` (KajianQ's setup path);
 - application deploys and secrets (`/etc/*/env`, `/etc/vps/deploy.key`);
 - certificates (`certbot --nginx` / `certbot certonly`);
 - the `/srv/vps-ops` phase-3 cutover (root-owned dir + doctor), which needs the
@@ -371,6 +387,79 @@ switched:
   preserve them (never reset from the template);
 - enabling branch protection (step 0) — until then the recorded decision lives
   in `/var/lib/vps/protection` and `vps-apply --status` keeps printing the gap.
+
+## 8a. Switch one project to its deploy identity
+
+Do one project at a time, after § 6 is accepted, in the same session as that
+project's repository change. A repository's key exists in two accounts only
+between steps 1 and 3 below; that window is deliberate and ends in the same
+session. `kajianq-deploy` keeps KajianQ's key until the phase-3 switch.
+
+The example is homepage; repeat with gunbatte or RumaQ, the identity, key path
+and account from `docs/ACCESS.md`.
+
+```sh
+# 1. append the repository's public key to its own identity
+sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/homepage.pub
+
+# 2. in the homepage repository, switch the CI deploy to `homepage-deploy` and
+#    `vps-deploy homepage`, merge, and prove one deploy through that identity.
+#    The old key still works as kajianq-deploy until step 3, so the change can
+#    be reverted without a lockout.
+
+# 3. remove ONLY that key's line from the shared account. Match on the key
+#    fingerprint, never on the comment or a line number.
+fp="$(ssh-keygen -lf ~/.ssh/homepage.pub | awk '{print $2}')"
+sudo sh -s -- "$fp" <<'EOS'
+set -eu
+fp="$1"
+file=/home/kajianq-deploy/.ssh/authorized_keys
+tmp="$(mktemp)"
+removed=0
+while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+        '' | '#'*) printf '%s\n' "$line" >>"$tmp"; continue ;;
+    esac
+    line_fp="$(printf '%s\n' "$line" | ssh-keygen -lf - | awk '{print $2}')"
+    if [ "$line_fp" = "$fp" ]; then
+        removed=1
+        continue
+    fi
+    printf '%s\n' "$line" >>"$tmp"
+done <"$file"
+if [ "$removed" -eq 0 ]; then
+    rm -f "$tmp"
+    echo "no line with fingerprint $fp on $file — already removed"
+    exit 0
+fi
+install -m 600 -o kajianq-deploy -g kajianq-deploy "$tmp" "$file"
+rm -f "$tmp"
+if ssh-keygen -lf "$file" | awk -v fp="$fp" '$2 == fp { found = 1 } END { exit found ? 0 : 1 }'; then
+    echo "fingerprint $fp is still on $file" >&2
+    exit 1
+fi
+echo "removed $fp from $file"
+EOS
+```
+
+Then prove each key is in exactly one account. Run it after every switch; it
+prints `OK` only when no fingerprint appears twice:
+
+```sh
+for home in /home/*-deploy; do
+    { sudo ssh-keygen -lf "${home}/.ssh/authorized_keys" 2>/dev/null || true; } |
+        awk -v account="${home##*/}" '{ print $2, account }'
+done | sort | awk '
+    $1 == prev { printf "DUPLICATE key %s in %s and %s\n", $1, prev_account, $2; dup = 1 }
+    { prev = $1; prev_account = $2 }
+    END { if (!dup) print "OK: every key is in exactly one account"; exit dup }
+'
+```
+
+Accept the switch only when that command prints the `OK` line and the
+per-account listing above it shows the repository key on its new identity. After
+RumaQ's switch its old deploy fails closed on every path: its legacy sudo grant
+was retired by the first apply, and the code tree is owned by the service user.
 
 ## 9. Troubleshooting
 
@@ -381,6 +470,8 @@ switched:
 | `refusing: commits that are not on origin/main` | an unpushed or unmerged commit is in the checkout | inspect `git log origin/main..HEAD`; do not reset blindly |
 | `cannot fetch` | key or known_hosts problem | re-run step 3's `GIT_SSH_COMMAND` by hand and read the ssh error |
 | `env file ... must be 0600` | permissions drifted | `chown root:root` and `chmod 600 /etc/kajianq/proxy.env` |
+| `still carries the CHANGE_ME template value` | an env file was copied from its template and not edited | fill the value in the named file (§ 3b/§ 4), then let the next pass run |
+| `refusing to retire /etc/sudoers.d/rumaq-scraper-deploy: sha256 is ...` | the legacy grant's bytes are not the pinned ones (hand edit or another RumaQ revision) | stop and report both hashes; compare the file with RumaQ's `scraper/provision/vps/sudoers/rumaq-scraper-deploy`; never delete it by hand |
 | validation failed | nothing was installed | fix the config in a pull request; the next tick retries |
 | install failed, `rollback complete` | the box is back to its previous files | fix the cause; the transaction is in `/var/lib/vps/transactions/` |
 | `rollback FAILED` | do not apply again | inspect `/var/lib/vps/transactions/<id>/journal`, restore by hand, then re-run the bootstrap verification |

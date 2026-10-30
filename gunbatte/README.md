@@ -33,7 +33,7 @@ restarts. `vps-deploy gunbatte --rollback` restores the previous tree.
 `systemd/gunbatte.service` and `nginx/gunbatte.conf` are reconstructed from the
 gunbatte repository and the documented live behaviour; the box's live bytes
 were not read when this directory was migrated. The first apply rewrites the
-unit (it is a `config` row) and leaves the site file alone (it is `once`).
+unit (it is a `render` row) and leaves the site file alone (it is `once`).
 Before the cutover, run the byte check and the deliberate restart in
 `runbook/BOOTSTRAP.md` § 6a: compare `systemctl cat gunbatte.service` and the
 rendered template, stop and report any mismatch, and only accept the restart

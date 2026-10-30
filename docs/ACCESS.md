@@ -71,12 +71,22 @@ applier trusts.
 
 ## Deploy identities — one account per repository
 
-`bin/bootstrap` reads `vps/identities`, creates each account and its
+`bin/bootstrap` reads `vps/identities`, creates each account with an empty
 `~/.ssh/authorized_keys`, and adds it to `vps-upload`. The applier installs each
 app's sudoers fragment (`*/sudoers/<identity>`) after `visudo -cf` accepts it.
-Each repository's key line is appended to its own account when that repository
-switches its deploy user: no repository key authenticates as two accounts, and
-no account carries two repositories' `vps-deploy` grants. Until a repository
+A repository's key is not appended at bootstrap: it is appended in the same
+session that switches that repository to `vps-deploy`, in this order —
+
+1. append the repository's public key to its own account's `authorized_keys`;
+2. switch the repository's CI deploy to that account and `vps-deploy <app>`,
+   and prove one deploy through it;
+3. remove the repository's old line from `kajianq-deploy`.
+
+Between steps 1 and 3 the same key is in two accounts. That is the cutover
+window, and it lasts only while the old command is still the only working one;
+no repository key may sit in two accounts outside it, and no account carries
+two repositories' `vps-deploy` grants. The per-project commands and the
+fingerprint check are in `runbook/BOOTSTRAP.md` § 8a. Until a repository
 switches, its existing key line stays on `kajianq-deploy`; the new identity's
 grant exists but that key cannot use it.
 
@@ -85,19 +95,28 @@ grant exists but that key cannot use it.
 | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` + rollback + diagnostics |
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + rollback + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + rollback + diagnostics |
-| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | KajianQ's **legacy** grant is byte-identical in phase 2: `restart kajianq-api`, `start kajianq-cron`, the two diagnostics, the legacy website rsync. It has **no** `vps-deploy` grant; that arrives with the phase-3 switch. |
+| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | KajianQ's **legacy** grant is byte-identical in phase 2 and has four commands: `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and `certbot certificates`. Both rsyncs are unprivileged and not granted. It has **no** `vps-deploy` grant; that arrives with the phase-3 switch. |
 
 The homepage repository's **current** content deploy still authenticates as
 `kajianq-deploy` and rsyncs into the group-writable `/srv/homepage`; its
-`homepage-deploy` key is created at the switch to `vps-deploy`. Gunbatte's and
+`homepage-deploy` key is appended at the switch to `vps-deploy`. Gunbatte's and
 RumaQ's current deploys also still authenticate as `kajianq-deploy`; their new
 identities' grants fail closed until each project changes to `vps-deploy`. Old
 key lines on `kajianq-deploy` are removed when each project switches, not
 before — revoking one repository's line affects only that repository.
 
-The installed grant files are `/etc/sudoers.d/kajianq-deploy` (legacy, frozen
-for phase 2), `/etc/sudoers.d/homepage-deploy`, `/etc/sudoers.d/gunbatte-deploy`
-and `/etc/sudoers.d/rumaq-deploy`. Each names one account and one app.
+Before the first apply the box carries a fifth fragment, RumaQ's
+`/etc/sudoers.d/rumaq-scraper-deploy`, written by RumaQ's old installer. It
+grants the shared `kajianq-deploy` account six commands: start the nightly job
+blocking and `--no-block`, reset its failed state, restart the Scrape Now agent,
+and run the root ingest-url helper. `rumaq/manifest` declares a `retire|` row
+for that exact file: the first apply deletes it only while its bytes still hash
+to the pinned sha256, journals it for rollback, and re-runs `visudo -cf` on the
+installed sudoers tree. A hash mismatch aborts the apply before anything is
+written. **After the first apply the installed grant files are four** —
+`/etc/sudoers.d/kajianq-deploy` (legacy, frozen for phase 2),
+`/etc/sudoers.d/homepage-deploy`, `/etc/sudoers.d/gunbatte-deploy` and
+`/etc/sudoers.d/rumaq-deploy` — and each names one account and one app.
 
 **May run, exact commands (phase 2):**
 

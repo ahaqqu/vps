@@ -50,7 +50,7 @@ assert_file_exists "${ROOT}/etc/systemd/system/gunbatte.service" "gunbatte unit 
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.service" "rumaq service installed"
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service" "rumaq agent installed"
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service" "rumaq self-check installed"
-assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.timer" "rumaq timer installed (disabled)"
+assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.timer" "rumaq timer installed (live, enabled)"
 assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "rumaq ingest-url helper installed"

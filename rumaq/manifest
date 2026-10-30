@@ -58,9 +58,9 @@ artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
 artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|sudoers
 
 # --- directories -------------------------------------------------------------
-# The deploy identity owns the code tree and the browser revision; the service
-# user owns the state dir and only ever reads the tree. /etc/rumaq-scraper is
-# root-only because the units source it before dropping privileges.
+# The service user owns the code tree and the state dir; the deploy identity
+# owns only the browser revision. /etc/rumaq-scraper is root-only because the
+# units source it before dropping privileges.
 dir|/srv/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
 dir|/srv/rumaq-scraper/browsers|rumaq-deploy|rumaq-deploy|755
 dir|/srv/rumaq-scraper.vps-staging|root|root|700

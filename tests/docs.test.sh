@@ -174,7 +174,9 @@ assert_eq "${#identity_names[@]}" "$(printf '%s\n' "${identity_names[@]}" | sort
 
 # Every app grant names its own identity, its own helper invocation, and the
 # read-only diagnostics the shared doctor gate needs; no grant names another
-# app's identity or the frozen kajianq-deploy account.
+# app's identity or the frozen kajianq-deploy account. It also names none of
+# the other apps' helper invocations — an additive grant is how one repository
+# key would reach another app, so the absence is asserted, not assumed.
 for app in homepage gunbatte rumaq; do
     identity="${APP_IDENTITY[${app}]}"
     file="${REPO_UNDER_TEST}/${app}/sudoers/${identity}"
@@ -193,6 +195,11 @@ for app in homepage gunbatte rumaq; do
         "${identity} has no blanket grant"
     assert_not_contains "$(cat "${file}")" "kajianq-deploy ALL=" \
         "${identity} is not the shared account"
+    for other in homepage gunbatte rumaq; do
+        [ "${other}" = "${app}" ] && continue
+        assert_not_contains "$(cat "${file}")" "vps-deploy ${other}" \
+            "${identity} grants no ${other} helper invocation"
+    done
 done
 
 # Every deploy contract uploads as its app's own identity.
@@ -213,5 +220,72 @@ for app in homepage gunbatte rumaq; do
     assert_file_exists "${REPO_UNDER_TEST}/${app}/manifest"
     assert_contains "$(cat "${RESOURCES}")" "\`${app}/manifest\`" "RESOURCES names ${app}/manifest"
 done
+
+# --- D1: the legacy RumaQ grant is retired, and the docs say so ------------
+RUNBOOK="${REPO_UNDER_TEST}/runbook/BOOTSTRAP.md"
+RUMAQ_MANIFEST="${REPO_UNDER_TEST}/rumaq/manifest"
+RUMAQ_README="${REPO_UNDER_TEST}/rumaq/README.md"
+assert_contains "$(cat "${ACCESS}")" "/etc/sudoers.d/rumaq-scraper-deploy" \
+    "ACCESS names the retired legacy fragment"
+assert_contains "$(cat "${ACCESS}")" "After the first apply the installed grant files are four" \
+    "ACCESS states the post-retirement grant count"
+assert_contains "$(cat "${RUNBOOK}")" "/etc/sudoers.d/rumaq-scraper-deploy" \
+    "the runbook names the retired fragment in the first-apply expectations"
+assert_contains "$(cat "${RUNBOOK}")" "ls -l /etc/sudoers.d" \
+    "the runbook's acceptance lists the installed grant set"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" "retire|/etc/sudoers.d/rumaq-scraper-deploy|" \
+    "rumaq's manifest declares the pinned retirement"
+assert_contains "$(cat "${RUMAQ_README}")" "retires" \
+    "the rumaq README documents the retirement"
+
+# --- D2: keys are appended per project and checked by fingerprint ----------
+assert_not_contains "$(cat "${RUNBOOK}")" "grep -c . /home/*-deploy" \
+    "the runbook no longer counts authorized_keys lines"
+assert_contains "$(cat "${RUNBOOK}")" "ssh-keygen -lf" \
+    "the runbook checks key fingerprints"
+assert_contains "$(cat "${RUNBOOK}")" "every key is in exactly one account" \
+    "the runbook states the one-account invariant"
+assert_contains "$(cat "${ACCESS}")" "Between steps 1 and 3 the same key is in two accounts" \
+    "ACCESS states the cutover window instead of claiming it never happens"
+
+# --- D3: the docs match the installed ownership and grant ------------------
+assert_contains "$(cat "${RUMAQ_README}")" "sudoers/rumaq-deploy" \
+    "the rumaq README names the installed grant"
+assert_not_contains "$(cat "${RUMAQ_README}")" "sudoers/rumaq-scraper-deploy" \
+    "the rumaq README does not name the retired grant as installed"
+assert_contains "$(cat "${RUMAQ_README}")" "/srv/rumaq-scraper\` (service user" \
+    "the rumaq README names the service user as the code tree's owner"
+assert_not_contains "$(cat "${ACCESS}")" "legacy website rsync" \
+    "ACCESS does not claim the unprivileged rsync is a grant"
+
+# --- D4: no duplicated README paragraph, no duplicated DEPLOY step number ---
+assert_eq "$(grep -c "Each project's \`manifest\` is its entire contract" "${REPO_UNDER_TEST}/README.md")" \
+    "1" "the README states the manifest contract once"
+assert_contains "$(cat "${DEPLOY}")" "7. Only then point each project's deploy" \
+    "DEPLOY numbers the project switch after the first apply"
+assert_not_contains "$(cat "${DEPLOY}")" "6. Only then point" \
+    "DEPLOY has no second step six"
+assert_contains "$(cat "${REPO_UNDER_TEST}/homepage/manifest")" "legacy rsync" \
+    "the homepage manifest describes the current content deploy"
+
+# --- D5: the gunbatte unit is a render row ---------------------------------
+assert_contains "$(cat "${RUNBOOK}")" "gunbatte.service is a \`render\`" \
+    "the runbook calls the gunbatte unit a render row"
+assert_contains "$(cat "${REPO_UNDER_TEST}/gunbatte/README.md")" "it is a \`render\` row" \
+    "the gunbatte README calls its unit a render row"
+
+# --- D7: the render.env template is not a working URL ----------------------
+assert_contains "$(cat "${REPO_UNDER_TEST}/rumaq/env/render.env.example")" "RUMAQ_INGEST_URL=CHANGE_ME" \
+    "the render.env template ships CHANGE_ME, not a URL"
+assert_contains "$(cat "${RUMAQ_MANIFEST}")" "requires|RUMAQ_INGEST_URL" \
+    "rumaq requires the operator-owned ingest URL"
+assert_contains "$(cat "${RUNBOOK}")" "A template value is not a production value" \
+    "the runbook checks for template values, not only file modes"
+
+# --- D8: env is an operator-owned directive, not an artifact validator -----
+assert_contains "$(cat "${REPO_UNDER_TEST}/kajianq/manifest")" "operator-owned bytes, not an artifact" \
+    "the manifest grammar forbids an artifact env row"
+assert_not_contains "$(cat "${REPO_UNDER_TEST}/kajianq/manifest")" "/etc/*/env -> env" \
+    "the manifest grammar documents no dead env derivation"
 
 finish

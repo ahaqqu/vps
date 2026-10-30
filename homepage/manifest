@@ -4,8 +4,10 @@
 #
 # The homepage is a static site with no process of its own. What it needs from
 # the box is an nginx server block, its root-only render env file, the deploy
-# contract, the deploy grant and a deploy target. The content itself is
-# deployed by vps-deploy; this manifest owns the host configuration around it.
+# contract, the deploy grant and a deploy target. The content itself is still
+# deployed by the legacy rsync as `kajianq-deploy` until the project switches to
+# `vps-deploy` (phase 3; the deploy-target row below states it); this manifest
+# owns the host configuration around it.
 #
 # The nginx site is `once-render`, not `render`: the first install is HTTP-only
 # and certbot (`certbot --nginx`) edits the live file in place to add the 443

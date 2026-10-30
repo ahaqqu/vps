@@ -21,6 +21,11 @@ listed in `docs/ACCESS.md`.
 - **The applier is not installed on production.** The owner runs
   `runbook/BOOTSTRAP.md` once, deliberately, when ready. Until then nothing in
   this repository touches the box.
+- **The first apply closes one live gap too.** RumaQ's old
+  `/etc/sudoers.d/rumaq-scraper-deploy`, which grants the shared
+  `kajianq-deploy` account six root commands, is retired by a hash-pinned
+  `retire|` row — on exact bytes only, journaled for rollback. `docs/ACCESS.md`
+  names the file and what it granted.
 - **The project deploy scripts are not switched yet.** They still speak their
   old paths; the new grants allow only `vps-deploy <app>`. The owner sequences
   the cutover, and `docs/DEPLOY.md` § Deferred states exactly what changes.
@@ -47,10 +52,6 @@ listed in `docs/ACCESS.md`.
 | `tests/` | The fixture-driven applier suite, the `vps-deploy` tests, the docs-consistency and secret gates, and the container gates for `nginx -t`, sudoers and logrotate |
 | `runbook/BOOTSTRAP.md` | The owner's one-time runbook, including the rollback drill |
 | `CODEOWNERS` | Review routing — one route per project directory |
-
-Each project's `manifest` is its entire contract: which file goes where, with
-which owner/group/mode, how placeholders render, and which validator gates it.
-The applier reads no other list, so the set a reviewer sees is the set installed.
 
 ### Manifest rows
 
@@ -116,6 +117,13 @@ applier reads, so a reviewer sees the set that will be installed.
   `once` files belong to certbot/the operator after the first install, and a
   `dir` may hold state; removing their row stops managing it but never deletes
   it.
+- **Retires a named legacy file only on exact bytes.** A `retire|` row removes
+  one file the applier never installed (RumaQ's old sudoers grant is the one
+  today) only while its sha256 still matches the pinned hash; a mismatch refuses
+  the whole pass before anything is written, a match is journaled with its bytes
+  so `--rollback` restores it, and `visudo -cf` re-checks the installed grant
+  tree afterwards. A missing file is a no-op, so the row is a standing guard
+  against the old installer being re-run.
 - **Installs the reviewed commit, not the checkout.** The manifest and artifact
   bytes are read with `git cat-file` from the verified `HEAD`; a manifest or
   source that is not a tracked regular file at that commit (untracked, ignored,
