@@ -102,7 +102,7 @@ and the applied-set snapshot — and records the transaction as `rolled_back`.
 an older one back over a newer unrecovered one. A transaction left `applying` by
 a crash is rolled back by the next pass before it applies.
 
-A pass restarts nothing unchanged: an unchanged tree writes no file, opens no
+A pass restarts nothing unchanged: an unchanged tree writes no installed file, opens no
 transaction and reloads no service; it records `last_pass`. A changed path
 triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald restart.
 

@@ -189,12 +189,12 @@ NEXT; the journal contains no `ERROR`.
 
 ## 8. Rollback drill
 
-The first apply installed the applier and timer, so roll it back only on the
-first **subsequent** merged change (e.g. a logrotate edit), with the timer stopped:
+The first apply installed the applier and timer, so roll it back only on the first **subsequent** merged change (e.g. a logrotate edit), with the timer stopped:
 
     sudo systemctl stop vps-apply.timer
     sudo /usr/local/sbin/vps-apply                 # applies the merged change
     sudo /usr/local/sbin/vps-apply --rollback      # restores previous bytes
+    sudo journalctl -u vps-apply.service -n 30 --no-pager
     sudo nginx -t && systemctl is-active nginx     # green on restored config
     sudo /usr/local/sbin/vps-apply                 # re-applies
     sudo systemctl start vps-apply.timer

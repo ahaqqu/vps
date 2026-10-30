@@ -20,8 +20,7 @@ builds the server, viewer and website and uploads
 
 `vps-deploy` swaps `/home/kajianq-deploy/gunbatte` (keeping `ladder.db` and
 `replays/`), publishes `website/` to `/srv/gunbatte/website`, restarts the unit
-and health-checks `/ladder`; `--rollback` restores the previous tree ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
-The four verbs are bounded to `gunbatte.service`; a timer or another app is refused.
+and health-checks `/ladder`; `--rollback` restores the previous tree ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)). The four verbs are bounded to `gunbatte.service`; a timer or another app is refused.
 
 ## Env and TLS
 
@@ -33,3 +32,4 @@ body cap and CSP, never hostnames/TLS/redirects, and restores its backup if
 
     sudo /usr/local/sbin/gunbatte-nginx-reconcile --dry-run
     sudo /usr/local/sbin/gunbatte-nginx-reconcile
+Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [RESOURCES](../docs/RESOURCES.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).

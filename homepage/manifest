@@ -1,6 +1,6 @@
 # homepage/manifest — the host artifacts the root applier installs for the
 # ahaqqu.com homepage. One directive per line, `|`-separated; see
-# kajianq/manifest for the field-by-field format.
+# docs/APPLIER.md for the field-by-field format.
 #
 # The homepage is a static site with no process of its own. What it needs from
 # the box is an nginx server block, its root-only render env file, the deploy
