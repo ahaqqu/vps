@@ -161,9 +161,12 @@ bash /srv/vps-ops/doctor.sh
 ```
 
 The service verbs are bounded to the `.service` units named in the app's
-root-installed `/etc/vps/deploy/<app>.conf`. `start` and `restart` wait through
-at most ten one-second checks for the unit to become active; `stop` calls
-`systemctl stop`; `status` queries `systemctl is-active` and
+root-installed `/etc/vps/deploy/<app>.conf`. `start` and `restart` call
+`systemctl` directly; for a `kind=service` contract they then wait through at
+most ten one-second checks for the unit to become active, while a
+`kind=oneshot` contract succeeds when `systemctl` returns 0 because its unit
+legitimately ends inactive after it completes. `stop` calls `systemctl stop`;
+`status` queries `systemctl is-active` and
 `systemctl show -p ActiveState,SubState`, prints
 `<unit>: <state> (<substate>)`, and exits 0 when the query succeeded even if
 the unit is inactive. The helper refuses an app whose contract declares no

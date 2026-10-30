@@ -139,6 +139,18 @@ assert_contains "$(cat "${ACCESS}")" "rumaq-scraper.timer" \
 assert_contains "$(cat "${ACCESS}")" "PR-only" \
     "ACCESS states that ingress and configuration stay PR-only"
 
+# The start/restart active wait is qualified by the contract kind everywhere it
+# is promised: a kind=oneshot contract legitimately ends inactive after a
+# successful run, so the unconditional wording would describe it as a failure.
+assert_contains "$(cat "${ACCESS}")" "for a \`kind=service\` contract they then wait through" \
+    "ACCESS qualifies the start/restart active wait by the contract kind"
+assert_not_contains "$(cat "${ACCESS}")" "\`start\` and \`restart\` wait through" \
+    "ACCESS promises no unconditional active wait"
+assert_contains "$(cat "${DEPLOY}")" "units, and, for a \`kind=service\` contract," \
+    "DEPLOY's enforcement list qualifies the active wait by the contract kind"
+assert_not_contains "$(cat "${DEPLOY}")" "units, and waits (bounded)" \
+    "DEPLOY's enforcement list promises no unconditional active wait"
+
 # --- every project directory has a CODEOWNERS route -----------------------
 for dir in kajianq homepage gunbatte rumaq host ops vps docs bin tests runbook .github; do
     assert_contains "$(cat "${OWNERS}")" "/${dir}/ @" "CODEOWNERS routes /${dir}/"

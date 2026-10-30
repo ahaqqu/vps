@@ -156,8 +156,8 @@ Enforced by `vps-deploy` on every run, independent of the manifest:
 - only the contract's declared units are restarted and only its declared
   `health_unit` is started; a URL health check runs no shell;
 - a service verb acts only on the contract's `.service` units, refuses a
-  `.timer`, refuses an app with no units, and waits (bounded) for active after
-  `start`/`restart`;
+  `.timer`, refuses an app with no units, and, for a `kind=service` contract,
+  waits (bounded) for active after `start`/`restart`;
 - a post-swap failure restores the previous tree and its preserved state.
 
 Review-enforced, because a file cannot prove it:
