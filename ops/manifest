@@ -1,21 +1,21 @@
 # ops/manifest — the shared, non-web-served operational surface.
 #
-# `/srv/vps-ops` is one directory every app's deploy reads from but no app
-# writes. The applier owns it: the canonical doctor.sh is installed here, root
-# owned, and homepage no longer publishes it on a content deploy. That removes
-# the last cross-repo write of a host file.
+# `/srv/vps-ops` is one directory every app's deploy reads from. The canonical
+# doctor.sh is installed here; homepage's deploy still publishes its own copy
+# into the same path until the phase-3 cutover, so the directory keeps the
+# group-writable 2775 posture and the file is owned by the publishing identity.
+# Installing root:root 0755 now would make homepage's rsync fail after the site
+# content is already live. docs/DEPLOY.md § `/srv/vps-ops` carries the exact
+# cutover order; the flip to root:root is a separate phase-3 pull request.
 #
-# `ops/` is allowed to write a shared path (like `host/`) because it is the
-# box owner's directory, not a project's: the destination basename (`doctor.sh`)
-# deliberately does not carry the directory name. CODEOWNERS routes it to the
-# host owner.
+# `ops/` has its own directory namespace (`/srv/vps-ops`) rather than the
+# basename exemption `host/` used to have; CODEOWNERS routes it to the host
+# owner.
 #
-# The directory is root:root 0755 — not the 2775 it had while the deploy
-# identity replaced the file. Nothing but the applier writes here now, and a
-# world-readable/executable file is all a deploy identity needs to run the
-# sweep. Never put a secret in doctor.sh.
+# The file is not executed as root: every deploy identity runs it to sweep the
+# shared machinery. Never put a secret in doctor.sh.
 
 project|ops
 
-dir|/srv/vps-ops|root|root|755
-artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell
+dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775
+artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell

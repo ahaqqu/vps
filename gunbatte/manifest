@@ -47,8 +47,8 @@ artifact|sudoers|sudoers/gunbatte-deploy|/etc/sudoers.d/gunbatte-deploy|root|roo
 # world-readable path outside that 0700 home, because nginx workers run as
 # www-data.
 dir|/home/kajianq-deploy/gunbatte|kajianq-deploy|kajianq-deploy|755
-dir|/home/kajianq-deploy/gunbatte.vps-staging|root|root|700
 dir|/srv/gunbatte|root|root|755
+dir|/srv/gunbatte.vps-staging|root|root|700
 dir|/srv/gunbatte/website|root|root|755
 
 enable|gunbatte.service

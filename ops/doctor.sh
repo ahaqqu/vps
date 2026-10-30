@@ -2,16 +2,18 @@
 # ops/doctor.sh — read-only health sweep for the ahaqqu.com VPS.
 #
 # The canonical copy. The applier installs it at /srv/vps-ops/doctor.sh
-# (root:root 0755); every app's post-deploy gate runs that one file, so there
-# are no vendored duplicates to drift. docs/RESOURCES.md is the host inventory
-# this sweep checks against.
+# (root:root 0755 after the phase-3 cutover; the directory's phase-2 posture is
+# documented in docs/DEPLOY.md so homepage's publisher keeps working); every
+# app's post-deploy gate runs that one file, so there are no vendored
+# duplicates to drift. docs/RESOURCES.md is the host inventory — including the
+# DNS zone table — this sweep checks against.
 #
 # It checks the SHARED machinery — nginx config, sites-enabled hygiene, failed
-# units, certificates, disk, expected listeners — without changing anything.
-# Safe to run any time, as any user; checks that need root degrade to a
-# warning instead of prompting (sudo -n only, never interactive).
+# units, certificates, public DNS, disk, expected listeners — without changing
+# anything. Safe to run any time, as any user; checks that need root degrade to
+# a warning instead of prompting (sudo -n only, never interactive).
 #
-#   bash ops/doctor.sh
+#   bash /srv/vps-ops/doctor.sh
 # Exit code: 0 = healthy (warnings allowed), 1 = something needs a human.
 
 set -uo pipefail
@@ -71,7 +73,7 @@ if [ -d "$enabled" ]; then
     glob="$(grep -h 'include.*sites-enabled' "$nginx_conf" 2>/dev/null | tail -n1 | awk '{print $2}' | tr -d ';')"
     case "$glob" in
         *'.conf'*) log "nginx include: '$glob' — stray files cannot enter the config" ;;
-        *)         note "nginx include: '${glob:-?}' is the bare glob — one stray file in sites-enabled/ breaks the whole box; narrowing it to 'sites-enabled/*.conf' is the MACHINE.md hardening" ;;
+        *)         note "nginx include: '${glob:-?}' is the bare glob — one stray file in sites-enabled/ breaks the whole box; narrowing it to 'sites-enabled/*.conf' is the shared rule in docs/RESOURCES.md" ;;
     esac
 else
     bad "sites-enabled: $enabled does not exist"
@@ -93,37 +95,35 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
             bad "$unit: state '$state'"
         fi
     elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ]; then
-        bad "$unit: not installed (MACHINE.md says it should be)"
+        bad "$unit: not installed (docs/RESOURCES.md says it should be)"
     else
         note "$unit: not installed (kajianq's timers — re-run its apply.sh if the box should have them)"
     fi
 done
 
-# rumaq-scraper.timer ships installed-but-disabled on purpose: enabling it is
-# the RumaQ go-live switch, so disabled is a note, not a failure. Once enabled
-# it must be active/waiting like any other timer; any other enablement state
-# (masked, static, …) is deliberate and must be surfaced, not mistaken for
-# go-live-pending.
+# rumaq-scraper.timer is live production: the nightly scrape already runs.
+# Enabled and active/waiting is the healthy state; disabled or masked means the
+# nightly job has stopped and is a failure, not a pending go-live.
 if systemctl cat rumaq-scraper.timer >/dev/null 2>&1; then
     enabled_state="$(systemctl is-enabled rumaq-scraper.timer 2>/dev/null || true)"
     case "$enabled_state" in
-        disabled)
-            note "rumaq-scraper.timer: installed but not enabled (go-live pending — run RumaQ's provision-vps.sh --enable-timer)"
-            ;;
-        enabled)
+        enabled | enabled-runtime)
             state="$(systemctl is-active rumaq-scraper.timer 2>/dev/null || true)"
             if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
-                log "rumaq-scraper.timer: active"
+                log "rumaq-scraper.timer: enabled and active (live nightly scrape)"
             else
-                bad "rumaq-scraper.timer: state '$state'"
+                bad "rumaq-scraper.timer: enabled but state '$state' — the live nightly scrape is not waiting"
             fi
             ;;
+        disabled | masked)
+            bad "rumaq-scraper.timer: $enabled_state — the live nightly scrape has stopped (this is production, not a pending go-live)"
+            ;;
         *)
-            note "rumaq-scraper.timer: unexpected enablement state '${enabled_state:-unknown}' — expected enabled (go-live) or disabled (pending)"
+            note "rumaq-scraper.timer: unexpected enablement state '${enabled_state:-unknown}' — expected enabled and active"
             ;;
     esac
 else
-    note "rumaq-scraper.timer: not installed (run RumaQ's provision-vps.sh if the box should have it)"
+    bad "rumaq-scraper.timer: not installed — the live nightly scrape is missing"
 fi
 
 # --- certificates ----------------------------------------------------------------
@@ -138,7 +138,56 @@ if [ -n "$certs" ]; then
         log "certbot: lineages present, none inside 14 days ($names)"
     fi
 else
-    note "certbot: could not list certificates without root — run 'sudo bash provision/vps/doctor.sh' for the cert check"
+    note "certbot: could not list certificates without root — run 'sudo bash /srv/vps-ops/doctor.sh' for the cert check"
+fi
+
+# --- public DNS (the zone is hand-managed; this is the look nobody took) --------
+# 2026-10-25: the ahaqqu.com zone was re-created in Cloudflare and every
+# subdomain had to be typed back in by hand. The gunbatte pair was missed and
+# both hostnames answered NXDOMAIN for four days — the box healthy, the certs
+# valid, every deploy green — because nothing in the pipeline resolved a name.
+# This is that check. It follows the DNS table in docs/RESOURCES.md, not guesswork:
+#   direct   — served by THIS box; must resolve to this box's IPv4
+#   resolved — behind the Cloudflare proxy or off-box (Worker/Pages); must resolve
+# NXDOMAIN is a failure: no migration deletes a live name (a cutover moves it),
+# so an absent name is always an outage. A name pointing at a different IPv4 is
+# only a warning — that is what a migration looks like halfway through — and an
+# unreachable resolver warns instead of failing, so the box's own DNS trouble
+# can never turn an honest deploy red.
+box_ip4="${DOCTOR_BOX_IPV4:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
+if [ -z "${box_ip4:-}" ]; then
+    # hostname -I needs the hostname itself to resolve; fall back to the
+    # kernel's first global IPv4. Absolute paths because sbin is not on the
+    # deploy identity's PATH (same reason NGINX_BIN is resolved up top).
+    box_ip4="$({ /usr/sbin/ip -4 -o addr show scope global 2>/dev/null || /sbin/ip -4 -o addr show scope global 2>/dev/null; } | awk '{print $4}' | cut -d/ -f1 | head -n1)"
+fi
+dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com}"
+dns_resolved="${DOCTOR_DNS_RESOLVED:-ahaqqu.com www.ahaqqu.com rumaq.ahaqqu.com tepuq.ahaqqu.com}"
+dns_probe="${DOCTOR_DNS_PROBE:-one.one.one.one}"
+resolve_v4() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+if [ -z "${box_ip4:-}" ]; then
+    note "DNS: cannot read this box's IPv4 (hostname -I) — skipping the zone sweep"
+elif [ -z "$(resolve_v4 "$dns_probe")" ]; then
+    note "DNS: $dns_probe does not resolve either — resolver trouble on this box, not a zone problem (skipping the zone sweep)"
+else
+    for name in $dns_direct; do
+        ips="$(resolve_v4 "$name")"
+        if [ -z "$ips" ]; then
+            bad "DNS: $name does not resolve — it is a direct name on this box, so it is down (docs/RESOURCES.md DNS table)"
+        elif ! printf ' %s ' "$ips" | grep -qF " $box_ip4 "; then
+            note "DNS: $name → $ips (not this box, $box_ip4) — mid-migration, or pointing at the wrong host"
+        else
+            log "DNS: $name → $box_ip4 (direct)"
+        fi
+    done
+    for name in $dns_resolved; do
+        ips="$(resolve_v4 "$name")"
+        if [ -z "$ips" ]; then
+            bad "DNS: $name does not resolve — it is listed in the docs/RESOURCES.md DNS table"
+        else
+            log "DNS: $name resolves ($(printf '%s' "$ips" | awk '{print $1}'))"
+        fi
+    done
 fi
 
 # --- disk + memory (disk is the scarce resource on this box) ---------------------
@@ -156,7 +205,7 @@ fi
 mem_avail="$(free -m | awk '/^Mem:/{print $7}')"
 log "memory: ${mem_avail} MB available"
 
-# --- expected loopback listeners (from MACHINE.md) --------------------------------
+# --- expected loopback listeners (from docs/RESOURCES.md) ---------------------
 listeners="$(ss -tln 2>/dev/null | awk '{print $4}')"
 check_port() { # $1 port, $2 what
     if echo "$listeners" | grep -q ":$1\$"; then
@@ -169,7 +218,7 @@ check_port 8321 "gunbatte game server"
 check_port 8787 "kajianq API"
 check_port 5432 "postgres (kajianq)"
 # Response-level check behind the port: kajianq's own health endpoint
-# (MACHINE.md). Only meaningful when the port answered above.
+# (docs/RESOURCES.md). Only meaningful when the port answered above.
 if echo "$listeners" | grep -q ":8787\$"; then
     if curl -fsS -m 5 http://127.0.0.1:8787/v1/health >/dev/null 2>&1; then
         log "kajianq API: /v1/health answers ok"

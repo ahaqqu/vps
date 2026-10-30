@@ -22,7 +22,7 @@ guessed.
 | Size | 2 vCPU / 4 GB RAM (disk is the scarce resource — see gunbatte's replays) |
 | OS | Debian 12, nginx, systemd, certbot, Postgres 17 + pgvector |
 | Admin login | `ahaqqu` (human; the only identity that bootstraps) |
-| Deploy identity | `kajianq-deploy` (shared, restricted — see `docs/ACCESS.md`) |
+| Deploy identities | one per app — `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`; `kajianq-deploy` is frozen for phase 3 (see `docs/ACCESS.md`) |
 | Applier | `/usr/local/sbin/vps-apply` + `vps-apply.timer`, checkout at `/var/lib/vps/repo` |
 | Deploy helper | `/usr/local/sbin/vps-deploy`, configs in `/etc/vps/deploy/` |
 
@@ -53,7 +53,7 @@ itself consumes no box resources.
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/srv/kajianq/backup-pending` |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent |
-| `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Not enabled by the applier; verify disabled (go-live switch) |
+| `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state and the runbook verifies it |
 | `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle until a command is queued; restarted by `vps-deploy` |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check (runs as the service user) |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
@@ -69,15 +69,16 @@ itself consumes no box resources.
 | Database `kajianq` / role `kajianq` | database + role | `postgres://kajianq@localhost:5432/kajianq` | kajianq | `kajianq/env/api.env.example` | Password root-only; no shared database |
 | `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | Owned by `kajianq-deploy`; read-only to the API |
 | `/srv/kajianq-src` | checkout | re-render KajianQ provisioning | kajianq | `kajianq/README.md` | Retired at the phase-3 switchover |
-| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | Owner `ahaqqu`, group `kajianq-deploy`, 2775 |
+| `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | Owner `ahaqqu`, group `kajianq-deploy`, 2775; the legacy rsync keeps group write until phase 3 |
 | `/srv/gunbatte/website` | published tree | static marketing site | gunbatte | `gunbatte/manifest` | World-readable; published from the app tree |
 | `/home/kajianq-deploy/gunbatte` | deployed tree + state | binary, viewer, website, `ladder.db`, `replays/` | gunbatte | `gunbatte/deploy.conf` | State paths preserved across a swap |
-| `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `kajianq-deploy`; read-only to the service |
+| `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `rumaq-scraper` 0755; the deploy identity can write only `browsers/` |
 | `/srv/rumaq-scraper/browsers` | chromium revision | Playwright browser cache | rumaq | `rumaq/deploy.conf` | Revision-locked to the shipped `playwright-core`; preserved |
 | `/var/lib/rumaq-scraper` | state dir | novelty hashes, cache, outbox, `status.json` | rumaq | `rumaq/manifest` | `rumaq-scraper:rumaq-scraper` 0750 |
 | `/var/lib/vps` | applier state | applied set, transactions, protection decision | vps | `bin/apply` | Root-only; never a project target |
-| `/srv/vps-incoming` | upload dir | `/srv/vps-incoming/<app>.tar.gz` | vps | `vps/manifest` | `kajianq-deploy` may write; the only upload path |
-| `/srv/vps-staging` | staging base | `/srv/vps-staging/<app>.incoming` | vps | `vps/manifest` | Root-only 0700; same filesystem as `/srv` targets |
+| `/srv/vps-incoming` | upload dir | `/srv/vps-incoming/<app>.tar.gz` | vps | `vps/manifest` | `vps-upload` group (all deploy identities) may write; the helper accepts only the contract's `upload_user` owner |
+| `/srv/vps-staging` | staging base | fresh `mktemp -d` tree per deploy | vps | `vps/manifest` | Root-only 0700, not group/other-writable; same filesystem as the `/srv` targets |
+| `/srv/gunbatte.vps-staging` | staging base | fresh root-owned tree beside `/home/kajianq-deploy/gunbatte` | gunbatte | `gunbatte/manifest` | Root-only 0700; replaces the old staging inside the deploy identity's home |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
 | `/etc/rumaq-scraper` | config dir | `env`, `render.env` | rumaq | `rumaq/manifest` | Root-only 0750; both files 0600 |
@@ -95,9 +96,13 @@ itself consumes no box resources.
 | `/etc/rumaq-scraper/env` | env file | scraper keys + ingest URL | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq-scraper/render.env` | env file | canonical ingest URL | rumaq | `rumaq/env/render.env.example` | Root-only 0600; the repair helper's source |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | KajianQ's legacy grant | kajianq | `kajianq/sudoers/kajianq-deploy` | Byte-identical in phase 2; not switched |
-| `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit |
-| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` only | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync |
-| `/etc/sudoers.d/rumaq-scraper-deploy` | sudoers grant | `vps-deploy rumaq` only | rumaq | `rumaq/sudoers/rumaq-scraper-deploy` | No raw systemctl/rsync |
+| `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit |
+| `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` only + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync |
+| `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` only | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync |
+| `/home/homepage-deploy/.ssh/authorized_keys` | deploy key | homepage repository key | homepage | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
+| `/home/gunbatte-deploy/.ssh/authorized_keys` | deploy key | gunbatte repository key | gunbatte | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
+| `/home/rumaq-deploy/.ssh/authorized_keys` | deploy key | RumaQ repository key | rumaq | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
+| `/home/kajianq-deploy/.ssh/authorized_keys` | deploy key | KajianQ repository key + the running gunbatte service | kajianq | `vps/identities` | Frozen phase-2 account; no `vps-deploy` grant |
 | `/etc/logrotate.d/vps-nginx-logs` | logrotate stanza | nginx access/error + gunbatte/homepage vhosts | host | `host/logrotate/vps-nginx-logs` | Shared by homepage and gunbatte; one owner per log file; 14-day window |
 | `/etc/logrotate.d/kajianq-proxy` | logrotate stanza | `kajianq.access.log`, `kajianq.error.log` | kajianq | `kajianq/logrotate/kajianq-proxy` | Personal-data retention: 14 days |
 | `/etc/logrotate.d/kajianq-postgres` | logrotate stanza | `/var/log/postgresql/*.log` | kajianq | `kajianq/logrotate/kajianq-postgres` | `su postgres postgres` |
@@ -107,6 +112,35 @@ itself consumes no box resources.
 | TLS lineage `play.gunbatte.ahaqqu.com` + `gunbatte.ahaqqu.com` | certificate | `/etc/letsencrypt/live/...` | gunbatte | `gunbatte/nginx/gunbatte.conf` | In-place certbot; one lineage, two names |
 | certbot renewal timer | systemd timer | package-managed | host | `host/manifest` | Not declared; package owns it |
 | Packaged logrotate stanzas | logrotate | `nginx.disabled`, `postgresql-common.disabled` | host | `host/manifest` | Retired by rename at bootstrap; see `docs/DEPLOY.md` |
+
+## DNS (the `ahaqqu.com` zone)
+
+The zone is **hand-managed in the Cloudflare dashboard** — no IaC owns it.
+This table is the inventory of what must exist, and `ops/doctor.sh` resolves
+every row on every app deploy. The **Owner** column is who answers for the
+record, not who runs Cloudflare.
+
+| Name | Type | Target | Proxy | Serves | Owner |
+| --- | --- | --- | --- | --- | --- |
+| `ahaqqu.com` | A + AAAA | `62.83.35.220` · `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855` | proxied | homepage | homepage |
+| `www.ahaqqu.com` | CNAME | `ahaqqu.com` | proxied | homepage | homepage |
+| `kajianq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | kajianq | kajianq |
+| `gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte site | gunbatte |
+| `play.gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte game (WebSocket) | gunbatte |
+| `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API | rumaq |
+| `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
+
+**The grey-cloud rows are load-bearing.** Behind the Cloudflare proxy nginx
+sees a Cloudflare address instead of the player's, which blinds the per-IP
+ceilings in gunbatte's site file — and a 10 Hz game pays the proxy hop in
+jitter. DNS-only, not proxied.
+
+`doctor.sh` resolves every row on every app deploy: names served by this box
+must resolve to this box's IPv4, proxied/off-box names must resolve, and
+NXDOMAIN fails the shared gate (a migration moves a name, it never deletes a
+live one). Adding, moving or deleting a record updates this table in the same
+pull request; the doctor's `DOCTOR_DNS_DIRECT` / `DOCTOR_DNS_RESOLVED` defaults
+are the executable copy of the two name lists.
 
 ## Shared rules (the ones incidents taught us)
 
@@ -147,9 +181,13 @@ itself consumes no box resources.
    `/var/log/postgresql/*.log`.
 7. **One owner per host artifact.** Every file under `/etc` or
    `/usr/local/sbin` that this box needs is declared in exactly one
-   `*/manifest` at the verified commit. A project's deploy writes only its own
-   tree; it never writes a host path. `vps-deploy` is the one privileged
-   writer of an app tree, and it never writes `/etc`.
+   `*/manifest` at the verified commit. Each app's deploy identity runs only
+   its own `vps-deploy <app>`, and the helper never writes `/etc`. The helper
+   is the only *privileged* writer of an app tree; it is not a write barrier
+   against the identity that owns that tree — `/srv/homepage` stays
+   group-writable for the legacy rsync until phase 3, and a service identity
+   owns its own state directory. `docs/ACCESS.md` states the residual risk per
+   identity.
 8. **`once` files have one writer after the first install.** homepage's and
    gunbatte's nginx sites belong to certbot after the HTTP-only first install;
    the applier records them, never rewrites them, and never removes them.
@@ -161,10 +199,12 @@ itself consumes no box resources.
 ## Runbooks
 
 - **`doctor.sh` (the shared gate)** — canonical in `ops/doctor.sh`, installed
-  by the applier at `/srv/vps-ops/doctor.sh` (root:root 0755). Every app's
-  post-deploy gate runs that one file; there are no vendored duplicates. The
-  file is world-readable, so the standing rule: **never put a secret in
-  `doctor.sh`.**
+  by the applier at `/srv/vps-ops/doctor.sh`. In phase 2 it is
+  `kajianq-deploy:kajianq-deploy 0755` inside the 2775 directory because
+  homepage's publish still runs; the flip to `root:root 0755` is the documented
+  phase-3 cutover in `docs/DEPLOY.md`. Every app's post-deploy gate runs that
+  one file; there are no vendored duplicates. The file is world-readable, so
+  the standing rule: **never put a secret in `doctor.sh`.**
 - **`nginx -t` suddenly fails box-wide** → a stray file in `sites-enabled/` is
   the first suspect: `ls -la /etc/nginx/sites-enabled/` (anything that is not
   an app symlink moves out, e.g. to `/root/`), then `nginx -t` again.

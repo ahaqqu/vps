@@ -7,8 +7,10 @@
 # 21:00 UTC / 04:00 WIB in summer. Persistent=true runs a missed job after
 # downtime (the next run's novelty state makes that cheap).
 #
-# apply.sh installs the timer but does NOT enable it: enabling is the
-# go-live switch (PR4) so the box never spends Gemini quota on dry runs.
+# The timer is live production on the box: enabled and active, spending Gemini
+# quota on every nightly run. The applier enables it after a successful install
+# and the runbook verifies it stayed enabled+active across the phase-2 apply;
+# disabling it is a production change, never a side effect of this repository.
 
 [Unit]
 Description=Nightly RumaQ price scrape (23:00 UTC = 06:00 WIB)

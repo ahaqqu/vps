@@ -13,6 +13,7 @@
 # this file is about the applier's contract with those artifacts.
 
 # shellcheck disable=SC2119  # bare run_apply uses the default install mode
+# shellcheck disable=SC2030,SC2031  # loop variables inside the helper subshell are intentional
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -54,12 +55,16 @@ assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "rumaq ingest-url helper installed"
 assert_file_exists "${ROOT}/srv/vps-ops/doctor.sh" "shared doctor installed"
+# A4 phase 2: the directory stays publisher-writable so homepage's rsync keeps
+# working; the file itself is owned by the publishing identity, not root.
+assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops")" "2775" "the ops directory keeps its phase-2 2775 posture"
+assert_eq "$(stat -c '%a' "${ROOT}/srv/vps-ops/doctor.sh")" "755" "the doctor is executable"
 assert_file_exists "${ROOT}/etc/vps/deploy/homepage.conf" "homepage deploy contract installed"
 assert_file_exists "${ROOT}/etc/vps/deploy/gunbatte.conf" "gunbatte deploy contract installed"
 assert_file_exists "${ROOT}/etc/vps/deploy/rumaq.conf" "rumaq deploy contract installed"
 assert_file_exists "${ROOT}/etc/sudoers.d/homepage-deploy" "homepage grant installed"
 assert_file_exists "${ROOT}/etc/sudoers.d/gunbatte-deploy" "gunbatte grant installed"
-assert_file_exists "${ROOT}/etc/sudoers.d/rumaq-scraper-deploy" "rumaq grant installed"
+assert_file_exists "${ROOT}/etc/sudoers.d/rumaq-deploy" "rumaq grant installed"
 assert_file_exists "${ROOT}/etc/homepage/proxy.env" "homepage env untouched"
 assert_file_exists "${ROOT}/etc/gunbatte/proxy.env" "gunbatte env untouched"
 assert_file_exists "${ROOT}/etc/kajianq/proxy.env" "kajianq env untouched"
@@ -152,7 +157,8 @@ assert_not_contains "$(cat "${ROOT}/var/lib/vps/applied.tsv")" "|dir|/srv/vps-op
 python3 - "${REPO}/rumaq/manifest" <<'PY'
 import sys
 p = sys.argv[1]
-lines = [l for l in open(p) if "systemd/rumaq-scraper.timer" not in l]
+lines = [l for l in open(p) if "systemd/rumaq-scraper.timer" not in l
+         and "enable|rumaq-scraper.timer" not in l]
 open(p, "w").writelines(lines)
 PY
 commit_repo "drop the rumaq timer"
@@ -187,7 +193,7 @@ sed -i 's|^staging_dir=.*|staging_dir=/var/tmp/homepage.incoming|' "${REPO}/home
 commit_repo "staging on another filesystem"
 run_apply
 assert_ne "${LAST_STATUS}" "0" "a staging dir outside the target's parent is refused"
-assert_contains "${LAST_OUTPUT}" "share a parent directory" "the refusal names the swap requirement"
+assert_contains "${LAST_OUTPUT}" "root-owned staging base" "the refusal names the staging requirement"
 assert_install_root_clean
 
 # --- 10. a static app with units is refused --------------------------------
@@ -214,7 +220,7 @@ printf 'dir|/srv/rumaq-scraper|kajianq-deploy|kajianq-deploy|755\n' >>"${REPO}/g
 commit_repo "gunbatte declares rumaq's tree"
 run_apply
 assert_ne "${LAST_STATUS}" "0" "a foreign directory row is refused"
-assert_contains "${LAST_OUTPUT}" "does not carry project gunbatte" "the refusal names the namespace"
+assert_contains "${LAST_OUTPUT}" "directory namespace" "the refusal names the namespace"
 assert_install_root_clean
 
 # --- 13. a loose or unfilled env file is refused ---------------------------
@@ -241,5 +247,117 @@ run_apply
 assert_status 0 "a modified config file is rewritten"
 assert_not_contains "$(cat "${ROOT}/srv/vps-ops/doctor.sh")" "operator-owned" \
     "config (not once) is authoritative"
+
+# --- 15. a dir row can never reach /etc or a shared host tree --------------
+reset_fixture
+printf 'dir|/etc|root|root|755\n' >>"${REPO}/homepage/manifest"
+commit_repo "homepage declares /etc"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a dir row under /etc is refused"
+assert_contains "${LAST_OUTPUT}" "directory namespace" "the /etc refusal names the namespace"
+assert_install_root_clean
+
+reset_fixture
+printf 'dir|/srv/homepage/../etc|root|root|755\n' >>"${REPO}/homepage/manifest"
+commit_repo "homepage declares a traversing dir"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a traversing dir row is refused"
+assert_contains "${LAST_OUTPUT}" "absolute and clean" "the traversal refusal names the rule"
+assert_install_root_clean
+
+# host/ and ops/ are not exempt from the namespace: host has no directory
+# namespace at all, ops has exactly /srv/vps-ops.
+reset_fixture
+printf 'dir|/etc/logrotate.d|root|root|755\n' >>"${REPO}/host/manifest"
+commit_repo "host declares /etc/logrotate.d"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "host cannot declare a directory row outside its namespace"
+assert_contains "${LAST_OUTPUT}" "directory namespace" "the host refusal names the namespace"
+assert_install_root_clean
+
+reset_fixture
+printf 'dir|/srv/not-ops|root|root|755\n' >>"${REPO}/ops/manifest"
+commit_repo "ops declares a foreign tree"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "ops cannot declare a directory outside /srv/vps-ops"
+assert_contains "${LAST_OUTPUT}" "directory namespace" "the ops refusal names the namespace"
+assert_install_root_clean
+
+# --- 16. a symlinked component is refused before chmod/chown ---------------
+reset_fixture
+rm -rf "${ROOT}/srv/homepage"
+mkdir -p "${SANDBOX}/outside-homepage"
+ln -s "${SANDBOX}/outside-homepage" "${ROOT}/srv/homepage"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a symlinked directory component is refused"
+assert_contains "${LAST_OUTPUT}" "symlink in its path" "the refusal names the symlink component"
+assert_no_file "${ROOT}/etc/nginx/sites-available/homepage.conf" "nothing is installed through the symlink"
+assert_eq "$(stat -c '%a' "${SANDBOX}/outside-homepage")" "755" "the symlink target's mode is untouched"
+
+# --- 17. A10: both rumaq env files are gated, not only the service one ------
+reset_fixture
+chmod 644 "${ROOT}/etc/rumaq-scraper/render.env"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a loose render.env is refused"
+assert_contains "${LAST_OUTPUT}" "must be 0600" "the refusal names the mode"
+assert_install_root_clean
+
+reset_fixture
+rm -f "${ROOT}/etc/rumaq-scraper/render.env"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a missing render.env is refused"
+assert_contains "${LAST_OUTPUT}" "is missing" "the refusal names the missing file"
+assert_install_root_clean
+
+# The env validator runs on the declared env files, so a file that is not a
+# KEY=value grammar is refused before it is sourced as root.
+reset_fixture
+printf 'this is not a setting\n' >>"${ROOT}/etc/rumaq-scraper/render.env"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a malformed env file is refused"
+assert_contains "${LAST_OUTPUT}" "not a KEY=value setting" "the refusal names the env grammar"
+assert_install_root_clean
+
+# --- 18. A9: every contract the applier accepts, vps-deploy parses ---------
+reset_fixture
+run_apply
+assert_status 0 "baseline applies for the shared-grammar check"
+for app in homepage gunbatte rumaq; do
+    LAST_STATUS=0
+    (
+        export VPS_DEPLOY_FIXTURE=1
+        export VPS_DEPLOY_ETC_DIR="${ROOT}/etc/vps/deploy"
+        # shellcheck source=vps/bin/vps-deploy
+        . "${REPO_UNDER_TEST}/vps/bin/vps-deploy"
+        APP="${app}"
+        load_config
+    ) >"${SANDBOX}/load-${app}.log" 2>&1 || LAST_STATUS=$?
+    if [ "${LAST_STATUS}" -eq 0 ]; then
+        ok
+    else
+        bad "${app}: the applier installed a contract vps-deploy refuses: $(cat "${SANDBOX}/load-${app}.log")"
+    fi
+done
+
+# The drift this test exists for: the applier used to accept a health_url
+# contract with no health_retries and the helper refused it after the swap.
+reset_fixture
+sed -i '/^health_retries=/d' "${REPO}/homepage/deploy.conf"
+commit_repo "drop health_retries"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "the applier refuses a contract the helper would refuse"
+assert_contains "${LAST_OUTPUT}" "missing health_retries" "the refusal names the drifted key"
+assert_install_root_clean
+
+# --- 19. A12: the artifact path is fixed and the message names it ----------
+reset_fixture
+sed -i 's|^artifact=.*|artifact=/srv/vps-incoming/homepage-extra.tar.gz|' "${REPO}/homepage/deploy.conf"
+commit_repo "point the contract at another artifact"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a non-canonical artifact path is refused"
+assert_contains "${LAST_OUTPUT}" \
+    "artifact must be /srv/vps-incoming/homepage.tar.gz, not '/srv/vps-incoming/homepage-extra.tar.gz'" \
+    "the refusal names the exact path the check enforces"
+assert_install_root_clean
 
 finish

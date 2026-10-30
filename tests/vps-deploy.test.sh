@@ -34,6 +34,7 @@ ARTIFACT="${SANDBOX}/incoming/demo.tar.gz"
 
 mkdir -p "${FAKEBIN}" "${FAKE_DIR}" "${FAKE_STATE}" "${ETC}" "${LOCK}" "${STAGING}" \
     "${SANDBOX}/srv" "${SANDBOX}/incoming" "${PUBLISH}" "${STATE}"
+chmod 700 "${STAGING}"
 
 make_fakes() {
     cat >"${FAKEBIN}/systemctl" <<'STUB'
@@ -90,7 +91,7 @@ STUB
 }
 
 write_config() {
-    local upload_user="${1:-$(id -un)}" max_bytes="${2:-1048576}" kind="${3:-service}"
+    local upload_user="${1:-$(id -un)}" max_bytes="${2:-1048576}" kind="${3:-service}" max_unpacked_bytes="${4:-1048576}"
     cat >"${ETC}/demo.conf" <<EOF
 app=demo
 kind=${kind}
@@ -102,14 +103,13 @@ upload_user=${upload_user}
 units=demo.service
 health_url=http://127.0.0.1:9/health
 health_retries=1
-state_dir=${STATE}
 preserve=ladder.db replays
 publish=website:${PUBLISH}
-limits=-
 target_owner=$(id -un)
 target_group=$(id -gn)
 target_mode=755
 max_bytes=${max_bytes}
+max_unpacked_bytes=${max_unpacked_bytes:-1048576}
 EOF
     chmod 600 "${ETC}/demo.conf"
 }
@@ -180,7 +180,7 @@ write_config
 sed -i 's|^target_dir=.*|target_dir=/etc/demo|' "${ETC}/demo.conf"
 run_helper demo
 assert_ne "${LAST_STATUS}" "0" "a target under /etc is refused"
-assert_contains "${LAST_OUTPUT}" "unsafe path" "the refusal names the unsafe path"
+assert_contains "${LAST_OUTPUT}" "outside /etc" "the refusal names the unsafe path"
 assert_no_file "${TARGET}" "nothing was swapped"
 write_config
 
@@ -338,5 +338,83 @@ bash "${HELPER}" --help >"${LOG}" 2>&1 || LAST_STATUS=$?
 assert_status 0 "--help exits zero"
 assert_contains "$(cat "${LOG}")" "Usage:" "--help prints the usage"
 assert_contains "$(cat "${LOG}")" "vps-deploy <app>" "--help states the one privileged form"
+
+# --- 14. A6: health is a declared unit name, never a shell command ----------
+write_config
+sed -i 's|^health_url=.*|health_command=/bin/touch '"${SANDBOX}"'/pwned|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a health_command is refused (the key no longer exists)"
+assert_contains "${LAST_OUTPUT}" "unknown deploy key health_command" "the refusal names the unsupported command key"
+assert_no_file "${SANDBOX}/pwned" "nothing was executed"
+
+write_config
+sed -i 's|^health_url=.*|health_unit=/bin/sh|' "${ETC}/demo.conf"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a health path is refused"
+assert_contains "${LAST_OUTPUT}" "must be a systemd unit name" "the refusal names the unit grammar"
+assert_no_file "${SANDBOX}/pwned" "nothing was executed"
+
+write_config
+sed -i 's|^health_url=.*|health_unit=demo-selfcheck.service|; /^health_host=/d' "${ETC}/demo.conf"
+build_artifact v7
+run_helper demo
+assert_status 0 "a declared health unit deploys"
+assert_contains "$(cat "${FAKE_LOG}")" "systemctl start demo-selfcheck.service" \
+    "the helper starts the declared unit directly, without a shell"
+assert_state "v7" "the health-unit deploy swapped the tree"
+write_config
+
+# --- 15. A7: staging is root-created; a raced/symlinked path is not reused --
+outside="${SANDBOX}/outside-staging"
+mkdir -p "${outside}"
+ln -s "${outside}" "${STAGING}/demo.incoming"
+build_artifact v8
+run_helper demo
+assert_status 0 "a pre-existing predictable staging symlink does not break or redirect the deploy"
+assert_state "v8" "the deploy used a fresh mktemp tree"
+assert_no_file "${outside}/index.html" "nothing was written through the symlink"
+rm -f "${STAGING}/demo.incoming"
+
+mv "${STAGING}" "${STAGING}.real"
+ln -s "${STAGING}.real" "${STAGING}"
+build_artifact v9
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a symlinked staging base is refused"
+assert_contains "${LAST_OUTPUT}" "staging_dir" "the refusal names staging"
+assert_contains "${LAST_OUTPUT}" "is a symlink" "the refusal names the symlink"
+assert_state "v8" "the target is untouched"
+rm -f "${STAGING}"
+mv "${STAGING}.real" "${STAGING}"
+
+chmod 777 "${STAGING}"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "a group/other-writable staging base is refused"
+assert_contains "${LAST_OUTPUT}" "group/other must not be able to write the staging base" "the refusal names the mode"
+chmod 700 "${STAGING}"
+
+# --- 16. A8: the unpacked total and free space bound the extraction --------
+# Each file is individually small (under the limit); only their running sum
+# crosses it, so this exercises the tar-table total and not the per-file net.
+big="${SANDBOX}/big"
+rm -rf "${big}"
+mkdir -p "${big}"
+for n in 1 2 3 4; do head -c 600 /dev/zero >"${big}/part-${n}"; done
+tar -czf "${ARTIFACT}" -C "${big}" .
+write_config "$(id -un)" 10485760 service 1000
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "an artifact whose unpacked total exceeds the limit is refused"
+assert_contains "${LAST_OUTPUT}" "max_unpacked_bytes" "the refusal names the unpacked limit"
+assert_state "v8" "the target is untouched by the oversized unpacked tree"
+assert_eq "$(find "${STAGING}" -mindepth 1 -print -quit 2>/dev/null)" "" "nothing was extracted into staging"
+
+write_config
+build_artifact v10
+printf '#!/bin/sh\necho 0\n' >"${FAKEBIN}/df"
+chmod +x "${FAKEBIN}/df"
+run_helper demo
+assert_ne "${LAST_STATUS}" "0" "insufficient free space is refused"
+assert_contains "${LAST_OUTPUT}" "bytes free" "the refusal names the free-space check"
+assert_state "v8" "the target is untouched when the disk is full"
+rm -f "${FAKEBIN}/df"
 
 finish

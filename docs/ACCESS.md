@@ -6,8 +6,12 @@ what each can never touch. It complements `docs/RESOURCES.md` (what exists) and
 `docs/DEPLOY.md` (how a deploy moves) — when an incident starts with "who could
 have done this?", this is the page.
 
-The box is `v2202609422570524352` (`62.83.35.220`). The deploy identity is the
-single shared account `kajianq-deploy`; service accounts never log in.
+The box is `v2202609422570524352` (`62.83.35.220`). Every app repository has its
+**own** deploy identity: no two repositories share a login account for
+`vps-deploy`, so a key can run only its own app. The one shared account,
+`kajianq-deploy`, is the frozen KajianQ deploy identity (phase 3) *and* the
+service user `gunbatte.service` runs as; it gains no new `vps-deploy` grant in
+phase 2.
 
 ## At a glance
 
@@ -15,10 +19,18 @@ single shared account `kajianq-deploy`; service accounts never log in.
 | --- | --- | --- | --- | --- |
 | `ahaqqu` | human owner/admin | box install; SSH key + password | yes (the only human) | full, interactive |
 | `root` applier key | machine credential | `/etc/vps/deploy.key`, read-only GitHub deploy key | only through `vps-apply.service` | n/a (root already) |
-| `kajianq-deploy` | shared deploy identity | box bootstrap; one SSH key per repository | yes, key only, no password | only the exact commands below |
+| `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | yes, key only, no password | only `vps-deploy homepage`, its rollback, and the two read-only doctor diagnostics |
+| `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | yes, key only, no password | only `vps-deploy gunbatte`, its rollback, and the diagnostics |
+| `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | yes, key only, no password | only `vps-deploy rumaq`, its rollback, and the diagnostics |
+| `kajianq-deploy` | frozen KajianQ deploy identity; also gunbatte's service user | box bootstrap; KajianQ's key | yes, key only, no password | only KajianQ's legacy commands (below); **no `vps-deploy`** until phase 3 |
 | `kajianq` | service account | KajianQ provisioning | no (`nologin`) | never |
 | `rumaq-scraper` | service account | RumaQ provisioning | no (`nologin`) | never |
 | `www-data` | packaged nginx worker | Debian nginx | no | never |
+
+All four deploy identities are members of the `vps-upload` group, which owns
+`/srv/vps-incoming` (2775). Membership is upload-only: the helper refuses an
+artifact whose owner is not the contract's `upload_user`, so one identity
+cannot deploy another app even by overwriting its upload file.
 
 ## The human owner — `ahaqqu`
 
@@ -57,49 +69,62 @@ files the manifests declare; restart/reload the services those files require.
 not on the protected branch. A compromised box cannot rewrite the branch the
 applier trusts.
 
-## The shared deploy identity — `kajianq-deploy`
+## Deploy identities — one account per repository
 
-The one account every repository's CI authenticates as. It has no password and
-no shell dotfiles of consequence; access is the public half of each
-repository's deploy key appended to its `authorized_keys`.
+`bin/bootstrap` reads `vps/identities`, creates each account and its
+`~/.ssh/authorized_keys`, and adds it to `vps-upload`. The applier installs each
+app's sudoers fragment (`*/sudoers/<identity>`) after `visudo -cf` accepts it.
+Each repository's key line is appended to its own account when that repository
+switches its deploy user: no repository key authenticates as two accounts, and
+no account carries two repositories' `vps-deploy` grants. Until a repository
+switches, its existing key line stays on `kajianq-deploy`; the new identity's
+grant exists but that key cannot use it.
 
-| Repository | CI secret | Local keypair name (one per repo) | Host commands after phase 2 |
-| --- | --- | --- | --- |
-| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | KajianQ is **not switched** in phase 2: its existing grant (`restart kajianq-api`, `start kajianq-cron`, read-only diagnostics, the legacy website rsync) is byte-identical and still live. |
-| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `sudo /usr/local/sbin/vps-deploy gunbatte`, `... --rollback`; nothing else |
-| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `sudo /usr/local/sbin/vps-deploy rumaq`, `... --rollback`; nothing else |
-| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `sudo /usr/local/sbin/vps-deploy homepage`, `... --rollback`; the site tree only, no unit and no `/etc`. |
+| Repository | CI secret | Local private key | Box account | `authorized_keys` on the box | Phase-2 grant |
+| --- | --- | --- | --- | --- | --- |
+| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/homepage` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` + rollback + diagnostics |
+| [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + rollback + diagnostics |
+| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + rollback + diagnostics |
+| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` | `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | KajianQ's **legacy** grant is byte-identical in phase 2: `restart kajianq-api`, `start kajianq-cron`, the two diagnostics, the legacy website rsync. It has **no** `vps-deploy` grant; that arrives with the phase-3 switch. |
 
-Each repository's secret has the same name but a different keypair; revoking
-one repository's key line in `~/.ssh/authorized_keys` revokes only that
-repository. The grants are per app: a gunbatte deploy cannot run
-`vps-deploy rumaq`.
+The homepage repository's **current** content deploy still authenticates as
+`kajianq-deploy` and rsyncs into the group-writable `/srv/homepage`; its
+`homepage-deploy` key is created at the switch to `vps-deploy`. Gunbatte's and
+RumaQ's current deploys also still authenticate as `kajianq-deploy`; their new
+identities' grants fail closed until each project changes to `vps-deploy`. Old
+key lines on `kajianq-deploy` are removed when each project switches, not
+before — revoking one repository's line affects only that repository.
 
 The installed grant files are `/etc/sudoers.d/kajianq-deploy` (legacy, frozen
 for phase 2), `/etc/sudoers.d/homepage-deploy`, `/etc/sudoers.d/gunbatte-deploy`
-and `/etc/sudoers.d/rumaq-scraper-deploy`. Each names one app; none grants a
-raw command.
+and `/etc/sudoers.d/rumaq-deploy`. Each names one account and one app.
 
 **May run, exact commands (phase 2):**
 
 ```sh
-# app deployment (the only privileged path)
-sudo -n /usr/local/sbin/vps-deploy gunbatte
-sudo -n /usr/local/sbin/vps-deploy gunbatte --rollback
-sudo -n /usr/local/sbin/vps-deploy rumaq
-sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
+# homepage
 sudo -n /usr/local/sbin/vps-deploy homepage
 sudo -n /usr/local/sbin/vps-deploy homepage --rollback
+# gunbatte
+sudo -n /usr/local/sbin/vps-deploy gunbatte
+sudo -n /usr/local/sbin/vps-deploy gunbatte --rollback
+# rumaq
+sudo -n /usr/local/sbin/vps-deploy rumaq
+sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
+# every deploy identity, for the shared doctor gate (read-only)
+sudo -n /usr/sbin/nginx -t
+sudo -n /usr/bin/certbot certificates
 
 # unprivileged: upload the artifact, run the shared sweep
-rsync -a app.tar.gz deploy@box:/srv/vps-incoming/<app>.tar.gz
+rsync -a app.tar.gz <identity>@box:/srv/vps-incoming/<app>.tar.gz
 bash /srv/vps-ops/doctor.sh
 ```
 
 **Can never do:**
 
 - run an arbitrary `sudo` command, a root shell, `daemon-reload`, or
-  `systemctl` for a unit outside the app's own deploy contract;
+  `systemctl` for a unit outside the app's own deploy contract (the helper
+  starts only the contract's declared units and health unit);
 - `rsync`/`cp`/`sed` into `/etc`, `/usr`, `/srv/vps-ops`, or another app's tree;
 - read `/etc/*/env`, `/etc/*/proxy.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (all root-only; `vps-deploy` reads the config for
@@ -107,13 +132,23 @@ bash /srv/vps-ops/doctor.sh
 - deploy an app it has no grant for, pass a path to `vps-deploy`, or re-point
   the helper at another config (the app name is the only argument).
 
-**Residual risk, stated rather than hidden:** gunbatte's server runs as
-`kajianq-deploy` itself (its state dir lives in that identity's home), so a
-compromised game process has the deploy identity's unprivileged access. The
-systemd sandbox (`ProtectSystem=strict`, `ProtectHome=read-only`,
-`ReadWritePaths=` its own dir, no new privileges) is what bounds it; a separate
-service account is the revisit trigger. The root grant is still only the
-`vps-deploy` command.
+**Residual risks, stated rather than hidden:**
+
+- gunbatte's server runs as `kajianq-deploy` itself (its state dir lives in that
+  identity's home), so a compromised game process has `kajianq-deploy`'s
+  unprivileged access and — because that account is the frozen KajianQ deploy
+  identity — could run KajianQ's legacy **sudo** commands. It still cannot run
+  any `vps-deploy`. The systemd sandbox (`ProtectSystem=strict`,
+  `ProtectHome=read-only`, `ReadWritePaths=` its own dir, no new privileges)
+  bounds the process; moving gunbatte to its own service account is the revisit
+  trigger.
+- `/srv/homepage` stays `ahaqqu:kajianq-deploy 2775` until the homepage deploy
+  switches (phase 3), so the legacy rsync can still write the site tree. After
+  the switch the target becomes root-owned. The helper is the only *privileged*
+  writer; it is not the only writer while a legacy deploy is live.
+- `/srv/rumaq-scraper` is owned by the service user `rumaq-scraper` so the code
+  tree cannot be rewritten directly by the deploy identity; only the
+  `browsers/` cache is `rumaq-deploy`-owned. The helper still owns the swap.
 
 ## Service accounts
 
@@ -131,12 +166,11 @@ or reach Postgres as any role but `kajianq`.
 ### `rumaq-scraper` — the scraper
 
 System user, no login, no sudo. Runs the nightly oneshot, the self-check and
-the Scrape Now agent. Reads `/srv/rumaq-scraper` (deploy-owned, read-only to
-it) and writes only `/var/lib/rumaq-scraper` (`ReadWritePaths`); outbound
+the Scrape Now agent. Owns `/srv/rumaq-scraper`, reads `/srv/rumaq-scraper` as
+itself, and writes only `/var/lib/rumaq-scraper` (`ReadWritePaths`); outbound
 network only. Its env is systemd-supplied from `/etc/rumaq-scraper/env`.
 
-**Can never:** sudo, write the code tree, read another app's files, or touch
-`/etc`.
+**Can never:** sudo, write another app's files, or touch `/etc`.
 
 ### `www-data` — nginx
 
@@ -147,9 +181,8 @@ sudo. It never reads a tree inside a 0700 home.
 ## GitHub deploy keys and branch protection
 
 - The applier key is **read-only** (`ahaqqu/vps` deploy key).
-- Each app repository's CI key is a **write-less** SSH key for
-  `kajianq-deploy`; it grants no GitHub API scope because it is not a GitHub
-  App token.
+- Each app repository's CI key is a **write-less** SSH key for its own deploy
+  identity; it grants no GitHub API scope because it is not a GitHub App token.
 - `main` in `ahaqqu/vps` is protected: merges only through a reviewed pull
   request. The applier refuses an unprotected branch unless the owner records
   `--accept-unprotected` at bootstrap (`/var/lib/vps/protection`); the status
@@ -160,6 +193,7 @@ sudo. It never reads a tree inside a 0700 home.
 ## What the box can never be asked to do
 
 - Accept a deploy as `root` from a repository key.
+- Run one repository's key as another app's deploy identity.
 - Install a host file that is not declared in a `*/manifest` at the verified
   commit.
 - Have a service account with sudo, a login shell, or a shared credential.

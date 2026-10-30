@@ -62,6 +62,29 @@ else
     bad "resource table parsed only ${resource_rows} rows (the table may have lost its columns)"
 fi
 
+# --- A3: the DNS inventory and the doctor's sweep name the same records ----
+dns_rows=0
+while IFS= read -r row; do
+    case "${row}" in
+        '| Name'* | '| ---'* | '') continue ;;
+    esac
+    IFS='|' read -r _ name _ _ _ _ owner _ <<<"${row}"
+    name="$(trim "${name}")"
+    name="${name//\`/}"
+    owner="$(trim "${owner}")"
+    [ -n "${name}" ] || continue
+    dns_rows=$((dns_rows + 1))
+    assert_contains "$(cat "${REPO_UNDER_TEST}/ops/doctor.sh")" "${name}" \
+        "the doctor resolves the DNS record ${name}"
+    case "${owner}" in
+        kajianq | homepage | gunbatte | rumaq | host) ok ;;
+        *) bad "DNS record '${name}' has no valid Owner (got '$(trim "${owner}")')" ;;
+    esac
+done < <(awk '/^## DNS/{f=1;next} f && /^## /{exit} f' "${RESOURCES}" | grep '^|')
+assert_eq "${dns_rows}" "7" "the DNS inventory carries every zone record"
+assert_contains "$(cat "${REPO_UNDER_TEST}/ops/doctor.sh")" "DOCTOR_DNS_DIRECT" \
+    "the doctor's direct-name list is executable inventory"
+
 # --- application table: owner + existing config path ----------------------
 app_rows=0
 while IFS= read -r row; do
@@ -101,6 +124,16 @@ for dir in kajianq homepage gunbatte rumaq host ops vps docs bin tests runbook .
 done
 assert_not_contains "$(cat "${OWNERS}")" "/systemd/ @" "CODEOWNERS has no dead top-level systemd route"
 
+# --- A4: the phase-2 ops posture is explicit and temporary ----------------
+assert_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775" \
+    "ops keeps the group-writable phase-2 directory"
+assert_contains "$(cat "${REPO_UNDER_TEST}/ops/manifest")" "doctor.sh|kajianq-deploy|kajianq-deploy|755" \
+    "the doctor is owned by the publishing identity in phase 2"
+assert_contains "$(cat "${DEPLOY}")" "the cutover order" \
+    "DEPLOY names the ops cutover"
+assert_contains "$(cat "${DEPLOY}")" "never run \`homepage deploy.sh --bootstrap\`" \
+    "DEPLOY forbids re-running the old bootstrap after the flip"
+
 # --- every sudoers grant is documented in ACCESS -------------------------
 grant_count=0
 while IFS= read -r dst; do
@@ -113,16 +146,60 @@ else
     bad "found only ${grant_count} sudoers grants"
 fi
 
-# Every grant that is not KajianQ's frozen one must name the helper and its app.
+# --- A1: one deploy identity per app, no account carries two app grants ------
+IDENTITIES="${REPO_UNDER_TEST}/vps/identities"
+assert_file_exists "${IDENTITIES}" "the bootstrap's identity list exists"
+declare -A APP_IDENTITY=()
+identity_rows=0
+while IFS='|' read -r name _group home _shell app _upload; do
+    case "${name}" in '' | '#'*) continue ;; esac
+    identity_rows=$((identity_rows + 1))
+    APP_IDENTITY[${app}]="${name}"
+    assert_contains "$(cat "${ACCESS}")" "\`${name}\`" "ACCESS names the ${app} identity ${name}"
+    assert_contains "$(cat "${ACCESS}")" "${home}/.ssh/authorized_keys" \
+        "ACCESS names the ${app} identity's authorized_keys path"
+    assert_contains "$(cat "${REPO_UNDER_TEST}/bin/bootstrap")" "vps/identities" \
+        "bootstrap reads the identity list"
+done <"${IDENTITIES}"
+assert_eq "${identity_rows}" "4" "four deploy identities are declared"
+if [ -n "${APP_IDENTITY[homepage]:-}" ] && [ -n "${APP_IDENTITY[gunbatte]:-}" ] &&
+    [ -n "${APP_IDENTITY[rumaq]:-}" ] && [ -n "${APP_IDENTITY[kajianq]:-}" ]; then
+    ok
+else
+    bad "vps/identities does not name every app"
+fi
+mapfile -t identity_names < <(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}")
+assert_eq "${#identity_names[@]}" "$(printf '%s\n' "${identity_names[@]}" | sort -u | wc -l)" \
+    "no two apps share a deploy identity"
+
+# Every app grant names its own identity, its own helper invocation, and the
+# read-only diagnostics the shared doctor gate needs; no grant names another
+# app's identity or the frozen kajianq-deploy account.
 for app in homepage gunbatte rumaq; do
-    sudoers="${REPO_UNDER_TEST}/${app}/sudoers"
-    [ -d "${sudoers}" ] || continue
-    while IFS= read -r file; do
-        assert_contains "$(cat "${file}")" "vps-deploy ${app}" \
-            "$(basename "${file}") grants only the helper for ${app}"
-        assert_not_contains "$(cat "${file}")" "NOPASSWD: ALL" \
-            "$(basename "${file}") has no blanket grant"
-    done < <(find "${sudoers}" -type f -name '*')
+    identity="${APP_IDENTITY[${app}]}"
+    file="${REPO_UNDER_TEST}/${app}/sudoers/${identity}"
+    assert_file_exists "${file}" "${app}'s grant file is named for ${identity}"
+    assert_contains "$(cat "${file}")" "${identity} ALL=(root) NOPASSWD:" \
+        "${identity} is the only grantee"
+    assert_contains "$(cat "${file}")" "vps-deploy ${app}" \
+        "${identity} grants only the helper for ${app}"
+    assert_contains "$(cat "${file}")" "vps-deploy ${app} --rollback" \
+        "${identity} can roll back only ${app}"
+    assert_contains "$(cat "${file}")" "/usr/sbin/nginx -t" \
+        "${identity} carries the doctor's nginx diagnostic"
+    assert_contains "$(cat "${file}")" "/usr/bin/certbot certificates" \
+        "${identity} carries the doctor's certbot diagnostic"
+    assert_not_contains "$(cat "${file}")" "NOPASSWD: ALL" \
+        "${identity} has no blanket grant"
+    assert_not_contains "$(cat "${file}")" "kajianq-deploy ALL=" \
+        "${identity} is not the shared account"
+done
+
+# Every deploy contract uploads as its app's own identity.
+for app in homepage gunbatte rumaq; do
+    identity="${APP_IDENTITY[${app}]}"
+    assert_contains "$(cat "${REPO_UNDER_TEST}/${app}/deploy.conf")" "upload_user=${identity}" \
+        "${app}'s contract accepts only ${identity}'s artifact"
 done
 
 # --- the docs do not contradict each other on the app set -----------------

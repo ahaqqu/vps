@@ -5,10 +5,11 @@
 # agent. It has no inbound listener and no nginx site: the only network it
 # uses is outbound (Gemini) and the RumaQ Worker ingest endpoint.
 #
-# The nightly timer is installed but not enabled. Enabling it is the go-live
-# switch, deliberately not a manifest side effect (it spends Gemini quota on
-# every run); the owner verifies it is disabled first. The agent is enabled because it is an idle poller until an admin
-# queues a command, and it runs the code vps-deploy just shipped.
+# The nightly timer is live production: enabled and active, spending Gemini
+# quota every night. The manifest enables it so a pass converges that state;
+# the runbook records the next elapse before the first apply and verifies it
+# did not move. The agent is enabled because it is an idle poller until an
+# admin queues a command, and it runs the code vps-deploy just shipped.
 #
 # The real env files are root-only and never committed:
 #   /etc/rumaq-scraper/env         service configuration + keys (0600)
@@ -18,6 +19,11 @@
 # operator-owned bytes, and rewriting it on every pass would erase the keys.
 
 project|rumaq
+# Both operator-owned files are gated on every pass: root:root 0600, and a
+# missing or loose one refuses the transaction. The applier never installs
+# them (env/ holds placeholders only).
+env|/etc/rumaq-scraper/env
+env|/etc/rumaq-scraper/render.env
 env_example|env/scraper.env.example
 
 # --- units and timer ---------------------------------------------------------
@@ -33,18 +39,20 @@ artifact|config|bin/rumaq-scraper-ingest-url|/usr/local/sbin/rumaq-scraper-inges
 artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
 
 # --- the deploy identity's grant ---------------------------------------------
-artifact|sudoers|sudoers/rumaq-scraper-deploy|/etc/sudoers.d/rumaq-scraper-deploy|root|root|440|sudoers
+artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|sudoers
 
 # --- directories -------------------------------------------------------------
 # The deploy identity owns the code tree and the browser revision; the service
 # user owns the state dir and only ever reads the tree. /etc/rumaq-scraper is
 # root-only because the units source it before dropping privileges.
-dir|/srv/rumaq-scraper|kajianq-deploy|kajianq-deploy|755
-dir|/srv/rumaq-scraper/browsers|kajianq-deploy|kajianq-deploy|755
+dir|/srv/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
+dir|/srv/rumaq-scraper/browsers|rumaq-deploy|rumaq-deploy|755
 dir|/srv/rumaq-scraper.vps-staging|root|root|700
 dir|/var/lib/rumaq-scraper|rumaq-scraper|rumaq-scraper|750
 dir|/etc/rumaq-scraper|root|root|750
 
 # The agent is an idle poller until a command is queued; vps-deploy restarts
-# it after a successful swap. The nightly timer is intentionally not enabled.
+# it after a successful swap. The nightly timer stays enabled (live scrape).
 enable|rumaq-scraper-agent.service
+# Live production schedule: the first pass must report it already enabled.
+enable|rumaq-scraper.timer

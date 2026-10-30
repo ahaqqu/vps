@@ -174,12 +174,18 @@ declare -a ART_STAGED=()
 declare -a ART_SKIP=()
 
 load_project_envs() {
-    local project env_path resolved
+    local i project env_path resolved
     local -A sourced=()
-    for project in "${MANIFEST_PROJECTS[@]}"; do
-        [ -n "${ENV_FILE[${project}]:-}" ] || continue
-        env_path="${ENV_FILE[${project}]}"
+    for i in $(seq 0 $(( ${#ENV_PATHS[@]} - 1 ))); do
+        [ "${#ENV_PATHS[@]}" -gt 0 ] || break
+        project="${ENV_PROJECTS[i]}"
+        env_path="${ENV_PATHS[i]}"
         resolved="${TARGET_ROOT}${env_path}"
+        # The same bytes bin/plan renders with are checked here: a KEY=value
+        # grammar and no unrendered __PLACEHOLDER__. A malformed env file is
+        # refused before it is sourced as root, so the env validator exists on
+        # a real path and not only in the manifest's vocabulary.
+        validate_envfile "${resolved}" "${project} ${env_path}"
         check_env_permissions "${resolved}" "${FIXTURE}"
         if [ -z "${sourced[${resolved}]:-}" ]; then
             # The file is root-owned and 0600, checked immediately above; it is
@@ -533,7 +539,7 @@ validate_all() {
             shell) validate_shell "${ART_STAGED[i]}" "${label}" ;;
             postgres) validate_postgres "${ART_STAGED[i]}" "${label}" ;;
             journald) validate_journald "${ART_STAGED[i]}" "${label}" ;;
-            deploy) validate_deploy_config "${ART_STAGED[i]}" "${label}" "$(basename "${ART_DST[i]}" .conf)" ;;
+            deploy) validate_deploy_config "${ART_STAGED[i]}" "${label}" "$(basename "${ART_DST[i]}" .conf)" "${FIXTURE}" ;;
             env) validate_envfile "${ART_STAGED[i]}" "${label}" ;;
             none) die "${label}: validator none reached the install loop" ;;
         esac
@@ -543,6 +549,10 @@ validate_all() {
 print_plan() {
     local i action path unit d
     for d in $(seq 0 $((DIR_COUNT - 1))); do
+        if ! dir_components_are_real "${TARGET_ROOT}${DIR_PATH[d]}"; then
+            printf 'vps: plan: %-10s %s (%s: a path component is a symlink)\n' "refuse" "${TARGET_ROOT}${DIR_PATH[d]}" "${DIR_PROJECT[d]}"
+            continue
+        fi
         action="$(decide_dir_action "${TARGET_ROOT}${DIR_PATH[d]}" "${DIR_MODE[d]}" "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${FIXTURE}")"
         case "${action}" in
             refuse:*)
@@ -712,6 +722,9 @@ install_dirs() {
     local d path action old_mode old_owner
     for d in $(seq 0 $((DIR_COUNT - 1))); do
         path="${TARGET_ROOT}${DIR_PATH[d]}"
+        if ! dir_components_are_real "${path}"; then
+            apply_failed 1 "directory ${path} has a symlink in its path; refusing to chmod/chown through it"
+        fi
         action="$(decide_dir_action "${path}" "${DIR_MODE[d]}" "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${FIXTURE}")"
         case "${action}" in
             unchanged)

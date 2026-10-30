@@ -10,15 +10,18 @@
 #
 # Contract, in order:
 #   verify    config is root-owned and regular; artifact is regular, owned by
-#             upload_user, not writable by group/other, within max_bytes; tar
+#             upload_user, not writable by group/other, within max_bytes, and
+#             its tar table's unpacked total is within max_unpacked_bytes; tar
 #             entries are relative regular files/directories (no `..`, no
 #             absolute names, no symlinks, devices or setuid bits)
-#   unpack    into a private staging tree on the same filesystem as the target
+#   unpack    into a fresh mktemp tree created by root inside a root-owned,
+#             non-symlink staging base on the target's filesystem
 #   swap      move the current target to <target>.previous, carry the declared
 #             state paths across, rename the new tree into place
 #   restart   the app's units (none for a static app)
-#   health    URL or command; on failure undo the swap (state included),
-#             restart, re-publish, and exit non-zero
+#   health    an HTTP URL or a declared systemd unit started without a shell;
+#             on failure undo the swap (state included), restart, re-publish,
+#             and exit non-zero
 #   publish   optional <relative-source>:<absolute-destination> copy for a
 #             static web root (gunbatte's website)
 #
@@ -41,6 +44,13 @@
 # ordinary user. The executed entry point always requires root and always reads
 # /etc/vps/deploy.
 
+# The deploy-config grammar is shared with the applier: this file and
+# /usr/local/lib/vps-deploy-config.sh are installed by the same transaction, and
+# the repository copy is what the test suite sources.
+_VPS_DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=vps/lib/vps-deploy-config.sh
+. "${_VPS_DEPLOY_DIR}/../lib/vps-deploy-config.sh"
+
 # --- configuration -----------------------------------------------------------
 APP=""
 MODE="deploy"
@@ -51,14 +61,19 @@ FIXTURE="${VPS_DEPLOY_FIXTURE:-0}"
 
 CFG_APP="" CFG_KIND="" CFG_SERVICE_USER="" CFG_TARGET="" CFG_STAGING=""
 CFG_ARTIFACT="" CFG_UPLOAD_USER="" CFG_UNITS="" CFG_HEALTH_URL=""
-CFG_HEALTH_COMMAND="" CFG_HEALTH_HOST="" CFG_HEALTH_RETRIES=""
-CFG_STATE_DIR="" CFG_PRESERVE="" CFG_PUBLISH="" CFG_LIMITS=""
+CFG_HEALTH_UNIT="" CFG_HEALTH_HOST="" CFG_HEALTH_RETRIES=""
+CFG_PRESERVE="" CFG_PUBLISH=""
 CFG_TARGET_OWNER="" CFG_TARGET_GROUP="" CFG_TARGET_MODE="" CFG_MAX_BYTES=""
+CFG_MAX_UNPACKED_BYTES=""
 
 SWAPPED=0
 HAD_PREVIOUS=0
 TARGET_MOVED=0
 STATE_MOVED=0
+# STAGE is the mktemp tree this run created; the EXIT trap removes whatever the
+# swap did not consume. It is never the config's staging path itself.
+STAGE=""
+ARTIFACT_UNPACKED_BYTES=0
 
 log() {
     printf 'vps-deploy: %s\n' "$*"
@@ -76,7 +91,7 @@ die() {
 }
 
 usage() {
-    sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # Ownership is applied only by the real root entry point. The fixture suite
@@ -108,47 +123,6 @@ valid_app_name() {
     return 0
 }
 
-valid_abs_path() {
-    local path="$1"
-    case "${path}" in
-        /*) ;;
-        *) return 1 ;;
-    esac
-    case "${path}" in
-        *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.') return 1 ;;
-    esac
-    case "${path}" in
-        / | /etc | /etc/* | /usr | /usr/* | /bin | /bin/* | /sbin | /sbin/* | /lib | /lib/* \
-            | /boot | /boot/* | /root | /root/* | /var/lib/vps | /var/lib/vps/* \
-            | /srv/vps-ops | /srv/vps-ops/* | /dev | /dev/* | /proc | /proc/* | /sys | /sys/*)
-            return 1
-            ;;
-    esac
-    return 0
-}
-
-valid_rel_path() {
-    local path="$1"
-    case "${path}" in
-        '' | /* | . | *$'\n'* | *' '* | *'|'* | *'/../'* | */.. | ../* | ./* | .. | *'/./'* | *'/.' | *'//'*) return 1 ;;
-    esac
-    return 0
-}
-
-valid_name() {
-    case "$1" in
-        '' | [!a-z_]* | *[!a-z0-9_-]*) return 1 ;;
-    esac
-    return 0
-}
-
-valid_mode() {
-    case "$1" in
-        [0-7] | [0-7][0-7] | [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 check_root_file() {
     local path="$1" what="$2" owner mode
     [ -f "${path}" ] || die "${what} ${path} is missing"
@@ -164,134 +138,32 @@ check_root_file() {
 }
 
 load_config() {
-    local line key value
-    local -A seen=()
     CONFIG="${ETC_DIR}/${APP}.conf"
     check_root_file "${CONFIG}" "deploy config"
-    while IFS= read -r line || [ -n "${line}" ]; do
-        line="${line%$'\r'}"
-        case "${line}" in
-            '' | '#'*) continue ;;
-        esac
-        if ! [[ "${line}" =~ ^([a-z][a-z0-9_]*)=(.*)$ ]]; then
-            die "${CONFIG}: not a key=value setting: ${line}"
-        fi
-        key="${BASH_REMATCH[1]}"
-        value="${BASH_REMATCH[2]}"
-        case "${key}" in
-            app | kind | service_user | target_dir | staging_dir | artifact | upload_user \
-                | units | health_url | health_command | health_host | health_retries \
-                | state_dir | preserve | publish | limits | target_owner | target_group \
-                | target_mode | max_bytes) ;;
-            *) die "${CONFIG}: unknown key ${key}" ;;
-        esac
-        [ -z "${seen[${key}]:-}" ] || die "${CONFIG}: ${key} is declared twice"
-        seen[${key}]=1
-        case "${key}" in
-            app) CFG_APP="${value}" ;;
-            kind) CFG_KIND="${value}" ;;
-            service_user) CFG_SERVICE_USER="${value}" ;;
-            target_dir) CFG_TARGET="${value}" ;;
-            staging_dir) CFG_STAGING="${value}" ;;
-            artifact) CFG_ARTIFACT="${value}" ;;
-            upload_user) CFG_UPLOAD_USER="${value}" ;;
-            units) CFG_UNITS="${value}" ;;
-            health_url) CFG_HEALTH_URL="${value}" ;;
-            health_command) CFG_HEALTH_COMMAND="${value}" ;;
-            health_host) CFG_HEALTH_HOST="${value}" ;;
-            health_retries) CFG_HEALTH_RETRIES="${value}" ;;
-            state_dir) CFG_STATE_DIR="${value}" ;;
-            preserve) CFG_PRESERVE="${value}" ;;
-            publish) CFG_PUBLISH="${value}" ;;
-            limits) CFG_LIMITS="${value}" ;;
-            target_owner) CFG_TARGET_OWNER="${value}" ;;
-            target_group) CFG_TARGET_GROUP="${value}" ;;
-            target_mode) CFG_TARGET_MODE="${value}" ;;
-            max_bytes) CFG_MAX_BYTES="${value}" ;;
-        esac
-    done <"${CONFIG}"
-
-    [ "${CFG_APP}" = "${APP}" ] ||
-        die "${CONFIG}: app=${CFG_APP} does not match ${APP}"
-    case "${CFG_KIND}" in
-        static | service | oneshot) ;;
-        *) die "${CONFIG}: kind must be static|service|oneshot" ;;
-    esac
-    valid_name "${CFG_SERVICE_USER}" || die "${CONFIG}: invalid service_user"
-    valid_name "${CFG_TARGET_OWNER}" || die "${CONFIG}: invalid target_owner"
-    valid_name "${CFG_TARGET_GROUP}" || die "${CONFIG}: invalid target_group"
-    valid_mode "${CFG_TARGET_MODE}" || die "${CONFIG}: invalid target_mode"
-    case "${CFG_MAX_BYTES}" in
-        '' | *[!0-9]*) die "${CONFIG}: max_bytes must be a positive integer" ;;
-    esac
-    [ "${CFG_MAX_BYTES}" -gt 0 ] || die "${CONFIG}: max_bytes must be a positive integer"
-    local path
-    for path in "${CFG_TARGET}" "${CFG_STAGING}" "${CFG_ARTIFACT}"; do
-        valid_abs_path "${path}" || die "${CONFIG}: unsafe path ${path}"
-    done
-    case "${CFG_STATE_DIR}" in
-        -) ;;
-        *) valid_abs_path "${CFG_STATE_DIR}" || die "${CONFIG}: unsafe state_dir ${CFG_STATE_DIR}" ;;
-    esac
-    case "${CFG_ARTIFACT}" in
-        /srv/vps-incoming/*.tar.gz) ;;
-        *)
-            # The fixture suite drives a sandbox path; the executed entry point
-            # never sets FIXTURE (see the guard at the bottom), so the only
-            # production path is the fixed upload directory.
-            [ "${FIXTURE}" -eq 1 ] || die "${CONFIG}: artifact must be /srv/vps-incoming/<app>.tar.gz"
-            ;;
-    esac
-    [ "$(dirname "${CFG_STAGING}")" = "$(dirname "${CFG_TARGET}")" ] ||
-        die "${CONFIG}: staging_dir and target_dir must share a parent so the swap is a rename"
-    case "$(basename "${CFG_TARGET}")" in
-        *"${APP}"*) ;;
-        *) die "${CONFIG}: target_dir does not carry the app name" ;;
-    esac
-    if [ "${CFG_KIND}" = "static" ]; then
-        [ -z "${CFG_UNITS}" ] || die "${CONFIG}: a static app declares no units"
-    else
-        [ -n "${CFG_UNITS}" ] || die "${CONFIG}: kind ${CFG_KIND} needs at least one unit"
-    fi
-    local unit
-    local -a units=()
-    IFS=',' read -r -a units <<<"${CFG_UNITS}"
-    for unit in "${units[@]}"; do
-        [ -n "${unit}" ] || continue
-        case "${unit}" in
-            *[!a-zA-Z0-9@._-]*) die "${CONFIG}: invalid unit name ${unit}" ;;
-        esac
-    done
-    if [ -n "${CFG_HEALTH_URL}" ] && [ -n "${CFG_HEALTH_COMMAND}" ]; then
-        die "${CONFIG}: declare health_url or health_command, not both"
-    fi
-    if [ -z "${CFG_HEALTH_URL}" ] && [ -z "${CFG_HEALTH_COMMAND}" ]; then
-        die "${CONFIG}: no health check declared"
-    fi
-    if [ -n "${CFG_HEALTH_URL}" ]; then
-        case "${CFG_HEALTH_URL}" in
-            http://* | https://*) ;;
-            *) die "${CONFIG}: health_url must start with http:// or https://" ;;
-        esac
-        case "${CFG_HEALTH_HOST}" in
-            '' | *[!A-Za-z0-9.-]*) [ -z "${CFG_HEALTH_HOST}" ] || die "${CONFIG}: invalid health_host" ;;
-        esac
-        case "${CFG_HEALTH_RETRIES}" in
-            '' | *[!0-9]*) die "${CONFIG}: invalid health_retries" ;;
-        esac
-        [ "${CFG_HEALTH_RETRIES}" -gt 0 ] || die "${CONFIG}: health_retries must be positive"
-    fi
-    local entry rel dst
-    for entry in ${CFG_PRESERVE}; do
-        valid_rel_path "${entry}" || die "${CONFIG}: unsafe preserve entry ${entry}"
-    done
-    for entry in ${CFG_PUBLISH}; do
-        rel="${entry%%:*}"
-        dst="${entry#*:}"
-        [ "${rel}" != "${entry}" ] || die "${CONFIG}: publish entry needs <source>:<destination>"
-        valid_rel_path "${rel}" || die "${CONFIG}: unsafe publish source ${rel}"
-        valid_abs_path "${dst}" || die "${CONFIG}: unsafe publish destination ${dst}"
-    done
+    # The applier validates the same file with this same parser before it
+    # installs it; the helper re-runs it because a config can drift after
+    # install and a deploy must fail closed.
+    deploy_config_parse "${CONFIG}" "${CONFIG}" "${APP}" "${FIXTURE}" "${FIXTURE}"
+    CFG_APP="${DEPLOY_CFG[app]}"
+    CFG_KIND="${DEPLOY_CFG[kind]}"
+    # shellcheck disable=SC2034  # read by runuser in restart_units
+    CFG_SERVICE_USER="${DEPLOY_CFG[service_user]}"
+    CFG_TARGET="${DEPLOY_CFG[target_dir]}"
+    CFG_STAGING="${DEPLOY_CFG[staging_dir]}"
+    CFG_ARTIFACT="${DEPLOY_CFG[artifact]}"
+    CFG_UPLOAD_USER="${DEPLOY_CFG[upload_user]}"
+    CFG_UNITS="${DEPLOY_CFG[units]-}"
+    CFG_HEALTH_URL="${DEPLOY_CFG[health_url]-}"
+    CFG_HEALTH_UNIT="${DEPLOY_CFG[health_unit]-}"
+    CFG_HEALTH_HOST="${DEPLOY_CFG[health_host]-}"
+    CFG_HEALTH_RETRIES="${DEPLOY_CFG[health_retries]}"
+    CFG_PRESERVE="${DEPLOY_CFG[preserve]-}"
+    CFG_PUBLISH="${DEPLOY_CFG[publish]-}"
+    CFG_TARGET_OWNER="${DEPLOY_CFG[target_owner]}"
+    CFG_TARGET_GROUP="${DEPLOY_CFG[target_group]}"
+    CFG_TARGET_MODE="${DEPLOY_CFG[target_mode]}"
+    CFG_MAX_BYTES="${DEPLOY_CFG[max_bytes]}"
+    CFG_MAX_UNPACKED_BYTES="${DEPLOY_CFG[max_unpacked_bytes]}"
 }
 
 # --- artifact verification ---------------------------------------------------
@@ -299,8 +171,12 @@ load_config() {
 # regular file or a directory is allowed: a symlink or hardlink could make a
 # later entry escape the staging tree, and a device/fifo has no place in an app
 # artifact.
+#
+# The same table yields the unpacked total: max_bytes bounds the compressed
+# upload, but a 512 MB gzip can unpack to gigabytes, so the sum is checked
+# against max_unpacked_bytes before a byte is extracted.
 check_artifact_entries() {
-    local artifact="$1" listing line name
+    local artifact="$1" listing line name size
     listing="$(tar -tzf "${artifact}")" || die "artifact ${artifact} is not a readable tar.gz"
     [ -n "${listing}" ] || die "artifact ${artifact} is empty"
     while IFS= read -r name; do
@@ -315,12 +191,22 @@ check_artifact_entries() {
     done <<<"${listing}"
 
     listing="$(tar -tvzf "${artifact}")" || die "artifact ${artifact} has no readable listing"
+    ARTIFACT_UNPACKED_BYTES=0
     while IFS= read -r line; do
         [ -n "${line}" ] || continue
         case "${line}" in
             [-d]*) ;;
             *) die "artifact contains a non-regular entry (only files and directories are allowed): ${line}" ;;
         esac
+        # GNU tar -tv: <type+mode> <owner>/<group> <size> <date> <time> <name>.
+        size="$(printf '%s\n' "${line}" | awk '{print $3}')"
+        case "${size}" in
+            '' | *[!0-9]*) die "artifact listing has no readable size: ${line}" ;;
+        esac
+        ARTIFACT_UNPACKED_BYTES=$((ARTIFACT_UNPACKED_BYTES + size))
+        if [ "${ARTIFACT_UNPACKED_BYTES}" -gt "${CFG_MAX_UNPACKED_BYTES}" ]; then
+            die "artifact unpacks to more than max_unpacked_bytes=${CFG_MAX_UNPACKED_BYTES}; refusing to extract it"
+        fi
     done <<<"${listing}"
 }
 
@@ -340,6 +226,57 @@ check_artifact() {
     [ "${size}" -le "${CFG_MAX_BYTES}" ] ||
         die "artifact ${artifact} is ${size} bytes, over the ${CFG_MAX_BYTES}-byte limit"
     check_artifact_entries "${artifact}"
+}
+
+# check_free_space — the staging filesystem must hold the unpacked tree with
+# headroom before extraction can fill the disk that serves every app.
+check_free_space() {
+    local avail need
+    need=$((ARTIFACT_UNPACKED_BYTES + 67108864))
+    avail="$(df -B1 --output=avail "${CFG_STAGING}" 2>/dev/null | tail -n1 | tr -dc '0-9')"
+    [ -n "${avail}" ] ||
+        die "cannot read free space on ${CFG_STAGING}; refusing to extract"
+    [ "${avail}" -ge "${need}" ] ||
+        die "staging filesystem has ${avail} bytes free; ${need} needed for the unpacked artifact plus headroom"
+}
+
+cleanup_stage() {
+    if [ -n "${STAGE}" ] && [ -d "${STAGE}" ]; then
+        rm -rf "${STAGE}" 2>/dev/null || true
+    fi
+}
+
+# prepare_stage — create the staging tree as root with mktemp, inside a
+# root-owned, non-symlink base on the target's filesystem. The old code reused
+# a predictable <staging>/<app>.incoming path, so a pre-existing symlink there
+# (or a symlinked base) could redirect the extraction; a fresh mktemp tree has
+# no pre-existing component at all.
+prepare_stage() {
+    local base="${CFG_STAGING}" owner mode device target_device
+    [ -d "${base}" ] || die "staging_dir ${base} is missing"
+    [ ! -L "${base}" ] || die "staging_dir ${base} is a symlink; the staging base must be a real root-owned directory"
+    owner="$(stat -c '%U' "${base}")"
+    mode="$(stat -c '%a' "${base}")"
+    if [ "${FIXTURE}" -eq 0 ] && [ "${owner}" != "root" ]; then
+        die "staging_dir ${base} is owned by ${owner}, not root"
+    fi
+    if [ "$((8#${mode} & 022))" -ne 0 ]; then
+        die "staging_dir ${base} is mode ${mode}; group/other must not be able to write the staging base"
+    fi
+    device="$(stat -c '%d' "${base}")"
+    target_device="$(stat -c '%d' "$(dirname "${CFG_TARGET}")")"
+    [ "${device}" = "${target_device}" ] ||
+        die "staging_dir ${base} and target ${CFG_TARGET} are on different filesystems; the swap must be a rename"
+    STAGE="$(mktemp -d "${base}/${APP}.incoming.XXXXXXXX")" ||
+        die "cannot create a staging tree under ${base}"
+    if [ ! -d "${STAGE}" ] || [ -L "${STAGE}" ]; then
+        die "the staging tree ${STAGE} is not a real directory"
+    fi
+    if [ "${FIXTURE}" -eq 0 ] && [ "$(stat -c '%U' "${STAGE}")" != "root" ]; then
+        die "the staging tree ${STAGE} is not root-owned"
+    fi
+    chmod 0700 "${STAGE}"
+    trap cleanup_stage EXIT
 }
 
 # --- swap --------------------------------------------------------------------
@@ -392,14 +329,26 @@ publish_tree() {
     return 0
 }
 
-# health_check — URL with retries, or one command. Output is journaled; a
-# failing check never prints a secret (the commands are host paths only).
+# health_check — an HTTP URL with retries, or a declared systemd unit started
+# directly. The unit name comes from the root-only config and is executed
+# without a shell; the grammar refuses a value that could name a path or a
+# command, so nothing the artifact ships can become the health check.
 health_check() {
     local i
-    if [ -n "${CFG_HEALTH_COMMAND}" ]; then
-        log "health: command"
-        bash -c "${CFG_HEALTH_COMMAND}" || return 1
-        return 0
+    if [ -n "${CFG_HEALTH_UNIT}" ]; then
+        i=0
+        while :; do
+            i=$((i + 1))
+            if systemctl start "${CFG_HEALTH_UNIT}"; then
+                log "health: ${CFG_HEALTH_UNIT} started (attempt ${i})"
+                return 0
+            fi
+            if [ "${i}" -ge "${CFG_HEALTH_RETRIES}" ]; then
+                log "health: ${CFG_HEALTH_UNIT} failed after ${i} attempt(s)"
+                return 1
+            fi
+            sleep 1
+        done
     fi
     local -a curl_args=(-fsS -m 5)
     [ -n "${CFG_HEALTH_HOST}" ] && curl_args+=(-H "Host: ${CFG_HEALTH_HOST}")
@@ -441,11 +390,11 @@ move_preserved_to() {
 }
 
 rollback_swap() {
-    local entry state_tree="" stage="${CFG_STAGING}/${APP}.incoming"
+    local entry state_tree=""
     trap - ERR
     log "rolling the swap back"
     if [ "${SWAPPED}" -eq 0 ] && [ "${TARGET_MOVED}" -eq 0 ]; then
-        rm -rf "${stage}" 2>/dev/null || true
+        [ -z "${STAGE}" ] || rm -rf "${STAGE}" 2>/dev/null || true
         return 0
     fi
     # State lives in the tree that was just installed, or — when the failure
@@ -453,8 +402,8 @@ rollback_swap() {
     # previous tree before that tree is restored.
     if [ "${SWAPPED}" -eq 1 ] && [ -d "${CFG_TARGET}" ]; then
         state_tree="${CFG_TARGET}"
-    elif [ "${TARGET_MOVED}" -eq 1 ] && [ "${STATE_MOVED}" -eq 1 ] && [ -d "${stage}" ]; then
-        state_tree="${stage}"
+    elif [ "${TARGET_MOVED}" -eq 1 ] && [ "${STATE_MOVED}" -eq 1 ] && [ -n "${STAGE}" ] && [ -d "${STAGE}" ]; then
+        state_tree="${STAGE}"
     fi
     if [ -n "${state_tree}" ]; then
         for entry in ${CFG_PRESERVE}; do
@@ -506,34 +455,36 @@ on_error() {
 
 do_deploy() {
     check_artifact "${CFG_ARTIFACT}"
-    local stage="${CFG_STAGING}/${APP}.incoming"
-    [ -d "${CFG_STAGING}" ] || die "staging_dir ${CFG_STAGING} is missing"
-    [ ! -L "${CFG_STAGING}" ] || die "staging_dir ${CFG_STAGING} is a symlink"
-    rm -rf "${stage}"
-    mkdir -p "${stage}" || die "cannot create ${stage}"
-    chmod 0700 "${stage}"
-    trap 'rm -rf "${CFG_STAGING}/${APP}.incoming"' EXIT
+    check_free_space
+    prepare_stage
 
     log "unpacking ${CFG_ARTIFACT} (${CFG_APP})"
-    log "config: ${CFG_APP} kind=${CFG_KIND}, limits=${CFG_LIMITS:-none}"
-    tar -xzf "${CFG_ARTIFACT}" -C "${stage}" || die "cannot unpack ${CFG_ARTIFACT}"
-    [ -n "$(find "${stage}" -mindepth 1 -print -quit 2>/dev/null)" ] || die "artifact unpacked to an empty tree"
-    if [ -n "$(find "${stage}" -type l -print -quit 2>/dev/null)" ]; then
+    log "config: ${CFG_APP} kind=${CFG_KIND}, unpacked=${ARTIFACT_UNPACKED_BYTES} bytes"
+    # --no-same-owner/--no-same-permissions keep the artifact's metadata from
+    # becoming a privilege; the tree is fresh (mktemp -d), so no pre-existing
+    # path component can be a symlink the extractor follows.
+    tar --no-same-owner --no-same-permissions -xzf "${CFG_ARTIFACT}" -C "${STAGE}" ||
+        die "cannot unpack ${CFG_ARTIFACT}"
+    [ -n "$(find "${STAGE}" -mindepth 1 -print -quit 2>/dev/null)" ] || die "artifact unpacked to an empty tree"
+    if [ -n "$(find "${STAGE}" -type l -print -quit 2>/dev/null)" ]; then
         die "artifact contains a symlink after extraction"
     fi
-    if [ -n "$(find "${stage}" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
+    if [ -n "$(find "${STAGE}" ! -type f ! -type d -print -quit 2>/dev/null)" ]; then
         die "artifact contains a non-regular entry after extraction"
     fi
-    if [ -n "$(find "${stage}" -perm /6000 -print -quit 2>/dev/null)" ]; then
+    if [ -n "$(find "${STAGE}" -perm /6000 -print -quit 2>/dev/null)" ]; then
         die "artifact contains a setuid/setgid entry"
     fi
-    set_tree_ownership "${stage}" || die "cannot set ownership on the staged tree"
+    if [ -n "$(find "${STAGE}" -type f -size +"${CFG_MAX_UNPACKED_BYTES}"c -print -quit 2>/dev/null)" ]; then
+        die "artifact contains a file larger than max_unpacked_bytes=${CFG_MAX_UNPACKED_BYTES}"
+    fi
+    set_tree_ownership "${STAGE}" || die "cannot set ownership on the staged tree"
     # The artifact is app-owned but the helper installs it root-owned; a
     # group/other-writable file inside a deployed tree is a privilege the app
     # never asked for. Strip those bits before the rename, not after.
-    find "${stage}" -type d -exec chmod go-w {} + || die "cannot normalise staged directory modes"
-    find "${stage}" -type f -exec chmod go-w {} + || die "cannot normalise staged file modes"
-    chmod "${CFG_TARGET_MODE}" "${stage}"
+    find "${STAGE}" -type d -exec chmod go-w {} + || die "cannot normalise staged directory modes"
+    find "${STAGE}" -type f -exec chmod go-w {} + || die "cannot normalise staged file modes"
+    chmod "${CFG_TARGET_MODE}" "${STAGE}"
 
     trap on_error ERR
     if [ -e "${CFG_TARGET}" ] || [ -L "${CFG_TARGET}" ]; then
@@ -544,8 +495,9 @@ do_deploy() {
         TARGET_MOVED=1
         HAD_PREVIOUS=1
     fi
-    move_preserved_to "${CFG_TARGET}.previous" "${stage}" || fail "cannot carry state into the new tree"
-    mv "${stage}" "${CFG_TARGET}" || fail "cannot move the new tree into place"
+    move_preserved_to "${CFG_TARGET}.previous" "${STAGE}" || fail "cannot carry state into the new tree"
+    mv "${STAGE}" "${CFG_TARGET}" || fail "cannot move the new tree into place"
+    STAGE=""
     SWAPPED=1
     log "swapped ${CFG_TARGET} (previous: ${CFG_TARGET}.previous)"
 

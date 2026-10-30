@@ -1,0 +1,28 @@
+# rumaq/sudoers/rumaq-deploy — the RumaQ scraper deploy identity's entire root
+# grant, installed by the applier at /etc/sudoers.d/rumaq-deploy (root:root
+# 0440) after `visudo -cf` accepts it.
+#
+# The identity is `rumaq-deploy`, created by bin/bootstrap for the RumaQ
+# repository only (docs/ACCESS.md maps the repository key to it). It is NOT the
+# account the scraper runs as (`rumaq-scraper`): the code tree is owned by the
+# service user, and the deploy identity owns only the browser cache it installs
+# (`/srv/rumaq-scraper/browsers`). Its one privileged operation is
+# `vps-deploy rumaq`, which swaps the code tree, restarts the Scrape Now agent,
+# and starts the self-check unit as the service user.
+#
+# The read-only diagnostics are for the shared doctor gate every deploy ends
+# with (`nginx -t` validates, `certbot certificates` lists; neither writes).
+#
+# The previous fragment granted start/reset-failed of the nightly unit, restart
+# of the agent, and the ingest-url helper. Those are deferred to the project's
+# switch to the vps-deploy contract (docs/DEPLOY.md § Deferred): until then an
+# operator re-runs the nightly or repairs the URL in a root session.
+#
+# Exact commands, absolute paths, no wildcards.
+
+Defaults:rumaq-deploy !requiretty
+
+rumaq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy rumaq, \
+                                  /usr/local/sbin/vps-deploy rumaq --rollback, \
+                                  /usr/sbin/nginx -t, \
+                                  /usr/bin/certbot certificates

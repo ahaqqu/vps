@@ -31,11 +31,17 @@ artifact|link|/etc/nginx/sites-available/homepage.conf|/etc/nginx/sites-enabled/
 artifact|render|deploy.conf|/etc/vps/deploy/homepage.conf|root|root|600|deploy
 
 # --- deploy grant ------------------------------------------------------------
-# The shared deploy identity may run only the helper, only for this app.
+# `homepage-deploy` is homepage's own login identity; its only privileged
+# operation is `vps-deploy homepage` (plus the read-only doctor diagnostics).
+# No other app's key authenticates as this account.
 artifact|sudoers|sudoers/homepage-deploy|/etc/sudoers.d/homepage-deploy|root|root|440|sudoers
 
 # --- deploy target -----------------------------------------------------------
-# Live ownership is the admin login plus the deploy identity's group: content
-# deploys were an rsync from either. vps-deploy is the only sanctioned writer
-# from phase 2; the group read is retained for diagnostics.
+# Live ownership is the admin login plus `kajianq-deploy`'s group: homepage's
+# current content deploy is still an rsync as that shared account, so the 2775
+# group write stays until the project switches to `vps-deploy` (phase 3). The
+# helper is the only *privileged* writer of this tree; it is not a write
+# barrier while that legacy rsync is live. Phase 3 flips the target to
+# root:root 0755, once no deploy writes it directly. `docs/ACCESS.md` states
+# the same residual risk.
 dir|/srv/homepage|ahaqqu|kajianq-deploy|2775

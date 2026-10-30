@@ -5,10 +5,13 @@
 # rolled itself back, and the next timer tick retries the same commit.
 #
 # Protections are deliberately asymmetric. This unit writes /etc (nginx sites,
-# systemd units, logrotate, postgres, sudoers), so ProtectSystem must stay off;
-# what is protected is everything an apply never needs: /root, the home
-# directory, the kernel knobs and modules, devices, and the clock. HOME points
-# at the state directory so root has a writable home for git without /root.
+# systemd units, logrotate, postgres, sudoers) and one host tree under /home
+# (gunbatte's service-owned app directory in kajianq-deploy's home), so
+# ProtectSystem must stay off and that one tree is carved out of
+# ProtectHome=read-only. What is protected is everything else an apply never
+# needs: /root, the rest of the home directory, the kernel knobs and modules,
+# devices, and the clock. HOME points at the state directory so root has a
+# writable home for git without /root.
 
 [Unit]
 Description=Apply the protected VPS configuration
@@ -27,7 +30,8 @@ UMask=0077
 # The applier validates with systemd-analyze and nginx -t and then talks to
 # systemctl; those need the live host, not a sandbox, but nothing here needs
 # /root, devices or kernel tuning.
-ProtectHome=yes
+ProtectHome=read-only
+ReadWritePaths=/home/kajianq-deploy/gunbatte
 PrivateTmp=yes
 PrivateDevices=yes
 NoNewPrivileges=yes

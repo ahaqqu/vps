@@ -263,6 +263,7 @@ make_root() {
         "${ROOT}/srv/rumaq-scraper/browsers" \
         "${ROOT}/srv/vps-incoming" \
         "${ROOT}/srv/vps-staging" \
+        "${ROOT}/srv/gunbatte.vps-staging" \
         "${ROOT}/srv/vps-ops" \
         "${ROOT}/home/kajianq-deploy/gunbatte" \
         "${ROOT}/var/lib/rumaq-scraper" \
@@ -300,9 +301,21 @@ GUNBATTE_WEB_ROOT=${ROOT}/srv/gunbatte/website
 GUNBATTE_PORT=8321
 GUNBATTE_DIR=${ROOT}/home/kajianq-deploy/gunbatte
 GUNBATTE_USER=kajianq-deploy
-GUNBATTE_STAGING=${ROOT}/home/kajianq-deploy/gunbatte.vps-staging
+GUNBATTE_STAGING=${ROOT}/srv/gunbatte.vps-staging
 EOF
     chmod 600 "${ROOT}/etc/gunbatte/proxy.env"
+
+    cat >"${ROOT}/etc/rumaq-scraper/env" <<EOF
+GEMINI_API_KEY=fixture
+RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
+RUMAQ_INGEST_SECRET=fixture
+RUMAQ_PUBLISH=true
+EOF
+    chmod 600 "${ROOT}/etc/rumaq-scraper/env"
+    cat >"${ROOT}/etc/rumaq-scraper/render.env" <<EOF
+RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
+EOF
+    chmod 600 "${ROOT}/etc/rumaq-scraper/render.env"
 }
 
 # make_repo — a working copy of this repository with a local bare origin, on
