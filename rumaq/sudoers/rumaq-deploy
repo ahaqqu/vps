@@ -13,10 +13,13 @@
 # The read-only diagnostics are for the shared doctor gate every deploy ends
 # with (`nginx -t` validates, `certbot certificates` lists; neither writes).
 #
-# The previous fragment granted start/reset-failed of the nightly unit, restart
-# of the agent, and the ingest-url helper. Those are deferred to the project's
-# switch to the vps-deploy contract (docs/DEPLOY.md § Deferred): until then an
-# operator re-runs the nightly or repairs the URL in a root session.
+# The old box fragment (`/etc/sudoers.d/rumaq-scraper-deploy`, granting the
+# shared kajianq-deploy account start/reset-failed of the nightly unit, restart
+# of the agent, and the ingest-url helper) is not managed here: the manifest's
+# `retire|` row deletes that exact file on the first apply while its pinned
+# sha256 matches, and re-runs visudo -cf afterwards. Until the project switches
+# to this contract, an operator re-runs the nightly or repairs the URL in a root
+# session.
 #
 # Exact commands, absolute paths, no wildcards.
 

@@ -13,13 +13,29 @@
 #                         with no `requires` may still declare env files so
 #                         their ownership/mode is gated on every pass.
 #   env_example|<rel>     placeholder env file bin/plan renders with
-#   requires|<VARS>       variables env must define and that the renderer
-#                         substitutes as __VARS__; a missing, multi-line or
-#                         CHANGE_ME value refuses the whole apply
+#   requires|<VARS>       variables env must define; a missing, multi-line or
+#                         CHANGE_ME value refuses the whole apply. The renderer
+#                         substitutes them as __VARS__ when a row renders a
+#                         placeholder; a project with no rendered placeholder
+#                         may still require an operator-owned value (rumaq's
+#                         ingest URL)
 #   artifact|<kind>|<source>|<destination>|<owner>|<group>|<mode>|<validator>
 #   dir|<path>|<owner>|<group>|<mode>
 #                         ensure a directory and its metadata; never removed by
 #                         the applied-set diff (it may hold state)
+#   retire|<abs path>|<sha256>
+#                         delete one file this applier did not install (a
+#                         legacy artifact of a project's old installer) only
+#                         while its bytes still hash to <sha256>. The path must
+#                         be one file directly under /etc/sudoers.d whose
+#                         basename carries the project's name (host/ and ops/
+#                         exempt, as for artifacts). The hash is the
+#                         authorization: a mismatch refuses the whole apply
+#                         before anything is written, a match is journaled with
+#                         its bytes and deleted, a missing file is a no-op, and
+#                         the row stays as a standing guard. Every sudoers
+#                         change is re-checked with `visudo -cf` on the root
+#                         sudoers file afterwards
 #   deploy_exec|<abs path>
 #                         an executable the project's own deploy ships; the only
 #                         extra path systemd-analyze may report "not executable"

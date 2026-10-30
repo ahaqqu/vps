@@ -268,6 +268,10 @@ make_root() {
         "${ROOT}/home/kajianq-deploy/gunbatte" \
         "${ROOT}/var/lib/rumaq-scraper" \
         "${ROOT}/certs"
+    # The applier re-parses the installed sudoers tree after a grant change;
+    # the fixture needs the root file visudo -cf reads (its stubbed tool only
+    # records the invocation, the container gate runs the real one).
+    printf '# fixture sudoers; includedir is the box configuration\n' >"${ROOT}/etc/sudoers"
     printf 'fixture certificate\n' >"${ROOT}/certs/fullchain.pem"
     printf 'fixture key\n' >"${ROOT}/certs/privkey.pem"
     # A bootstrapped box records the branch-protection decision before the first

@@ -99,6 +99,7 @@ render_tree() {
     local repo="$1" rev="$2" out="$3" project i kind dst staged file env_tmp
     mkdir -p "${out}/files"
     : >"${out}/manifest"
+    : >"${out}/retire"
     if [ -z "$(manifest_files "${repo}" "${rev}")" ]; then
         return 0
     fi
@@ -141,6 +142,14 @@ render_tree() {
         for d in $(seq 0 $((DIR_COUNT - 1))); do
             printf '%s|dir|%s|%s|%s|%s|%s\n' "${DIR_PROJECT[d]}" "${DIR_PATH[d]}" "-" \
                 "${DIR_OWNER[d]}" "${DIR_GROUP[d]}" "${DIR_MODE[d]}" >>"${out}/manifest"
+        done
+        # Legacy retirements are declared, not installed: they are listed
+        # separately so they cannot read as an artifact diff.
+        local r
+        for r in $(seq 0 $((RETIRE_COUNT - 1))); do
+            [ "${RETIRE_COUNT}" -gt 0 ] || break
+            printf '%s|%s|%s\n' "${RETIRE_PROJECT[r]}" "${RETIRE_PATH[r]}" "${RETIRE_SHA256[r]}" \
+                >>"${out}/retire"
         done
     )
 }
@@ -371,6 +380,51 @@ for stale in "${STALE_RESOLVED[@]}"; do
         printf '%-10s %-10s %s (installed) → remove\n' "removed" "-" "${stale}"
     fi
 done
+
+# Legacy retirements are declared by a manifest, not installed by it, so they
+# are reported on their own: the pinned hash is the authorization to delete, and
+# with --root the state says whether this pass would use it.
+if [ -s "${WORK}/head/retire" ]; then
+    printf '\n### Legacy retirements\n\n'
+    if [ "${FORMAT}" = "markdown" ]; then
+        if [ -n "${TARGET_ROOT}" ]; then
+            printf '| Project | Path | Pinned sha256 | This pass |\n'
+            printf '| --- | --- | --- | --- |\n'
+        else
+            printf '| Project | Path | Pinned sha256 |\n'
+            printf '| --- | --- | --- |\n'
+        fi
+    fi
+    while IFS='|' read -r project path hash; do
+        [ -n "${path}" ] || continue
+        state="not checked (no --root)"
+        if [ -n "${TARGET_ROOT}" ]; then
+            resolved="${TARGET_ROOT}${path}"
+            if [ -L "${resolved}" ]; then
+                state="refuse — symlink"
+            elif [ ! -e "${resolved}" ]; then
+                state="already retired"
+            elif [ ! -f "${resolved}" ]; then
+                state="refuse — not a regular file"
+            elif ! found="$(sha256sum "${resolved}" 2>/dev/null | cut -d' ' -f1)"; then
+                state="refuse — cannot read (run as root)"
+            elif [ "${found}" = "${hash}" ]; then
+                state="retire"
+            else
+                state="refuse — sha256 mismatch (found ${found})"
+            fi
+        fi
+        if [ "${FORMAT}" = "markdown" ]; then
+            if [ -n "${TARGET_ROOT}" ]; then
+                printf '| %s | `%s` | `%s` | %s |\n' "${project}" "${path}" "${hash}" "${state}"
+            else
+                printf '| %s | `%s` | `%s` |\n' "${project}" "${path}" "${hash}"
+            fi
+        else
+            printf '%-10s %-10s %s (%s) → %s\n' "retire-row" "${project}" "${path}" "${hash}" "${state}"
+        fi
+    done <"${WORK}/head/retire"
+fi
 
 if [ "${changed}" -eq 0 ] && [ "${#STALE_RESOLVED[@]}" -eq 0 ]; then
     printf '\nNo rendered changes.\n'

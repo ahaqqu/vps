@@ -44,6 +44,15 @@ RESET_FAILED_UNITS=()
 # a path a reviewer can see, never for any path under a deploy target.
 DEPLOY_EXECS=()
 
+# Legacy retirements. A `retire|` row names one file the applier did not install
+# (an artifact of a project's previous installer) and the exact sha256 it must
+# still have to be removed. The bytes are the authorization: a file whose hash
+# differs is refused, never deleted.
+RETIRE_COUNT=0
+RETIRE_PROJECT=()
+RETIRE_PATH=()
+RETIRE_SHA256=()
+
 ART_PROJECT=()
 ART_KIND=()
 ART_SRC=()
@@ -214,7 +223,9 @@ dir_components_are_real() {
 #   - a destination is absolute and free of `..`, a source is repository-relative
 #     and tracked as a regular file at <rev>;
 #   - a destination that is a glob must carry its literal directory prefix;
-#   - the row's validator is the one its destination requires.
+#   - the row's validator is the one its destination requires, and a `retire|`
+#     row names one file directly under /etc/sudoers.d with a pinned 64-hex
+#     sha256.
 parse_manifests() {
     local repo="$1" rev="$2" manifest dir project first_line name
     local line kind src dst owner group mode validator required
@@ -415,6 +426,43 @@ parse_manifests() {
                     DIR_GROUP+=("${f[3]}")
                     DIR_MODE+=("${f[4]}")
                     DIR_COUNT=$((DIR_COUNT + 1))
+                    ;;
+                retire)
+                    [ "${#f[@]}" -eq 3 ] || die "${manifest}: retire needs path|sha256"
+                    [ -n "${project}" ] || die "${manifest}: retire before project"
+                    valid_absolute_path "${f[1]}" ||
+                        die "${manifest}: retire path must be absolute and clean: ${f[1]}"
+                    # The retirement is only allowed where the legacy grants
+                    # live, and only for one file directly in that directory:
+                    # a broader path would let a manifest delete a host file
+                    # outside the sudoers drop-in set.
+                    case "${f[1]}" in
+                        /etc/sudoers.d/?*)
+                            case "${f[1]#/etc/sudoers.d/}" in
+                                */*) die "${manifest}: retire path must name one file directly under /etc/sudoers.d: ${f[1]}" ;;
+                            esac
+                            ;;
+                        *) die "${manifest}: retire path must be under /etc/sudoers.d: ${f[1]}" ;;
+                    esac
+                    # One project may not retire another project's grant. The
+                    # basename rule is the same one artifact destinations use;
+                    # host/ and ops/ are the shared-surface exemption.
+                    if [ "${project}" != "host" ] && [ "${project}" != "ops" ]; then
+                        case "$(basename "${f[1]}")" in
+                            *"${project}"*) ;;
+                            *) die "${manifest}: retire path ${f[1]} does not carry project ${project} in its basename" ;;
+                        esac
+                    fi
+                    [[ "${f[2]}" =~ ^[0-9a-f]{64}$ ]] ||
+                        die "${manifest}: retire sha256 must be 64 lowercase hex characters: ${f[2]}"
+                    if [ -n "${seen_dest[${f[1]}]:-}" ]; then
+                        die "${manifest}: destination ${f[1]} is already declared by ${seen_dest[${f[1]}]}"
+                    fi
+                    seen_dest[${f[1]}]="${project}"
+                    RETIRE_PROJECT+=("${project}")
+                    RETIRE_PATH+=("${f[1]}")
+                    RETIRE_SHA256+=("${f[2]}")
+                    RETIRE_COUNT=$((RETIRE_COUNT + 1))
                     ;;
                 *)
                     die "${manifest}: unknown directive ${f[0]}"

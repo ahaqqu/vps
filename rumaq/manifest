@@ -26,6 +26,18 @@ env|/etc/rumaq-scraper/env
 env|/etc/rumaq-scraper/render.env
 env_example|env/scraper.env.example
 
+# --- the legacy grant this phase retires -------------------------------------
+# RumaQ's old installer wrote a fifth sudoers fragment for the shared
+# kajianq-deploy account (start the nightly job, reset its failed state, restart
+# the agent, run the ingest-url helper). The applier never installed it, so the
+# applied-set diff cannot remove it: this row names that exact file and pins the
+# sha256 its bytes have at RumaQ's source (scraper/provision/vps/sudoers/
+# rumaq-scraper-deploy). A matching file is journaled and deleted on the first
+# apply; any other bytes refuse the pass. The row stays as a standing guard —
+# re-running the old installer re-installs the file, and the next pass retires
+# it again.
+retire|/etc/sudoers.d/rumaq-scraper-deploy|aaff61380c85bd2456c617d997a5697203695220c8cc503e5891d85d81ada196
+
 # --- units and timer ---------------------------------------------------------
 artifact|config|systemd/rumaq-scraper.service|/etc/systemd/system/rumaq-scraper.service|root|root|644|systemd
 artifact|config|systemd/rumaq-scraper.timer|/etc/systemd/system/rumaq-scraper.timer|root|root|644|systemd

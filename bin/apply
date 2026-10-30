@@ -27,7 +27,9 @@
 #      a deleted or renamed manifest row actually leaves the box. `once` files
 #      (certbot/operator-owned after the first install) and `dir` rows are
 #      deliberately exempt: a deleted row stops managing them, it never
-#      deletes them.
+#      deletes them. A `retire|` row removes one named file the applier never
+#      installed, only while its bytes still hash to the pinned sha256, and
+#      re-checks the installed sudoers tree afterwards.
 #   7. Restart nothing that did not change. The applier runs on a timer, so a
 #      no-op pass writes no installed file, creates no transaction and reloads
 #      no service (it records the pass in last_pass).
@@ -585,6 +587,16 @@ print_plan() {
     for path in "${REMOVE_PATHS[@]}"; do
         printf 'vps: plan: %-10s %s (no longer declared)\n' "remove" "${path}"
     done
+    for i in $(seq 0 $((RETIRE_COUNT - 1))); do
+        [ "${RETIRE_COUNT}" -gt 0 ] || break
+        if [ "${RETIRE_ACTION[i]}" = "retire" ]; then
+            printf 'vps: plan: %-10s %s (legacy file, pinned sha256 %s)\n' \
+                "retire" "${RETIRE_RESOLVED[i]}" "${RETIRE_SHA256[i]:0:12}"
+        else
+            printf 'vps: plan: %-10s %s (already retired)\n' \
+                "retired" "${RETIRE_RESOLVED[i]}"
+        fi
+    done
     for unit in "${REMOVE_UNITS[@]}"; do
         printf 'vps: plan: %-10s %s (no longer declared)\n' "disable" "${unit}"
     done
@@ -881,6 +893,83 @@ plan_removals() {
                 ;;
         esac
     done <"${APPLIED_TSV}"
+}
+
+# --- legacy retirements ------------------------------------------------------
+# A `retire|` row names a file this applier did not install (a project's old
+# installer left it on the box), so the applied-set diff above cannot see it.
+# The row carries the sha256 the bytes must still have: the hash is the
+# authorization to delete. A mismatch refuses the whole pass before a
+# transaction opens, a match is journaled with its bytes like a removal (so
+# --rollback restores it), and a missing file is already retired.
+declare -a RETIRE_RESOLVED=()
+declare -a RETIRE_ACTION=()
+
+plan_retirements() {
+    local i path current
+    for i in $(seq 0 $((RETIRE_COUNT - 1))); do
+        [ "${RETIRE_COUNT}" -gt 0 ] || break
+        path="${TARGET_ROOT}${RETIRE_PATH[i]}"
+        RETIRE_RESOLVED[i]="${path}"
+        RETIRE_ACTION[i]="retired"
+        if [ -L "${path}" ]; then
+            die "refusing to retire ${RETIRE_PATH[i]}: it is a symlink, and the manifest pins the sha256 of a regular file"
+        fi
+        [ -e "${path}" ] || continue
+        [ -f "${path}" ] ||
+            die "refusing to retire ${RETIRE_PATH[i]}: it is not a regular file"
+        current="$(sha256sum "${path}" | cut -d' ' -f1)" ||
+            die "refusing to retire ${RETIRE_PATH[i]}: cannot read the file to hash it"
+        if [ "${current}" != "${RETIRE_SHA256[i]}" ]; then
+            die "refusing to retire ${RETIRE_PATH[i]}: sha256 is ${current}, but ${RETIRE_PROJECT[i]}/manifest pins ${RETIRE_SHA256[i]}. Nothing was changed. Inspect the file; if its content is the intended legacy artifact, update the pinned hash in a pull request — never delete a sudoers grant on a hash mismatch."
+        fi
+        RETIRE_ACTION[i]="retire"
+    done
+}
+
+# retire_all — delete each hash-matched legacy file and keep its bytes for
+# rollback. Runs after the new artifacts are installed, so a failure anywhere
+# in the pass restores the old file.
+retire_all() {
+    local i path prev
+    for i in $(seq 0 $((RETIRE_COUNT - 1))); do
+        [ "${RETIRE_ACTION[i]}" = "retire" ] || continue
+        path="${RETIRE_RESOLVED[i]}"
+        prev="${TXN_DIR}/previous/retire-${i}"
+        save_previous "${path}" "${prev}" || return 1
+        journal "retire|${path}|previous/retire-${i}"
+        record_changed_path "${path}"
+        rm -f -- "${path}" || return 1
+        fsync_dir "$(dirname "${path}")"
+        CHANGES=$((CHANGES + 1))
+        log "retired: ${path} (sha256 matched the manifest's pinned legacy hash)"
+        inject_failure "${CHANGES}" || apply_failed 1 "injected failure after ${CHANGES} change(s)"
+    done
+}
+
+# recheck_sudoers — a sudoers change is judged per candidate before install, but
+# a removal can only be judged on the installed tree (a fragment that parses
+# alone may still clash with another). visudo -cf on the root sudoers file reads
+# its @includedir, so the whole grant set is re-parsed after any change under
+# /etc/sudoers.d. A rejection rolls the transaction back.
+recheck_sudoers() {
+    local changed=0 path rootfile
+    local output
+    for path in "${CHANGED_PATHS[@]}"; do
+        case "${path}" in
+            "${TARGET_ROOT}/etc/sudoers.d/"*) changed=1 ;;
+        esac
+    done
+    [ "${changed}" -eq 1 ] || return 0
+    rootfile="${TARGET_ROOT}/etc/sudoers"
+    [ -f "${rootfile}" ] ||
+        apply_failed 1 "a sudoers file changed but ${rootfile} is missing; the installed grant set cannot be re-checked"
+    command -v visudo >/dev/null 2>&1 ||
+        apply_failed 1 "visudo is not installed, so the changed grant set cannot be re-checked"
+    if ! output="$(visudo -cf "${rootfile}" 2>&1)"; then
+        apply_failed 1 "$(redact_values "post-change visudo -cf ${rootfile} failed: ${output}")"
+    fi
+    log "re-checked the installed sudoers tree: visudo -cf ${rootfile}"
 }
 
 remove_all() {
@@ -1198,7 +1287,7 @@ rollback_transaction() {
         [ -n "${line}" ] || continue
         IFS='|' read -r op path extra fourth <<<"${line}"
         case "${op}" in
-            modify | remove)
+            modify | remove | retire)
                 restore_file "${dir}/${extra}" "${path}" || return 1
                 record_changed_path "${path}"
                 ;;
@@ -1467,6 +1556,7 @@ if [ "${MODE}" = "install" ]; then
     recover_interrupted
 fi
 plan_removals
+plan_retirements
 print_plan
 
 if [ "${MODE}" = "dry-run" ] || [ "${MODE}" = "check" ]; then
@@ -1478,7 +1568,9 @@ new_transaction
 trap 'apply_failed "$?" "${BASH_COMMAND}"' ERR
 install_dirs
 install_all
+retire_all
 remove_all
+recheck_sudoers
 run_service_actions apply
 if [ "$((CHANGES + SVC_CHANGES))" -eq 0 ]; then
     rm -rf "${TXN_DIR}"
