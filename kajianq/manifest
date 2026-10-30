@@ -1,10 +1,8 @@
-# kajianq/manifest — the manifest-format reference and KajianQ's host artifacts.
+# kajianq/manifest — KajianQ's host artifacts and a worked manifest example.
 #
-# This is the canonical description of the manifest grammar: every other
-# `*/manifest` cites this file, and README.md links to it. One directive per
-# line, `|`-separated, no spaces inside a field; blank lines and lines starting
-# with `#` are ignored. Read by bin/apply and bin/plan — no other file decides
-# what gets installed.
+# The documented grammar is docs/APPLIER.md; bin/lib/manifest.sh implements it,
+# and bin/apply/bin/plan read this file. One directive per line, `|`-separated,
+# no spaces inside a field; blank lines and lines starting with `#` are ignored.
 #
 # Directives
 #   project|<name>        first line; must equal this directory's name

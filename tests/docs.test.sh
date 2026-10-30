@@ -66,13 +66,31 @@ for app in ${APPS}; do assert_max_lines "${ROOT}/${app}/README.md" 35; done
 for dir in vps ops host; do assert_max_lines "${ROOT}/${dir}/README.md" 25; done
 
 # --- no historical narration --------------------------------------------
-HISTORY='phase[ -][0-9]|no longer|used to be|migration fidelity|at the time of migration|were not read when|has since|retired this phase|previously'
+HISTORY='phase[ -][0-9]|no longer|used to|migration fidelity|at the time of migration|were not read when|has since|formerly|previously'
 for doc in "${README}" "${AGENTS}" "${APPLIER}" "${ACCESS}" "${DEPLOY}" \
     "${RESOURCES}" "${RUNBOOK}" "${ROOT}"/*/README.md; do
     if grep -inE "${HISTORY}" "${doc}" >/dev/null; then
         bad "historical phrasing in $(basename "$(dirname "${doc}")")/$(basename "${doc}")"
     else ok; fi
 done
+# Stricter outside the runbook: there "old path/units" and "was installed"
+# describe the live cutover, not a past state of the documentation.
+PAST='\b(was|were)\b|\bold\b|\bretired this\b'
+for doc in "${README}" "${AGENTS}" "${APPLIER}" "${ACCESS}" "${DEPLOY}" \
+    "${RESOURCES}" "${ROOT}"/*/README.md; do
+    if grep -inE "${PAST}" "${doc}" >/dev/null; then
+        bad "past-tense/history wording in $(basename "${doc}")"
+    else ok; fi
+done
+# The certbot-TLS rule belongs to RESOURCES and the two in-place app READMEs.
+assert_eq "$(flat_all "${README}" "${APPLIER}" "${ACCESS}" "${DEPLOY}" "${RESOURCES}" "${ROOT}/homepage/README.md" "${ROOT}/gunbatte/README.md" | grep -oE 'certbot owns (the|its) TLS half' | wc -l)" "3" \
+    "certbot-TLS is stated by its owner and the two in-place apps only"
+assert_not_contains "$(cat "${README}")" "certbot owns the TLS half" "README links the TLS rule"
+assert_not_contains "$(cat "${DEPLOY}")" "certbot owns the TLS half" "DEPLOY links the TLS rule"
+# The homepage target posture belongs to DEPLOY and homepage's README.
+assert_eq "$(flat_all "${DEPLOY}" "${ROOT}/homepage/README.md" | grep -oF "is \`root:root 0755\`"  | wc -l)" "2" \
+    "the homepage posture is stated by DEPLOY and homepage only"
+assert_not_contains "$(cat "${ACCESS}")" "is \`root:root 0755\`" "ACCESS links the homepage posture"
 
 # --- each rule has exactly one owner document ---------------------------
 assert_eq "$(flat "${README}" | grep -o 'A merged pull request is the deploy' | wc -l)" "1" \
@@ -91,7 +109,7 @@ done
 
 # --- Resources table: header, count, owners, config paths ----------------
 RES_HDR='| Resource | Kind | Address / path | Owner | Config path in this repo | Notes |'
-assert_contains "$(section "${RESOURCES}" '## Resources' | grep '^|' | head -1)" "${RES_HDR}" \
+assert_contains "$(section "${RESOURCES}" '## Resources' | grep -m1 '^|')" "${RES_HDR}" \
     "the Resources table keeps its six columns"
 resource_rows=0
 while IFS= read -r row; do
@@ -113,7 +131,7 @@ assert_eq "${resource_rows}" "65" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
-assert_contains "$(section "${RESOURCES}" '## Applications' | grep '^|' | head -1)" "${APP_HDR}" \
+assert_contains "$(section "${RESOURCES}" '## Applications' | grep -m1 '^|')" "${APP_HDR}" \
     "the Applications table keeps its columns"
 app_rows=0
 while IFS= read -r row; do
@@ -134,7 +152,7 @@ assert_eq "${app_rows}" "4" "the Applications table lists every app"
 
 # --- DNS table: header, count, owners, doctor agreement ------------------
 DNS_HDR='| Name | Type | Target | Proxy | Serves | Owner |'
-assert_contains "$(section "${RESOURCES}" '## DNS' | grep '^|' | head -1)" "${DNS_HDR}" \
+assert_contains "$(section "${RESOURCES}" '## DNS' | grep -m1 '^|')" "${DNS_HDR}" \
     "the DNS table keeps its columns"
 dns_rows=0
 while IFS= read -r row; do
@@ -156,14 +174,18 @@ done
 
 # --- root-only env table and the single RumaQ path ----------------------
 ENV_HDR='| File | Read by | Holds |'
-assert_contains "$(section "${RESOURCES}" '## Root-only env files' | grep '^|' | head -1)" "${ENV_HDR}" \
+assert_contains "$(section "${RESOURCES}" '## Root-only env files' | grep -m1 '^|')" "${ENV_HDR}" \
     "the env table keeps its columns"
+env_rows=0
 while IFS= read -r row; do
     case "${row}" in '| ---'*) continue ;; esac
     IFS='|' read -r _ file _ _ <<<"${row}"
     file="$(trim "${file}" | tr -d '`')"
+    [ -n "${file}" ] || continue
+    env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
+assert_eq "${env_rows}" "8" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"
@@ -213,7 +235,10 @@ for app in homepage gunbatte rumaq; do
     done
     file="${ROOT}/${app}/sudoers/${identity}"
     assert_file_exists "${file}" "${app}'s grant is named for ${identity}"
-    assert_contains "$(cat "${file}")" "${identity} ALL=(root) NOPASSWD:" "${identity} is the only grantee"
+    assert_eq "$(grep -cE '^[^#].* ALL=\(root\) NOPASSWD:' "${file}")" "1" \
+        "${identity} has exactly one grantee line"
+    assert_not_contains "$(cat "${file}")" "kajianq-deploy ALL=" \
+        "${identity} cannot borrow the shared account's grant"
     assert_contains "$(cat "${file}")" "vps-deploy ${app} --rollback" "${identity} may roll back ${app}"
     assert_eq "$(grep -cE "/usr/local/sbin/vps-deploy ${app} (start|stop|restart|status)," "${file}")" \
         "4" "${identity} carries exactly four verb lines"
@@ -226,6 +251,15 @@ for app in homepage gunbatte rumaq; do
             "${identity} grants no ${other} helper"
     done
 done
+
+# Every sudoers destination a manifest installs is named in ACCESS.
+sudoers_destinations=0
+while IFS='|' read -r _project kind _src dst _rest; do
+    [ "${kind}" = "sudoers" ] || continue
+    sudoers_destinations=$((sudoers_destinations + 1))
+    assert_contains "$(cat "${ACCESS}")" "${dst}" "ACCESS documents the sudoers destination ${dst}"
+done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
+assert_eq "${sudoers_destinations}" "4" "four sudoers fragments are installed"
 
 # KajianQ keeps its legacy identity and has no vps-deploy contract or grant.
 assert_no_file "${ROOT}/kajianq/deploy.conf"
@@ -249,6 +283,10 @@ assert_contains "$(cat "${ACCESS}")" "rumaq-scraper.timer" "ACCESS names the liv
 assert_contains "$(cat "${ACCESS}")" "/usr/sbin/nginx -t" "ACCESS carries the doctor diagnostic"
 assert_contains "$(cat "${DEPLOY}")" "sudo -n /usr/local/sbin/vps-deploy <app> --rollback" \
     "DEPLOY carries the exact rollback command"
+for app in homepage gunbatte rumaq; do
+    assert_contains "$(cat "${ACCESS}")" "vps-deploy ${app} --rollback" \
+        "ACCESS carries ${app}'s exact rollback command"
+done
 
 # --- APPLIER owns the grammar and the gates -----------------------------
 # shellcheck disable=SC2016  # backticks are literal markdown
@@ -260,14 +298,50 @@ done
 for token in 'once-render' '`link`' '`sudoers`' '`config`' '`render`'; do
     assert_contains "$(cat "${APPLIER}")" "${token}" "APPLIER documents the ${token} kind"
 done
-assert_contains "$(cat "${APPLIER}")" "grammar is" \
-    "APPLIER points at the canonical grammar"
+assert_contains "$(cat "${APPLIER}")" "defines the grammar" \
+    "APPLIER owns the documented grammar"
 assert_contains "$(cat "${APPLIER}")" '/var/lib/vps/' "APPLIER names the state directory"
+assert_contains "$(cat "${APPLIER}")" "applied set is authoritative" \
+    "APPLIER states that the applied set is authoritative"
+assert_contains "$(cat "${APPLIER}")" "removed and journaled" \
+    "APPLIER says a vanished destination is removed and journaled"
+assert_contains "$(cat "${APPLIER}")" "unit is disabled" \
+    "APPLIER says a vanished enable row disables the unit"
+
+# The manifest header cites APPLIER instead of calling itself canonical.
+assert_contains "$(cat "${ROOT}/kajianq/manifest")" "docs/APPLIER.md" \
+    "kajianq/manifest points at the documented grammar"
+assert_not_contains "$(cat "${ROOT}/kajianq/manifest")" "canonical description" \
+    "kajianq/manifest no longer calls itself canonical"
+assert_not_contains "$(cat "${ROOT}/kajianq/manifest")" "README.md links to it" \
+    "kajianq/manifest makes no stale README claim"
+
+# --- the shared gate's posture and its cutover --------------------------
+for row in 'dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775' \
+    'artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell'; do
+    assert_contains "$(cat "${ROOT}/ops/manifest")" "${row}" \
+        "ops/manifest keeps the row ${row%%|*}"
+done
+assert_contains "$(cat "${ROOT}/ops/manifest")" "docs/DEPLOY.md § \`/srv/vps-ops\`" \
+    "ops/manifest points at the DEPLOY section"
+assert_contains "$(cat "${DEPLOY}")" "## \`/srv/vps-ops\`" "DEPLOY carries the cutover section"
+assert_contains "$(cat "${DEPLOY}")" "stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh" \
+    "DEPLOY carries the cutover's stat check"
+assert_contains "$(cat "${DEPLOY}")" "dir|/srv/vps-ops|root|root|755" \
+    "DEPLOY states the cutover's directory row"
+assert_contains "$(cat "${DEPLOY}")" "artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell" \
+    "DEPLOY states the cutover's file row"
+assert_contains "$(cat "${RUNBOOK}")" "\`ahaqqu:kajianq-deploy 2775\` and \`doctor.sh\` is" \
+    "the runbook separates the directory and file posture"
+assert_contains "$(cat "${RUNBOOK}")" "\`kajianq-deploy:kajianq-deploy 0755\`" \
+    "the runbook names the doctor's owner and mode"
+assert_not_contains "$(cat "${RUNBOOK}")" "root-owned (posture" \
+    "the runbook no longer calls the shared gate root-owned"
 
 # --- the RumaQ retirements stay pinned and out of the live inventory ----
 RUMAQ_MANIFEST="${ROOT}/rumaq/manifest"
 for pin in \
-    'retire|/etc/sudoers.d/rumaq-scraper-deploy|' \
+    'retire|/etc/sudoers.d/rumaq-scraper-deploy|aaff61380c85bd2456c617d997a5697203695220c8cc503e5891d85d81ada196' \
     'retire|/usr/local/sbin/rumaq-scraper-ingest-url|db220c16b94eddb6ec1f7e5cecbec4acf4d9987f7c7b677e48d8419ddaca06f4' \
     'retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561'; do
     assert_contains "$(cat "${RUMAQ_MANIFEST}")" "${pin}" "rumaq/manifest keeps the pin ${pin%%|*}"
@@ -302,10 +376,12 @@ assert_contains "$(cat "${RUNBOOK}")" "keep the bridge" "the failure branch keep
 assert_contains "$(cat "${RUNBOOK}")" "bridge still in place" "the rollback branch needs the bridge"
 assert_contains "$(cat "${RUNBOOK}")" "sudo /usr/local/sbin/vps-apply --rollback" \
     "the rollback branch carries the exact command"
-assert_contains "$(cat "${RUNBOOK}")" "grep -F 'EnvironmentFile=/etc/rumaq/scraper.env'" \
-    "the runbook verifies the three new EnvironmentFile lines"
-assert_contains "$(cat "${RUNBOOK}")" "three lines, one per unit" \
-    "the runbook requires exactly three new unit lines"
+assert_contains "$(cat "${RUNBOOK}")" "grep -cF 'EnvironmentFile=/etc/rumaq/scraper.env'" \
+    "the runbook counts the new EnvironmentFile lines"
+assert_contains "$(cat "${RUNBOOK}")" '-eq 3' \
+    "the runbook fails unless exactly three units carry the new path"
+assert_contains "$(cat "${RUNBOOK}")" "grep -Fq '/etc/rumaq-scraper/'" \
+    "the runbook fails if a unit still names the old path"
 assert_contains "$(cat "${RUNBOOK}")" "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU" \
     "the runbook pins GitHub's host-key fingerprint"
 
@@ -338,19 +414,45 @@ assert_contains "$(cat "${DEPLOY}")" "[RESOURCES § Shared](RESOURCES.md#shared-
 assert_contains "$(cat "${DEPLOY}")" "[ACCESS](ACCESS.md)" "DEPLOY links ACCESS"
 assert_contains "$(cat "${RESOURCES}")" "[APPLIER](APPLIER.md)" "RESOURCES links APPLIER"
 
-# --- every app README links its repository, workflow and the docs ------
+# --- every app README carries its identity, env and TLS rule ------------
 for app in homepage gunbatte rumaq kajianq; do
     readme="${ROOT}/${app}/README.md"
     case "${app}" in
-        homepage) repo='https://github.com/ahaqqu/homepage'; wf='deploy.yml' ;;
-        gunbatte) repo='https://github.com/ahaqqu/gunbatte'; wf='deploy.yml' ;;
-        rumaq) repo='https://github.com/ahaqqu/RumaQ'; wf='deploy.yml' ;;
-        kajianq) repo='https://github.com/ahaqqu/KajianQ'; wf='deploy-vps.yml' ;;
+        homepage)
+            repo='https://github.com/ahaqqu/homepage'; wf='deploy.yml'
+            cmd='vps-deploy homepage'; envp='/etc/homepage/proxy.env'; tls='certbot owns its TLS half' ;;
+        gunbatte)
+            repo='https://github.com/ahaqqu/gunbatte'; wf='deploy.yml'
+            cmd='vps-deploy gunbatte'; envp='/etc/gunbatte/proxy.env'; tls='certbot owns its TLS half' ;;
+        rumaq)
+            repo='https://github.com/ahaqqu/RumaQ'; wf='deploy.yml'
+            cmd='vps-deploy rumaq'; envp='/etc/rumaq/scraper.env'; tls='no inbound' ;;
+        kajianq)
+            repo='https://github.com/ahaqqu/KajianQ'; wf='deploy-vps.yml'
+            cmd='kajianq-deploy'; envp='/etc/kajianq/'; tls='cert-only' ;;
     esac
     assert_contains "$(cat "${readme}")" "${repo}" "${app}'s README links its repository"
     assert_contains "$(cat "${readme}")" ".github/workflows/${wf}" "${app}'s README links its workflow"
     assert_contains "$(cat "${readme}")" "manifest" "${app}'s README names its manifest"
     assert_contains "$(cat "${readme}")" "../docs/APPLIER.md" "${app}'s README links APPLIER"
+    assert_contains "$(cat "${readme}")" "${cmd}" "${app}'s README carries its deploy identity/command"
+    assert_contains "$(cat "${readme}")" "${envp}" "${app}'s README carries its env path"
+    assert_contains "$(cat "${readme}")" "${tls}" "${app}'s README carries its TLS rule"
 done
+
+# --- app-specific facts restored after review ---------------------------
+assert_contains "$(cat "${ROOT}/gunbatte/README.md")" \
+    "sudo /usr/local/sbin/gunbatte-nginx-reconcile --dry-run" "gunbatte's README keeps the dry-run command"
+assert_contains "$(cat "${ROOT}/gunbatte/README.md")" \
+    "sudo /usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte's README keeps the apply command"
+assert_contains "$(cat "${ROOT}/gunbatte/README.md")" "add-only" "gunbatte's README keeps the add-only scope"
+assert_contains "$(cat "${ROOT}/gunbatte/README.md")" "never hostnames" "gunbatte's README keeps the helper's limits"
+assert_contains "$(cat "${ROOT}/kajianq/README.md")" "byte-identical" "kajianq's README keeps the byte-identity constraint"
+assert_contains "$(cat "${ROOT}/kajianq/README.md")" "provision/vps/" "kajianq's README names the compared path"
+assert_contains "$(cat "${ROOT}/kajianq/README.md")" "comments included" "kajianq's README includes comments"
+assert_contains "$(cat "${RESOURCES}")" "/var/lib/kajianq/backup-provenance" \
+    "RESOURCES names the real backup marker"
+assert_not_contains "$(cat "${RESOURCES}")" "backup-pending" \
+    "RESOURCES has no stale backup marker"
 
 finish

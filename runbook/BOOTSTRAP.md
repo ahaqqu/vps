@@ -59,7 +59,7 @@ a mismatch is a stop.
 The checkout holds code root executes: the wrapper re-checks ownership before
 executing anything, and the applier re-checks the whole tree. Run it through
 `/usr/local/sbin/vps-apply`, never `repo/bin/apply` (`bin/bootstrap` is the
-one-time exception before the wrapper exists).
+one-time exception).
 
 ## 4. One-time host setup (before the first apply)
 
@@ -115,9 +115,11 @@ units land. **Stop the applier timer first**, and merge only with the bridge up.
 Apply, verify the three units, then unbridge:
 
     sudo /usr/local/sbin/vps-apply
-    systemctl cat rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service |
-      grep -F 'EnvironmentFile=/etc/rumaq/scraper.env'
-    # three lines, one per unit; no unit names /etc/rumaq-scraper
+    units='rumaq-scraper.service rumaq-scraper-agent.service rumaq-scraper-selfcheck.service'
+    n=$(systemctl cat $units | grep -cF 'EnvironmentFile=/etc/rumaq/scraper.env')
+    [ "$n" -eq 3 ] || { echo "STOP: expected 3 EnvironmentFile lines, got $n"; exit 1; }
+    systemctl cat $units | grep -Fq '/etc/rumaq-scraper/' &&
+        { echo "STOP: a unit still names /etc/rumaq-scraper/"; exit 1; }
     sudo rm /etc/rumaq-scraper/env
     sudo rmdir /etc/rumaq-scraper
 
@@ -152,11 +154,11 @@ Preview, then run; add `--accept-unprotected` only if § 0 chose option 3.
     sudo /var/lib/vps/repo/bin/bootstrap
 
 It records the branch-protection decision (or refuses with the three options),
-verifies the checkout is `main`, root-owned, clean and equal to
-`origin/main`, installs `/usr/local/sbin/vps-apply` and the unit, and runs the
-**first apply through systemd**. The `enable_now` row arms the timer on a
-successful apply; the **second** `vps-apply` is the no-op `last_pass` that proves
-convergence — run it before accepting § 7.
+verifies the checkout is `main`, root-owned, clean and equal to `origin/main`,
+installs `/usr/local/sbin/vps-apply` and the unit, and runs the **first apply
+through systemd**. The `enable_now` row arms the timer on a successful apply; the
+**second** `vps-apply` is the no-op `last_pass` that proves convergence — run it
+before accepting § 7.
 
 ## 7. Verify
 
@@ -174,9 +176,10 @@ convergence — run it before accepting § 7.
 Accept only when: the timer is active, the unit's last run is `successful`, the
 applied commit equals `git -C /var/lib/vps/repo rev-parse HEAD`, and the second
 pass reports `last_pass`; `nginx -t` is green and the API health check answers;
-`/usr/local/sbin/vps-deploy`, `/usr/local/lib/vps-deploy-config.sh`,
-`/srv/vps-ops/doctor.sh` and `/etc/vps/deploy/*.conf` are installed and
-root-owned (posture `ahaqqu:kajianq-deploy 2775`); each
+`/usr/local/sbin/vps-deploy`, `/usr/local/lib/vps-deploy-config.sh` and
+`/etc/vps/deploy/*.conf` are root-owned; `/srv/vps-ops` is
+`ahaqqu:kajianq-deploy 2775` and `doctor.sh` is
+`kajianq-deploy:kajianq-deploy 0755`; each
 `/etc/sudoers.d/*-deploy` names only its own identity and app, `kajianq-deploy`
 gained no `vps-deploy` line, and exactly four grants exist;
 `/etc/rumaq/scraper.env` is root:root 0600, the three units read it,
@@ -193,7 +196,6 @@ first **subsequent** merged change (e.g. a logrotate edit), with the timer stopp
     sudo /usr/local/sbin/vps-apply                 # applies the merged change
     sudo /usr/local/sbin/vps-apply --rollback      # restores previous bytes
     sudo nginx -t && systemctl is-active nginx     # green on restored config
-    journalctl -u vps-apply.service -n 30 --no-pager
     sudo /usr/local/sbin/vps-apply                 # re-applies
     sudo systemctl start vps-apply.timer
 
@@ -202,10 +204,9 @@ the re-apply; until then the applier is unproven.
 
 ## 9. Switch one project to its deploy identity
 
-One project at a time, after § 7, in the same session as its repository change.
-The key is in two accounts only between steps 1 and 3, and that window ends in
-the same session. `kajianq-deploy` keeps KajianQ's key. Example: homepage; repeat
-with gunbatte or RumaQ using [ACCESS](../docs/ACCESS.md).
+One project at a time, after § 7, in the same session as its repository change;
+the key is in two accounts only between steps 1 and 3. Example: homepage, then
+gunbatte or RumaQ with [ACCESS](../docs/ACCESS.md); `kajianq-deploy` keeps KajianQ's key.
 
     # 1. append the repository's key and your own (for manual deploys) to its identity
     sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/homepage-deploy.pub
@@ -255,6 +256,5 @@ new identity; repeat for gunbatte and RumaQ, with each step-2 proof as the gate.
 | `refusing to retire <path>: sha256 is ...` | a pinned legacy file has other bytes | stop and report both hashes; never delete by hand or edit the pin |
 | validation or install failed (`rollback complete`) | nothing was installed, or the previous files are back | fix the cause in a pull request; the transaction is in `/var/lib/vps/transactions/` |
 | `rollback FAILED` | do not apply again | inspect `transactions/<id>/journal`, restore by hand, then re-run § 7 |
-| `another apply is running` | a previous run is still going | `systemctl status vps-apply.service`; the lock releases when it exits |
 | `is not root-owned` / `is writable by a non-root` | the checkout's ownership drifted | `sudo chown -R root:root /var/lib/vps/repo && sudo chmod -R go-w /var/lib/vps/repo` |
 | `refusing to arm vps-apply.timer` | no branch-protection decision was recorded | choose an option in § 0; re-run bootstrap with `--accept-unprotected` for option 3 |

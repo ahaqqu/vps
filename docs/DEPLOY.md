@@ -2,8 +2,8 @@
 
 Every app builds an artifact, uploads it as its own deploy identity, and runs one
 root-installed helper. The helper reads a root-only config and swaps the tree;
-the project never gets a raw `systemctl`, `rsync` or `/etc` grant. Ingress and
-host configuration stay PR-only through this repository and the root applier
+the project never gets a raw `systemctl`, `rsync` or `/etc` grant. Host
+configuration stays PR-only through this repository and the root applier
 ([APPLIER](APPLIER.md), [ACCESS](ACCESS.md)).
 
 ```
@@ -38,24 +38,22 @@ What the helper does, in order:
 1. **Verify** `/etc/vps/deploy/<app>.conf` is a root-owned regular file (not
    group/other-writable) and the artifact is a regular `.tar.gz` at the fixed
    path, owned by `upload_user`, within `max_bytes`, with no absolute paths,
-   `..`, symlinks/hardlinks/devices or setuid bits. The tar table's unpacked
+   `..`, non-regular files, symlinks/hardlinks/devices or setuid bits. The tar table's unpacked
    total must fit `max_unpacked_bytes` plus staging headroom.
 2. **Unpack** into a fresh root-created `mktemp -d` inside the root-owned staging
    base (`/srv/vps-staging`, `/srv/gunbatte.vps-staging`,
-   `/srv/rumaq-scraper.vps-staging`) on the target's filesystem, with
-   `--no-same-owner --no-same-permissions`.
+   `/srv/rumaq-scraper.vps-staging`), with `--no-same-owner --no-same-permissions`.
 3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across,
-   and rename the new tree into place. No release/current symlink; downtime is
-   accepted.
+   and rename the new tree into place (no release/current symlink; downtime accepted).
 4. **Restart** the units the contract lists, then wait for them to be active,
    and **publish** any `publish=<relative>:<absolute>` mapping (gunbatte's
    `website/` to `/srv/gunbatte/website`).
 5. **Health** via `health_url` (+ optional `health_host`) or `health_unit`,
    retried `health_retries` times. A `health_unit` starts directly, without a
-   shell; there is no `health_command`, so no config value is evaluated as a
-   command. RumaQ's self-check is a oneshot: `systemctl start` returning 0 is the
-   proof the nightly job would run. On failure the helper restores the previous
-   tree and its preserved state, restarts it, and exits non-zero.
+   shell; there is no `health_command`. RumaQ's self-check is a oneshot:
+   `systemctl start` returning 0 is the proof the nightly job would run. On
+   failure the helper restores the previous tree and its preserved state, then
+   exits non-zero.
 
 `sudo -n /usr/local/sbin/vps-deploy <app> --rollback` restores
 `<target>.previous` and leaves the undone tree at `<target>.failed`;
@@ -81,15 +79,13 @@ sudo -n /usr/local/sbin/vps-deploy rumaq restart
 sudo -n /usr/local/sbin/vps-deploy rumaq status
 ```
 
-Each verb reads the root-installed `/etc/vps/deploy/<app>.conf` and acts only on
-the `.service` units its `units=` line declares. `start`/`restart` call
-`systemctl` directly (no shell); for a `kind=service` contract they then wait
-through at most ten one-second checks for active, while a `kind=oneshot` contract
-succeeds when `systemctl` returns 0 because its unit legitimately ends inactive.
-`stop` calls `systemctl stop`; `status` prints `<unit>: <state> (<substate>)`
-from `is-active` and `show -p ActiveState,SubState`, and exits 0 when the query
-succeeded even if the unit is inactive. The verbs are not transactional: a
-multi-unit failure leaves earlier units in the state the verb set.
+Each verb reads `/etc/vps/deploy/<app>.conf` and acts only on the `.service`
+units its `units=` line declares. `start`/`restart` call `systemctl` directly;
+on a `kind=service` contract they wait up to ten one-second checks for active,
+while a `kind=oneshot` contract succeeds on exit 0 (its unit ends inactive by
+design). `stop` calls `systemctl stop`; `status` prints the state from
+`is-active` and `show -p ActiveState,SubState` and exits 0 when the query
+succeeded. The verbs are not transactional.
 
 The helper refuses an app whose contract declares no units (homepage is
 `kind=static`) and refuses every `.timer`: the live `rumaq-scraper.timer` cannot
@@ -116,35 +112,39 @@ PR-only; the verbs do not widen that boundary.
 | Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB |
 
 Resource limits live in the systemd unit, not the contract; `preserve` is the
-only state the helper carries across a swap. The config is installed by the app's
-manifest as a rendered or verbatim artifact at mode 0600, validated by the
-applier's `deploy` validator before the helper reads it.
+only state carried across a swap. The config is installed by the app's manifest
+(mode 0600) and validated by the applier's `deploy` validator.
 
 ## Enforced vs review-enforced
 
 Enforced by `vps-deploy` on every run: the config is root-installed, regular and
 not group/other-writable; the artifact is exactly
-`/srv/vps-incoming/<app>.tar.gz`, owned by `upload_user`, within the caps, with a
-tar table of relative regular files and directories only; staging is root-owned,
-private and on the target's filesystem, and the extracted tree is a fresh
-`mktemp -d`; target, staging, previous and publish are outside `/etc`, `/usr` and
-applier state; only declared units restart and only the declared `health_unit`
-starts; a service verb is bounded to the contract's `.service` units, refuses a
-`.timer` and an app with no units, and waits (bounded) for active on a
-`kind=service` start/restart; a post-swap failure restores the previous tree.
+`/srv/vps-incoming/<app>.tar.gz`, owned by `upload_user`, within the caps;
+staging is root-owned, private and on the target's filesystem; target, staging,
+previous and publish are outside `/etc`, `/usr` and applier state; only declared
+units restart and only the declared `health_unit` starts; a service verb is
+bounded to the contract's `.service` units, refuses a `.timer` and an app with
+no units, and waits (bounded) for active; a post-swap failure restores the previous tree.
 
 Review-enforced, because a file cannot prove it: which destination a manifest row
-names and its owner/group/mode (`CODEOWNERS` routes the row, `bin/plan` shows the
-diff); which repository key is appended to which identity (`vps/identities`, and
-the key paths in [ACCESS](ACCESS.md)); each target tree's ownership and whether a
-legacy writer can still reach it (the `dir` row declares it); and the contents of
-every unit, site file and sudoers fragment.
+names and its owner/group/mode (`CODEOWNERS` routes it, `bin/plan` shows the
+diff); which key is appended to which identity (`vps/identities`, key paths in
+[ACCESS](ACCESS.md)); each target tree's ownership and legacy reachability (the
+`dir` row declares it); and the contents of every unit, site file and sudoers
+fragment.
+
+## `/srv/vps-ops`
+
+`ops/manifest` holds `dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775` and
+`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell`.
+Make both root-owned by changing them to `dir|/srv/vps-ops|root|root|755` and
+`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell`, apply,
+then check `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh` (`root:root
+755`). Separate PR: it changes the shared gate's posture; no publish is waiting.
 
 ## Current boundaries
 
 `/srv/homepage` is `root:root 0755`, so only `vps-deploy` writes it; a tree a
 service identity owns (gunbatte's state, rumaq's `browsers/`) is the residual in
-[ACCESS](ACCESS.md). `/srv/vps-ops` is still `ahaqqu:kajianq-deploy 2775`
-(`doctor.sh` `kajianq-deploy:kajianq-deploy 0755`), and certbot still owns the
-TLS half of homepage's and gunbatte's live site files — see
-[RESOURCES § Shared rules](RESOURCES.md#shared-rules) and each app's README.
+[ACCESS](ACCESS.md). Certbot edits homepage's and gunbatte's live site files —
+see [RESOURCES § Shared rules](RESOURCES.md#shared-rules).

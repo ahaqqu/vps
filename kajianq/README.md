@@ -17,19 +17,19 @@ deploy grant, the backup marker and env templates. Code and deploy:
 
 ## Deploy
 
-KajianQ's deploy stays in its own repository and still uses its legacy identity.
-The [deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
+KajianQ's deploy stays in its own repository and uses its legacy identity. The
+[deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
 runs as `kajianq-deploy`, whose grant is exactly `systemctl restart
 kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and
-`certbot certificates`; no `vps-deploy`, and these files are its drift baseline
-([ACCESS](../docs/ACCESS.md)).
+`certbot certificates`; no `vps-deploy`. Keep every installed file byte-identical
+to KajianQ's `provision/vps/` copy, comments included: a comment edit changes the
+mtime its deploy compares and reddens it ([ACCESS](../docs/ACCESS.md)).
 
 ## Env and TLS
 
 `/etc/kajianq/{proxy,api,backup}.env` are root-only (`root:root 0600`) and never
-committed; `deploy.env` lives on the deploying machine. The site uses the
-cert-only pattern: certbot edits no server block, so this template stays
-authoritative and may be overwritten ([RESOURCES](../docs/RESOURCES.md) shared
-rules).
+committed; `deploy.env` lives on the deploying machine. The site is cert-only:
+certbot edits no server block, so this template stays authoritative and may be
+overwritten ([RESOURCES](../docs/RESOURCES.md) shared rules).
 
 Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [DEPLOY](../docs/DEPLOY.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).

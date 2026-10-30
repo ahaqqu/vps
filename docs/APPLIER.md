@@ -32,15 +32,15 @@ re-checks the whole tree (`verify_checkout`) as its first guard. The applier:
 
 Branch protection is a recorded decision: the applier and `bin/bootstrap` probe
 the repository and refuse to arm the timer unless the probe answers `enforced`,
-or the operator passed `--accept-unprotected`. The decision lives in
-`/var/lib/vps/protection` and `--status` prints it; [ACCESS](ACCESS.md) states
-the accepted risk.
+or the operator passed `--accept-unprotected`. The decision is recorded in
+`/var/lib/vps/protection`, printed by `--status`; [ACCESS](ACCESS.md) states the risk.
 
 ## Manifest rows
 
-Each project directory has one `manifest` — its entire contract. The grammar is implemented by `bin/lib/manifest.sh`; `bin/plan` prints the same rows the
-applier reads. One directive per line, `|`-separated, no spaces inside a
-field; blank lines and `#` comments are ignored.
+Each project directory has one `manifest` — its entire contract. This document
+defines the grammar; `bin/lib/manifest.sh` implements it and `bin/plan` prints
+the rows the applier reads. One directive per line, `|`-separated, no spaces
+inside a field; blank lines and `#` comments are ignored.
 
 | Directive | Fields | Meaning |
 | --- | --- | --- |
@@ -75,8 +75,8 @@ explicit directory namespace (listed in `bin/lib/manifest.sh`), so no row can ch
 
 ## Validation, transaction, rollback
 
-Every candidate is rendered and validated before anything is installed; one
-failure refuses the whole transaction, including the artifacts that passed.
+Every candidate is rendered and validated before install; one failure refuses the
+transaction, including the artifacts that passed.
 
 - `nginx -t` on the rendered site; `systemd-analyze verify` on the units with
   parse warnings promoted to failures (an `Exec*` typo naming a command the
@@ -102,15 +102,14 @@ and the applied-set snapshot — and records the transaction as `rolled_back`.
 an older one back over a newer unrecovered one. A transaction left `applying` by
 a crash is rolled back by the next pass before it applies.
 
-A pass restarts nothing unchanged: an unchanged tree writes no installed file,
-creates no transaction and reloads no service; it records `last_pass`. Only a
-changed path triggers `daemon-reload`, `nginx -t && reload`, or the one
-Postgres/journald restart its config needs.
+A pass restarts nothing unchanged: an unchanged tree writes no file, opens no
+transaction and reloads no service; it records `last_pass`. A changed path
+triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald restart.
 
 ## once, dir, retire
 
 - **`once`/`once-render`** belong to their later writer after the first install
-  (certbot owns the TLS half of homepage's and gunbatte's live site files).
+  (certbot for the live site files; [RESOURCES § Shared rules](RESOURCES.md#shared-rules)).
   Removing the row stops managing the file; it never deletes it.
 - **`dir`** ensures a directory and its owner/group/mode on every pass and is
   never removed by the applied-set diff, because it may hold state.
@@ -121,14 +120,18 @@ Postgres/journald restart its config needs.
   standing guard. Every sudoers change re-runs `visudo -cf` on the installed
   tree. A project's retirement pins live in its `manifest`.
 
+The applied set is authoritative: a `file`/`link` destination in `applied.tsv`
+that the manifest does not declare is removed and journaled; an undeclared
+`enable`/`enable_now` unit is disabled; `dir`/`once` are exempt.
+
 ## Env rendering and redaction
 
 Placeholders are `__VAR__`; values come only from the project's root-only env
 file (`root:root`, `0600` or tighter, no setuid bits). A missing, loose or
 unreadable env file, a missing required variable, a multi-line value or a
 leftover `CHANGE_ME` refuses the pass. The journal records paths, actions and
-pre-states, never a rendered value; validator output passes through
-`redact_values`, so a required value is printed as `[redacted]`.
+pre-states, never values; validator output is passed through `redact_values`, so a
+required value prints as `[redacted]`.
 
 ## CI gates
 
@@ -143,6 +146,5 @@ pre-states, never a rendered value; validator output passes through
 
 `/var/lib/vps/` is the evidence: one directory per transaction with its
 `journal` and `previous/` bytes, `applied` (the commit), `applied.tsv` (the
-installed set), `last_pass` for no-op passes, and `protection` for the
-branch-protection decision. `vps-apply --status` prints the transactions, the
-applied commit and artifacts; the run log is `journalctl -u vps-apply.service`.
+installed set), `last_pass` and `protection`. `vps-apply --status` prints the
+transactions, applied commit and artifacts; the log is `journalctl -u vps-apply.service`.

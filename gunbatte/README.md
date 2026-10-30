@@ -1,8 +1,7 @@
 # gunbatte — GUNBATTE ROYALE host configuration
 
-A long-running game service and a static marketing site behind the shared
-nginx. Code: [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte); `manifest` is
-the contract ([grammar](../docs/APPLIER.md)); `ladder.db`/`replays/` are state.
+A game service and static marketing site behind the shared nginx. Code:
+[ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte); `manifest` is the contract ([grammar](../docs/APPLIER.md)).
 
 | Path | Installed as |
 | --- | --- |
@@ -21,15 +20,16 @@ builds the server, viewer and website and uploads
 
 `vps-deploy` swaps `/home/kajianq-deploy/gunbatte` (keeping `ladder.db` and
 `replays/`), publishes `website/` to `/srv/gunbatte/website`, restarts the unit
-and health-checks `/ladder`; `--rollback` restores the previous tree. The four
-bounded verbs act on `gunbatte.service`, never a timer or another app
-([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
+and health-checks `/ladder`; `--rollback` restores the previous tree ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
+The four verbs are bounded to `gunbatte.service`; a timer or another app is refused.
 
 ## Env and TLS
 
 `/etc/gunbatte/proxy.env` is root-only (`root:root 0600`) and renders the unit,
-site and deploy config; its values live only on the box. `nginx/reconcile-limits.sh` installs as
-`/usr/local/sbin/gunbatte-nginx-reconcile`; the live site file is `once`, so
-certbot owns its TLS half and changes are add-only (`--dry-run`, then the script).
+site and deploy config. The live site file is `once`; certbot owns its TLS half,
+so changes are add-only: `gunbatte-nginx-reconcile` inserts zones, `/ws/*`, the
+body cap and CSP, never hostnames/TLS/redirects, and restores its backup if
+`nginx -t` fails. Dry-run, then apply:
 
-Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [RESOURCES](../docs/RESOURCES.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).
+    sudo /usr/local/sbin/gunbatte-nginx-reconcile --dry-run
+    sudo /usr/local/sbin/gunbatte-nginx-reconcile

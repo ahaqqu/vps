@@ -17,10 +17,10 @@ merged pull request is the deploy: after the one-time bootstrap there is no
 - homepage, gunbatte and RumaQ's host configuration is installed from here;
   their deploys upload as `homepage-deploy`, `gunbatte-deploy` and
   `rumaq-deploy` and run `vps-deploy <app>`.
-- KajianQ's host configuration is frozen here and still deploys through its
-  legacy `kajianq-deploy` grant, with no `vps-deploy` grant.
-- `/srv/vps-ops` is still `ahaqqu:kajianq-deploy 2775`, and certbot still owns
-  the TLS half of the homepage and gunbatte site files.
+- KajianQ's host configuration is frozen here and deploys through its legacy
+  `kajianq-deploy` grant, with no `vps-deploy` grant.
+- `/srv/vps-ops` is `ahaqqu:kajianq-deploy 2775`; certbot owns the certificates
+  for the homepage and gunbatte site files.
 
 ## Projects
 

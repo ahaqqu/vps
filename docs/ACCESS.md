@@ -15,10 +15,10 @@ configuration stay PR-only through this repository and the root applier.
 | --- | --- | --- | --- | --- |
 | `ahaqqu` | human owner/admin | box install; SSH key + password | yes, the only human | full, interactive |
 | root applier key | machine credential | `/etc/vps/deploy.key`, read-only GitHub deploy key | only through `vps-apply.service` | root already |
-| `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | key only, no password | `vps-deploy homepage` + four verbs + diagnostics |
-| `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | key only, no password | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
-| `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
-| `kajianq-deploy` | legacy KajianQ deploy identity; gunbatte's service user | box bootstrap; KajianQ's key | key only, no password | four legacy commands; **no `vps-deploy`** |
+| `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | key only, no password | `/etc/sudoers.d/homepage-deploy`: `vps-deploy homepage` + four verbs + diagnostics |
+| `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | key only, no password | `/etc/sudoers.d/gunbatte-deploy`: `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
+| `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `/etc/sudoers.d/rumaq-deploy`: `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
+| `kajianq-deploy` | legacy KajianQ deploy identity; gunbatte's service user | box bootstrap; KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: four legacy commands; **no `vps-deploy`** |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
 (2775). Membership is upload-only: the helper refuses an artifact whose owner is
@@ -65,18 +65,21 @@ Exact commands:
 ```sh
 # homepage — deploy/rollback + four verbs; kind=static refuses every verb
 sudo -n /usr/local/sbin/vps-deploy homepage
+sudo -n /usr/local/sbin/vps-deploy homepage --rollback
 sudo -n /usr/local/sbin/vps-deploy homepage start
 sudo -n /usr/local/sbin/vps-deploy homepage stop
 sudo -n /usr/local/sbin/vps-deploy homepage restart
 sudo -n /usr/local/sbin/vps-deploy homepage status
 # gunbatte — the verbs are bounded to gunbatte.service
 sudo -n /usr/local/sbin/vps-deploy gunbatte
+sudo -n /usr/local/sbin/vps-deploy gunbatte --rollback
 sudo -n /usr/local/sbin/vps-deploy gunbatte start
 sudo -n /usr/local/sbin/vps-deploy gunbatte stop
 sudo -n /usr/local/sbin/vps-deploy gunbatte restart
 sudo -n /usr/local/sbin/vps-deploy gunbatte status
 # rumaq — bounded to rumaq-scraper-agent.service; the live timer is refused
 sudo -n /usr/local/sbin/vps-deploy rumaq
+sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
 sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
@@ -106,21 +109,19 @@ when it queried the unit. Full semantics:
 ## Security boundary
 
 Merge rights to this repository equal root on the box: the applier runs as root
-and installs whatever `main` says, including the sudoers grant and
-the units. Review is the load-bearing control; validation and rollback bound
-accidents, not a malicious merge.
+and installs whatever `main` says, including the sudoers grant and units. Review
+is the load-bearing control; validation and rollback bound accidents, not malice.
 
 Branch protection is a recorded decision, not an assumption: GitHub refuses
 protection/rulesets for this private repository on the current plan
-(`Upgrade to GitHub Pro`). The applier and `bin/bootstrap` probe the repository
-and refuse to arm the timer unless it answers `enforced`, or the operator passes
-`--accept-unprotected`. Accepting records `state=accepted-unprotected` in
+(`Upgrade to GitHub Pro`). The applier and `bin/bootstrap` probe it and refuse to
+arm the timer unless it answers `enforced`, or the operator passes
+`--accept-unprotected`; that records `state=accepted-unprotected` in
 `/var/lib/vps/protection` and `--status` repeats it. Three ways forward: make the
 repository public (free protection, public configuration); pay for GitHub Pro or
 an org plan (protection, private repository); or accept that merge rights equal
-root, with one writer and a rule never to push to `main`. The chosen posture is
-recorded in `/var/lib/vps/protection`; `CODEOWNERS` routes each directory and the
-deploy key is read-only.
+root, with one writer and a rule never to push to `main`. `CODEOWNERS` routes
+each directory and the deploy key is read-only.
 
 **Residual risks, stated rather than hidden:**
 
@@ -128,8 +129,7 @@ deploy key is read-only.
   so a compromised game process gets that account's unprivileged access and its
   four legacy commands, but no `vps-deploy`. The systemd sandbox bounds it;
   moving gunbatte to its own service account is the revisit trigger.
-- `/srv/homepage` is `root:root 0755`: only `vps-deploy` writes it; nginx reads
-  it world-readable.
+- The homepage target is root-owned; only `vps-deploy` writes it ([DEPLOY](DEPLOY.md#current-boundaries)).
 - `/srv/rumaq-scraper` is owned by `rumaq-scraper`; only `browsers/` is
   `rumaq-deploy`-owned, and the helper still owns the swap.
 
@@ -143,3 +143,8 @@ deploy key is read-only.
 - Write `/etc` through `vps-deploy` (its path denylist refuses it), or widen an
   identity beyond its own `vps-deploy <app>`, four bounded verbs and the two
   read-only diagnostics; a raw `systemctl` grant is a regression.
+- A deploy identity can never read `/etc/*/*.env`, `/etc/vps/deploy.key` or
+  `/etc/vps/deploy/*.conf`: the helper reads the contract, and no verb takes a
+  path argument.
+- A deploy identity can never run an arbitrary sudo command, a root shell or
+  `systemctl daemon-reload`, or re-point `vps-deploy` at another app's config.
