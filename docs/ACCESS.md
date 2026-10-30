@@ -42,8 +42,7 @@ sudo certbot certificates
 The owner key and password are not in GitHub or CI, and no workflow may assume
 them. `/etc/vps/deploy.key` is a dedicated Ed25519 key with **read-only** access
 to `ahaqqu/vps` (a GitHub deploy key, "Allow write access" unchecked).
-`vps-apply.service` runs as root on the timer; it can fetch and install the
-protected branch, never push, merge, or apply a commit that is not on it.
+`vps-apply.service` runs as root on the timer; it can fetch and install `main`, never push, merge, or apply a commit that is not on it.
 
 ## Deploy identities and grants
 
@@ -56,16 +55,12 @@ bounded service verbs, and the two read-only doctor diagnostics (`nginx -t` and
 
 | Repository | CI secret / local key | Account | `authorized_keys` | Grant |
 | --- | --- | --- | --- | --- |
-| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/homepage` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four verbs (all refuse: no units) + diagnostics |
+| [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/homepage-deploy` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four verbs (all refuse: no units) + diagnostics |
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | legacy: `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates`; no `vps-deploy` |
 
-A repository's key is appended to its identity in the same session that switches
-its deploy; the old line leaves `kajianq-deploy` only after one successful deploy
-through the new identity. Between those steps the key is in two accounts — the
-cutover window, and the only case where it is. Order and fingerprint check:
-[BOOTSTRAP § Switch](../runbook/BOOTSTRAP.md). Exact commands:
+Exact commands:
 
 ```sh
 # homepage — deploy/rollback + four verbs; kind=static refuses every verb
@@ -111,7 +106,7 @@ when it queried the unit. Full semantics:
 ## Security boundary
 
 Merge rights to this repository equal root on the box: the applier runs as root
-and installs whatever the protected branch says, including the sudoers grant and
+and installs whatever `main` says, including the sudoers grant and
 the units. Review is the load-bearing control; validation and rollback bound
 accidents, not a malicious merge.
 

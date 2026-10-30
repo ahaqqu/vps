@@ -27,8 +27,7 @@ the deploy by starting the self-check. The four bounded verbs act on the agent;
 ## Env, state and retirements
 
 `/etc/rumaq/scraper.env` holds the Gemini key, ingest URL/secret and
-`RUMAQ_PUBLISH` (live `true`); the units read it, and the runbook bridges the
-old path until the new units are verified. `/var/lib/rumaq-scraper` is state;
+`RUMAQ_PUBLISH` (live `true`); the three units read it. `/var/lib/rumaq-scraper` is state;
 `/srv/rumaq-scraper` is code and only `browsers/` is deploy-owned; three
 hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
 

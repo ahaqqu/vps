@@ -80,7 +80,7 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `/etc/kajianq/deploy.env` | env file | deploy preflight values (deploying machine) | kajianq | `kajianq/env/deploy.env.example` | Root-only 0600; template only in git |
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
-| `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; the owner moves the live file here at cutover and nothing else writes it |
+| `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; only the owner writes it |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | KajianQ's legacy grant | kajianq | `kajianq/sudoers/kajianq-deploy` | Frozen; no `vps-deploy` grant |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |

@@ -152,7 +152,7 @@ Preview, then run; add `--accept-unprotected` only if § 0 chose option 3.
     sudo /var/lib/vps/repo/bin/bootstrap
 
 It records the branch-protection decision (or refuses with the three options),
-verifies the checkout is the protected branch, root-owned, clean and equal to
+verifies the checkout is `main`, root-owned, clean and equal to
 `origin/main`, installs `/usr/local/sbin/vps-apply` and the unit, and runs the
 **first apply through systemd**. The `enable_now` row arms the timer on a
 successful apply; the **second** `vps-apply` is the no-op `last_pass` that proves
@@ -208,7 +208,7 @@ the same session. `kajianq-deploy` keeps KajianQ's key. Example: homepage; repea
 with gunbatte or RumaQ using [ACCESS](../docs/ACCESS.md).
 
     # 1. append the repository's key and your own (for manual deploys) to its identity
-    sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/homepage.pub
+    sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/homepage-deploy.pub
     sudo -u homepage-deploy tee -a /home/homepage-deploy/.ssh/authorized_keys < ~/.ssh/id_ed25519.pub
 
     # 2. switch the homepage repository's CI deploy to `homepage-deploy` /
@@ -217,7 +217,7 @@ with gunbatte or RumaQ using [ACCESS](../docs/ACCESS.md).
     #    fails closed and has no `vps-deploy` grant.
 
     # 3. remove ONLY that key's line from the shared account, by fingerprint.
-    fp="$(ssh-keygen -lf ~/.ssh/homepage.pub | awk '{print $2}')"
+    fp="$(ssh-keygen -lf ~/.ssh/homepage-deploy.pub | awk '{print $2}')"
     sudo sh -s -- "$fp" <<'EOS'
     set -eu
     fp=$1; file=/home/kajianq-deploy/.ssh/authorized_keys; tmp=$(mktemp)

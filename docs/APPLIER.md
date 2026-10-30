@@ -1,8 +1,8 @@
 # APPLIER — how a merged change reaches the box
 
 The root applier is the only writer of the host files this repository declares.
-It runs from the root-owned checkout at `/var/lib/vps/repo` on the protected
-branch, renders and validates every candidate, and installs the difference as
+It runs from the root-owned checkout at `/var/lib/vps/repo` on `main`,
+renders and validates every candidate, and installs the difference as
 one journaled transaction. It never runs an app deploy; [`vps-deploy`](DEPLOY.md)
 never writes `/etc`.
 
@@ -23,7 +23,7 @@ never writes `/etc`.
 The wrapper checks ownership before it executes any repository code; `bin/apply`
 re-checks the whole tree (`verify_checkout`) as its first guard. The applier:
 
-- requires a clean checkout on the protected branch, fetches, fast-forwards a
+- requires a clean checkout on `main`, fetches, fast-forwards a
   checkout that is merely behind, and refuses a diverged one. A local commit
   `origin/main` does not have is refused, never merged;
 - reads manifests and source bytes with `git cat-file` from the verified
@@ -38,9 +38,8 @@ the accepted risk.
 
 ## Manifest rows
 
-Each project directory has one `manifest` — its entire contract. The canonical
-grammar is [`kajianq/manifest`](../kajianq/manifest); `bin/plan` prints the same
-rows the applier reads. One directive per line, `|`-separated, no spaces inside a
+Each project directory has one `manifest` — its entire contract. The grammar is implemented by `bin/lib/manifest.sh`; `bin/plan` prints the same rows the
+applier reads. One directive per line, `|`-separated, no spaces inside a
 field; blank lines and `#` comments are ignored.
 
 | Directive | Fields | Meaning |
@@ -70,7 +69,7 @@ deploy, `/usr/local/sbin` → shell. `none` is valid only on a `link` row.
 
 A file destination's basename must carry the project name; only `host/` and
 `ops/` may install a shared basename. A `dir` row must fall inside the project's
-explicit directory namespace (listed in `kajianq/manifest`), so no row can chmod
+explicit directory namespace (listed in `bin/lib/manifest.sh`), so no row can chmod
 `/etc` or another app's tree. Mode is the form `stat -c %a` prints (`644`, not
 `0644`).
 
@@ -120,8 +119,7 @@ Postgres/journald restart its config needs.
   the pass before anything is written; a match is journaled with its bytes so
   `--rollback` restores it; a missing file is a no-op, so the row stays as a
   standing guard. Every sudoers change re-runs `visudo -cf` on the installed
-  tree. Today's rows retire RumaQ's legacy grant, ingest-url helper and
-  `render.env`; the pins are in [`rumaq/manifest`](../rumaq/manifest).
+  tree. A project's retirement pins live in its `manifest`.
 
 ## Env rendering and redaction
 
