@@ -8,10 +8,10 @@
 #
 # The point of one account per app is that a repository key can run only its
 # own app's `vps-deploy`: no account appears twice, so no grant is additive on
-# another app's identity. `kajianq-deploy` is the phase-2 exception: it is the
-# account the frozen KajianQ grant already targets and the service user
-# gunbatte runs as, so it keeps its legacy grant and gains no vps-deploy right
-# until KajianQ switches (phase 3).
+# another app's identity. `kajianq-deploy` is KajianQ's deploy identity and the
+# service user gunbatte runs as: the shared contract is installed at
+# /etc/vps/deploy/kajianq.conf, and the legacy commands stay as a bridge until
+# KajianQ's deploy switches to `vps-deploy kajianq`.
 #
 # name|group|home|shell|app|upload-group
 kajianq-deploy|kajianq-deploy|/home/kajianq-deploy|/bin/bash|kajianq|vps-upload

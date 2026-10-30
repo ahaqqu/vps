@@ -2,12 +2,13 @@
 
 Everything the box needs to serve KajianQ that is not application code: nginx
 site, units and timers, log rotation, Postgres posture, journald retention, the
-deploy grant, the backup marker and env templates. Code and deploy:
+deploy contract and grant, the backup marker and env templates. Code and deploy:
 [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ).
 
 | Path | Installed as |
 | --- | --- |
 | `manifest` | — (the whole contract; [grammar](../docs/APPLIER.md)) |
+| `deploy.conf` | `/etc/vps/deploy/kajianq.conf` (root:root 0600) |
 | `nginx/kajianq.conf` | `/etc/nginx/sites-available/kajianq.conf`, cert-only pattern |
 | `systemd/kajianq-api.service` | `/etc/systemd/system/kajianq-api.service` |
 | `systemd/kajianq-cron.*`, `kajianq-backup.*` | units + timers (03:17 / 03:15) |
@@ -17,12 +18,11 @@ deploy grant, the backup marker and env templates. Code and deploy:
 
 ## Deploy
 
-KajianQ's deploy stays in its own repository and uses its legacy identity. The
+The shared contract is installed at `/etc/vps/deploy/kajianq.conf`; the
 [deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
-runs as `kajianq-deploy`, whose grant is exactly `systemctl restart
-kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t` and
-`certbot certificates`; no `vps-deploy`. Keep every installed file byte-identical
-to KajianQ's `provision/vps/` copy, comments included: a comment edit changes the
+still ships with rsync as `kajianq-deploy` until KajianQ's switch, when
+`vps-deploy kajianq` takes over. Keep every installed file byte-identical to
+KajianQ's `provision/vps/` copy, comments included: a comment edit changes the
 mtime its deploy compares and reddens it ([ACCESS](../docs/ACCESS.md)).
 
 ## Env and TLS

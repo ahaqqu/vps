@@ -11,7 +11,7 @@ grants), [RESOURCES](docs/RESOURCES.md) (inventory, env files) and
 
 | Directory | Repository | Deploy |
 | --- | --- | --- |
-| `kajianq/` | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | legacy `kajianq-deploy`; no `vps-deploy` |
+| `kajianq/` | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `kajianq-deploy` → `vps-deploy kajianq` (bridge: legacy commands remain) |
 | `homepage/` | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `homepage-deploy` → `vps-deploy homepage` |
 | `gunbatte/` | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `gunbatte-deploy` → `vps-deploy gunbatte` |
 | `rumaq/` | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `rumaq-deploy` → `vps-deploy rumaq` |

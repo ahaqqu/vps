@@ -108,6 +108,12 @@ for app in homepage gunbatte rumaq; do
 done
 
 assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/homepage.conf")" "600" "deploy contract is root-only"
+assert_file_exists "${ROOT}/etc/vps/deploy/kajianq.conf" "kajianq deploy contract installed"
+assert_eq "$(stat -c '%a' "${ROOT}/etc/vps/deploy/kajianq.conf")" "600" "kajianq deploy contract is root-only"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "target_dir=/srv/kajianq" \
+    "kajianq contract names its target"
+assert_contains "$(cat "${ROOT}/etc/vps/deploy/kajianq.conf")" "units=kajianq-api.service" \
+    "kajianq contract names its API unit"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/homepage")" "755" "homepage target is root-owned and not group-writable"
 assert_eq "$(stat -c '%a' "${ROOT}/srv/rumaq-scraper.vps-staging")" "700" "rumaq staging is root-only"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq")" "750" "rumaq config dir is group-readable"
@@ -351,7 +357,7 @@ assert_install_root_clean
 reset_fixture
 run_apply
 assert_status 0 "baseline applies for the shared-grammar check"
-for app in homepage gunbatte rumaq; do
+for app in homepage gunbatte rumaq kajianq; do
     LAST_STATUS=0
     (
         export VPS_DEPLOY_FIXTURE=1
