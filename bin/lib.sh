@@ -620,6 +620,8 @@ validate_deploy_config() {
         esac
     done <"${file}"
 
+    [ -n "${upload_user}" ] || die "${label}: missing upload_user="
+    valid_name "${upload_user}" || die "${label}: invalid upload_user ${upload_user}"
     [ -n "${cfg_app}" ] || die "${label}: missing app="
     [ "${cfg_app}" = "${app}" ] ||
         die "${label}: app=${cfg_app} does not match ${app}.conf"

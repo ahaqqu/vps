@@ -12,8 +12,8 @@
 # The helper's own swap/rollback/traversal behaviour is tests/vps-deploy.test.sh;
 # this file is about the applier's contract with those artifacts.
 
+# shellcheck disable=SC2119  # bare run_apply uses the default install mode
 set -uo pipefail
-# shellcheck disable=SC2119
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 

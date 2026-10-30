@@ -13,8 +13,8 @@
 # directory, lock directory and root requirement. Fake systemctl/curl/rsync/logger
 # record what the helper did, so the assertions are about behaviour, not logs.
 
+# shellcheck disable=SC2030,SC2031  # the subshell is the isolation boundary; parent state is not mutated
 set -uo pipefail
-# shellcheck disable=SC2119
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 

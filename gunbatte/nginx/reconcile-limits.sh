@@ -92,6 +92,7 @@ if ! grep -q 'location = /ws/bot' "$work"; then
     # the SAME server block, so anchor on the one whose window contains this
     # proxy_pass (certbot's 80→443 redirect block has no location at all).
     loc_line=""
+    # shellcheck disable=SC2013  # grep -n prints integers; word splitting is safe
     for ln in $(grep -n '^[[:space:]]*location / {' "$work" | cut -d: -f1); do
         if sed -n "${ln},$((ln + 14))p" "$work" | grep -q "proxy_pass http://127.0.0.1:${port};"; then
             loc_line="$ln"

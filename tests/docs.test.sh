@@ -82,7 +82,11 @@ while IFS= read -r row; do
     [ -e "${REPO_UNDER_TEST}/${config}" ] ||
         bad "application '${app}' config path '${config}' does not exist"
 done < <(awk '/^## Applications/{f=1;next} f && /^## /{exit} f' "${RESOURCES}" | grep '^|')
-[ "${app_rows}" -ge 4 ] && ok || bad "application table parsed only ${app_rows} rows"
+if [ "${app_rows}" -ge 4 ]; then
+    ok
+else
+    bad "application table parsed only ${app_rows} rows"
+fi
 
 # --- every manifest has an installable deploy contract and a DEPLOY row ----
 for app in homepage gunbatte rumaq; do
@@ -103,7 +107,11 @@ while IFS= read -r dst; do
     grant_count=$((grant_count + 1))
     assert_contains "$(cat "${ACCESS}")" "${dst}" "ACCESS lists the grant ${dst}"
 done < <(awk -F'|' '$1=="artifact" && $2=="sudoers" {print $4}' "${REPO_UNDER_TEST}"/*/manifest)
-[ "${grant_count}" -ge 3 ] && ok || bad "found only ${grant_count} sudoers grants"
+if [ "${grant_count}" -ge 3 ]; then
+    ok
+else
+    bad "found only ${grant_count} sudoers grants"
+fi
 
 # Every grant that is not KajianQ's frozen one must name the helper and its app.
 for app in homepage gunbatte rumaq; do

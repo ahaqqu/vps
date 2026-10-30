@@ -515,6 +515,7 @@ do_deploy() {
     trap 'rm -rf "${CFG_STAGING}/${APP}.incoming"' EXIT
 
     log "unpacking ${CFG_ARTIFACT} (${CFG_APP})"
+    log "config: ${CFG_APP} kind=${CFG_KIND}, limits=${CFG_LIMITS:-none}"
     tar -xzf "${CFG_ARTIFACT}" -C "${stage}" || die "cannot unpack ${CFG_ARTIFACT}"
     [ -n "$(find "${stage}" -mindepth 1 -print -quit 2>/dev/null)" ] || die "artifact unpacked to an empty tree"
     if [ -n "$(find "${stage}" -type l -print -quit 2>/dev/null)" ]; then
