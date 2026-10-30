@@ -481,4 +481,30 @@ case "$(stat -c '%A' "${ROOT}/srv/homepage")" in
     *) ok ;;
 esac
 
+# --- 22. every contract's staging base is a declared root-only directory --
+# A contract installs green while vps-deploy dies "staging_dir ... is missing"
+# before it unpacks; the dir row is what creates the base, and the helper
+# refuses one that is not root-owned and private. homepage shares the vps base;
+# gunbatte's contract renders its staging path from the example env.
+for app in homepage gunbatte rumaq kajianq; do
+    staging="$(awk -F= '$1 == "staging_dir" {print $2; exit}' "${REPO_UNDER_TEST}/${app}/deploy.conf")"
+    if [ -z "${staging}" ]; then
+        bad "${app}/deploy.conf has no staging_dir"
+        continue
+    fi
+    case "${staging}" in
+        __*__)
+            var="${staging#__}"
+            var="${var%__}"
+            staging="$(awk -F= -v k="${var}" '$1 == k {print $2; exit}' \
+                "${REPO_UNDER_TEST}/${app}/env/proxy.env.example")"
+            ;;
+    esac
+    owner="${app}"
+    [ "${staging}" = "/srv/vps-staging" ] && owner="vps"
+    assert_contains "$(cat "${REPO_UNDER_TEST}/${owner}/manifest")" \
+        "dir|${staging}|root|root|700" \
+        "${app}'s staging base ${staging} is a root:root 700 dir row in ${owner}/manifest"
+done
+
 finish

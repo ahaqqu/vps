@@ -14,8 +14,7 @@ the grammar.
 `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (disk is scarce),
 Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
 `ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`
-and `kajianq-deploy` (its shared contract is installed; legacy commands remain as
-a bridge). Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
+and `kajianq-deploy` (its shared contract is installed; the legacy restart remains a bridge). Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
 
 ## Applications
 
@@ -68,6 +67,7 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `/srv/vps-incoming` | upload dir | `/srv/vps-incoming/<app>.tar.gz` | vps | `vps/manifest` | `vps-upload` group may write; the helper accepts only the contract's `upload_user` owner |
 | `/srv/vps-staging` | staging base | fresh `mktemp -d` tree per deploy | vps | `vps/manifest` | Root-only 0700; same filesystem as the `/srv` targets |
 | `/srv/gunbatte.vps-staging` | staging base | fresh root-owned tree beside `/home/kajianq-deploy/gunbatte` | gunbatte | `gunbatte/manifest` | Root-only 0700; outside every deploy identity's home |
+| `/srv/kajianq.vps-staging` | staging base | fresh root-owned tree beside `/srv/kajianq` | kajianq | `kajianq/manifest` | Root-only 0700; same filesystem as the target; declared by the manifest |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
 | `/etc/rumaq` | config dir | `scraper.env` | rumaq | `rumaq/manifest` | Root-only 0750; the single env file is 0600 |
@@ -83,7 +83,7 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; only the owner writes it |
-| `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` + four verbs for `kajianq-api.service`, with four legacy bridge commands | kajianq | `kajianq/sudoers/kajianq-deploy` | Bridge: the contract is installed, the deploy still ships with rsync |
+| `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` + four verbs for `kajianq-api.service`, with four legacy commands (only the restart goes at the switch) | kajianq | `kajianq/sudoers/kajianq-deploy` | Bridge: the contract is installed, the deploy still ships with rsync |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
 | `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` deploy/rollback + four bounded service verbs + diagnostics | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync; the live timer is refused |

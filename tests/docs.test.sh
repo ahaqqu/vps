@@ -127,7 +127,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "66" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "67" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -262,7 +262,7 @@ done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
 assert_eq "${sudoers_destinations}" "4" "four sudoers fragments are installed"
 
 # KajianQ's bridge: the shared contract is installed and the helper is granted,
-# while the four legacy commands stay until the KajianQ deploy switches.
+# while the legacy restart stays until the KajianQ deploy switches.
 assert_file_exists "${ROOT}/kajianq/deploy.conf"
 KJ_CONF="${ROOT}/kajianq/deploy.conf"
 assert_contains "$(cat "${KJ_CONF}")" "target_dir=/srv/kajianq" \
@@ -271,7 +271,7 @@ assert_contains "$(cat "${KJ_CONF}")" "units=kajianq-api.service" \
     "KajianQ's contract names its API unit"
 assert_contains "$(cat "${KJ_CONF}")" "health_url=https://kajianq.ahaqqu.com/v1/health" \
     "KajianQ's contract names its health URL"
-assert_contains "$(cat "${KJ_CONF}")" "health_retries=3" \
+assert_contains "$(cat "${KJ_CONF}")" "health_retries=30" \
     "KajianQ's contract sets its retry count"
 assert_contains "$(cat "${KJ_CONF}")" "staging_dir=/srv/kajianq.vps-staging" \
     "KajianQ's contract names its staging tree"
@@ -293,8 +293,8 @@ for verb in start stop restart status; do
     assert_contains "$(cat "${ACCESS}")" "vps-deploy kajianq ${verb}" \
         "ACCESS carries KajianQ ${verb}"
 done
-assert_contains "$(cat "${ACCESS}")" "legacy commands stay until KajianQ's deploy switch" \
-    "ACCESS states the legacy commands are a bridge"
+assert_contains "$(cat "${ACCESS}")" "the \`systemctl restart\` line goes at KajianQ's deploy switch" \
+    "ACCESS states the legacy restart is the part that goes"
 assert_not_contains "$(cat "${ACCESS}")" "no \`vps-deploy\`" \
     "ACCESS no longer says KajianQ has no vps-deploy"
 assert_contains "$(cat "${KJ_GRANT}")" "/usr/local/sbin/vps-deploy kajianq," \

@@ -18,8 +18,8 @@ deploy contract and grant, the backup marker and env templates. Code and deploy:
 
 ## Deploy
 
-The shared contract is installed at `/etc/vps/deploy/kajianq.conf`; the
-[deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
+The shared contract is installed at `/etc/vps/deploy/kajianq.conf` for target
+`/srv/kajianq` and staging base `/srv/kajianq.vps-staging`; the [deploy workflow](https://github.com/ahaqqu/KajianQ/blob/main/.github/workflows/deploy-vps.yml)
 still ships with rsync as `kajianq-deploy` until KajianQ's switch, when
 `vps-deploy kajianq` takes over. Keep every installed file byte-identical to
 KajianQ's `provision/vps/` copy, comments included: a comment edit changes the

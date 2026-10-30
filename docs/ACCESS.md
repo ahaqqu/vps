@@ -18,7 +18,7 @@ configuration stay PR-only through this repository and the root applier.
 | `homepage-deploy` | deploy identity | `bin/bootstrap` (`vps/identities`) + homepage's key | key only, no password | `/etc/sudoers.d/homepage-deploy`: `vps-deploy homepage` + four verbs + diagnostics |
 | `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | key only, no password | `/etc/sudoers.d/gunbatte-deploy`: `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `/etc/sudoers.d/rumaq-deploy`: `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
-| `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | box bootstrap; KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` + four verbs for `kajianq-api.service` + four legacy bridge commands |
+| `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | box bootstrap; KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` + four verbs for `kajianq-api.service` + four legacy commands (only the restart line goes at the switch) |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
 (2775). Membership is upload-only: the helper refuses an artifact whose owner is
@@ -57,7 +57,7 @@ service verbs, and the two read-only doctor diagnostics (`nginx -t` and
 | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/homepage-deploy` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four verbs (all refuse: no units) + diagnostics |
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
-| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` + four verbs for `kajianq-api.service` + `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the four legacy commands stay until KajianQ's deploy switch) |
+| [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` + four verbs for `kajianq-api.service` + `systemctl restart kajianq-api.service`, `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the `systemctl restart` line goes at KajianQ's deploy switch; the cron start and the two diagnostics stay) |
 
 Exact commands:
 
@@ -83,7 +83,7 @@ sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
 sudo -n /usr/local/sbin/vps-deploy rumaq status
-# kajianq — bridge: deploy/rollback + four verbs for kajianq-api.service
+# kajianq — bridge: deploy/rollback + four verbs; the legacy restart goes at the switch
 sudo -n /usr/local/sbin/vps-deploy kajianq
 sudo -n /usr/local/sbin/vps-deploy kajianq --rollback
 sudo -n /usr/local/sbin/vps-deploy kajianq start
@@ -143,7 +143,7 @@ rights equal root, with one writer and a rule never to push to `main`.
 - Give a service account sudo, a login shell or a shared credential, or let one app read another app's env, state, database or deployed tree.
 - Write `/etc` through `vps-deploy` (its path denylist refuses it), or widen an
   identity beyond its own `vps-deploy <app>`, four bounded verbs and the two
-  diagnostics; a raw `systemctl` grant is a regression outside KajianQ's bridge.
+  diagnostics; a raw `systemctl` grant is a regression outside KajianQ's named legacy lines.
 - A deploy identity can never read `/etc/*/*.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (the helper reads the contract and no verb takes a
   path argument), nor run an arbitrary sudo command, a root shell or
