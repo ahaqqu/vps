@@ -1,23 +1,19 @@
 # ops/manifest — the shared, non-web-served operational surface.
 #
-# `/srv/vps-ops` is one directory every app's deploy reads from. The canonical
-# doctor.sh is installed by the applier; homepage no longer publishes a copy
-# (its deploy ships only the site artifact and runs vps-deploy). The rows below
-# keep the phase-2 posture — directory ahaqqu:kajianq-deploy 2775, file
-# kajianq-deploy:kajianq-deploy 0755 — as a transitional state: no writer but
-# the applier needs the group-writable directory now, and the phase-3 change
-# flips both to root:root 755. docs/DEPLOY.md § `/srv/vps-ops` carries that
-# cutover; it is a separate pull request because it changes the installed
-# posture of the shared gate, not because a publish is still waiting.
+# `/srv/vps-ops` is one directory every app's deploy reads from. The applier
+# installs the canonical doctor.sh and no app publishes a copy, so the sweep
+# cannot drift between apps. Both rows are root:root 755: only the applier
+# writes them, and every deploy identity runs the world-readable file
+# unprivileged. docs/DEPLOY.md § `/srv/vps-ops` carries the rows and the stat
+# check.
 #
-# `ops/` has its own directory namespace (`/srv/vps-ops`) rather than the
-# basename exemption `host/` used to have; CODEOWNERS routes it to the host
-# owner.
+# `ops/` has its own directory namespace (`/srv/vps-ops`); CODEOWNERS routes it
+# to the host owner.
 #
 # The file is not executed as root: every deploy identity runs it to sweep the
 # shared machinery. Never put a secret in doctor.sh.
 
 project|ops
 
-dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775
-artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell
+dir|/srv/vps-ops|root|root|755
+artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell

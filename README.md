@@ -19,8 +19,8 @@ merged pull request is the deploy: after the one-time bootstrap there is no
   `rumaq-deploy` and run `vps-deploy <app>`.
 - KajianQ's host configuration is frozen here and deploys through its legacy
   `kajianq-deploy` grant, with no `vps-deploy` grant.
-- `/srv/vps-ops` is `ahaqqu:kajianq-deploy 2775`; certbot owns the certificates
-  for the homepage and gunbatte site files.
+- `/srv/vps-ops` is `root:root 755`; certbot owns the certificates for the
+  homepage and gunbatte site files.
 
 ## Projects
 

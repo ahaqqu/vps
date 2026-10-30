@@ -135,12 +135,11 @@ fragment.
 
 ## `/srv/vps-ops`
 
-`ops/manifest` holds `dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775` and
-`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell`.
-Make both root-owned by changing them to `dir|/srv/vps-ops|root|root|755` and
-`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell`, apply,
-then check `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh` (`root:root
-755`). Separate PR: it changes the shared gate's posture; no publish is waiting.
+`ops/manifest` declares `dir|/srv/vps-ops|root|root|755` and
+`artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell`: the
+applier is the only writer, and every deploy identity runs the world-readable
+file unprivileged. Verify with `stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh`
+(`root:root 755`).
 
 ## Current boundaries
 

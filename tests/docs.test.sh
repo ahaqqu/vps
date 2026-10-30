@@ -127,7 +127,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "65" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "66" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -316,27 +316,27 @@ assert_not_contains "$(cat "${ROOT}/kajianq/manifest")" "canonical description" 
 assert_not_contains "$(cat "${ROOT}/kajianq/manifest")" "README.md links to it" \
     "kajianq/manifest makes no stale README claim"
 
-# --- the shared gate's posture and its cutover --------------------------
-for row in 'dir|/srv/vps-ops|ahaqqu|kajianq-deploy|2775' \
-    'artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|kajianq-deploy|kajianq-deploy|755|shell'; do
+# --- the shared gate's posture ------------------------------------------
+for row in 'dir|/srv/vps-ops|root|root|755' \
+    'artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell'; do
     assert_contains "$(cat "${ROOT}/ops/manifest")" "${row}" \
         "ops/manifest keeps the row ${row%%|*}"
 done
 assert_contains "$(cat "${ROOT}/ops/manifest")" "docs/DEPLOY.md § \`/srv/vps-ops\`" \
     "ops/manifest points at the DEPLOY section"
-assert_contains "$(cat "${DEPLOY}")" "## \`/srv/vps-ops\`" "DEPLOY carries the cutover section"
+assert_contains "$(cat "${DEPLOY}")" "## \`/srv/vps-ops\`" "DEPLOY carries the shared-gate section"
 assert_contains "$(cat "${DEPLOY}")" "stat -c '%U:%G %a' /srv/vps-ops /srv/vps-ops/doctor.sh" \
-    "DEPLOY carries the cutover's stat check"
+    "DEPLOY carries the shared gate's stat check"
 assert_contains "$(cat "${DEPLOY}")" "dir|/srv/vps-ops|root|root|755" \
-    "DEPLOY states the cutover's directory row"
+    "DEPLOY states the directory row"
 assert_contains "$(cat "${DEPLOY}")" "artifact|config|doctor.sh|/srv/vps-ops/doctor.sh|root|root|755|shell" \
-    "DEPLOY states the cutover's file row"
-assert_contains "$(cat "${RUNBOOK}")" "\`ahaqqu:kajianq-deploy 2775\` and \`doctor.sh\` is" \
-    "the runbook separates the directory and file posture"
-assert_contains "$(cat "${RUNBOOK}")" "\`kajianq-deploy:kajianq-deploy 0755\`" \
-    "the runbook names the doctor's owner and mode"
-assert_not_contains "$(cat "${RUNBOOK}")" "root-owned (posture" \
-    "the runbook no longer calls the shared gate root-owned"
+    "DEPLOY states the file row"
+assert_contains "$(cat "${ROOT}/ops/README.md")" "(../docs/DEPLOY.md#srv-vps-ops)" \
+    "ops/README links the DEPLOY section"
+assert_contains "$(cat "${RUNBOOK}")" "\`/srv/vps-ops\` and \`doctor.sh\` are" \
+    "the runbook states the shared gate's posture"
+assert_contains "$(cat "${RUNBOOK}")" "\`root:root 755\`" \
+    "the runbook names the shared gate's owner and mode"
 
 # --- the RumaQ retirements stay pinned and out of the live inventory ----
 RUMAQ_MANIFEST="${ROOT}/rumaq/manifest"

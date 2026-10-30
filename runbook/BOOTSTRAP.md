@@ -177,9 +177,8 @@ Accept only when: the timer is active, the unit's last run is `successful`, the
 applied commit equals `git -C /var/lib/vps/repo rev-parse HEAD`, and the second
 pass reports `last_pass`; `nginx -t` is green and the API health check answers;
 `/usr/local/sbin/vps-deploy`, `/usr/local/lib/vps-deploy-config.sh` and
-`/etc/vps/deploy/*.conf` are root-owned; `/srv/vps-ops` is
-`ahaqqu:kajianq-deploy 2775` and `doctor.sh` is
-`kajianq-deploy:kajianq-deploy 0755`; each
+`/etc/vps/deploy/*.conf` are root-owned; `/srv/vps-ops` and `doctor.sh` are
+`root:root 755`; each
 `/etc/sudoers.d/*-deploy` names only its own identity and app, `kajianq-deploy`
 gained no `vps-deploy` line, and exactly four grants exist;
 `/etc/rumaq/scraper.env` is root:root 0600, the three units read it,

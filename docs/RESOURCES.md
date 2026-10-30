@@ -47,7 +47,8 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
-| `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | Installed by the applier; run by every deploy gate |
+| `/srv/vps-ops` | shared directory | `/srv/vps-ops` | ops | `ops/manifest` | `root:root` 755; installed by the applier; every deploy gate reads the doctor from it |
+| `doctor.sh` | shared sweep | `/srv/vps-ops/doctor.sh` | ops | `ops/doctor.sh` | `root:root` 755; installed by the applier; run by every deploy gate |
 | Port 80 / 443 | listening socket | nginx (`www-data`) | host | `host/manifest` | Package-managed; sites are the project artifacts |
 | Port 8787 | loopback socket | `kajianq-api.service` | kajianq | `kajianq/systemd/kajianq-api.service` | Bound on `127.0.0.1` only |
 | Port 8321 | loopback socket | `gunbatte.service` | gunbatte | `gunbatte/systemd/gunbatte.service` | Bound on `127.0.0.1` only |
