@@ -141,6 +141,29 @@ systemctl is-active rumaq-scraper.timer      # expected: active
 systemctl list-timers rumaq-scraper.timer --no-pager   # record NEXT
 ```
 
+# 4. record the live bytes the apply is about to replace, and check the site
+#    links. Do this BEFORE the first apply: gunbatte.service is a `config` row,
+#    so the apply rewrites it, and a `link` row refuses to replace a regular
+#    `sites-enabled` file (gunbatte's live entry is one).
+sudo install -d -o root -g root -m 0700 /root/phase2-pre
+sudo cp -a /etc/systemd/system/gunbatte.service /root/phase2-pre/gunbatte.service
+sudo cp -a /etc/nginx/sites-available/gunbatte.conf /root/phase2-pre/gunbatte.conf
+sudo cp -a /etc/nginx/sites-available/homepage.conf /root/phase2-pre/homepage.conf
+sudo sha256sum /root/phase2-pre/*
+# Compare with the table in § 6a. A mismatch means the box drifted since this
+# runbook was written: stop, report both hashes, and do not apply yet.
+
+ls -l /etc/nginx/sites-enabled/homepage.conf /etc/nginx/sites-enabled/gunbatte.conf
+# expected: -> /etc/nginx/sites-available/<name>.conf
+sudo cmp /etc/nginx/sites-available/gunbatte.conf /etc/nginx/sites-enabled/gunbatte.conf
+# If an entry is a regular file and cmp says the files are identical, move the
+# enabled copy aside so the applier can create its link:
+#   sudo mv /etc/nginx/sites-enabled/gunbatte.conf /root/phase2-pre/gunbatte-enabled.conf
+# If they differ, reconcile first: copy the reviewed live file into
+# sites-available (the `once` row then matches live TLS), run `sudo nginx -t`,
+# and only then move the enabled copy aside and apply. Never let the applier
+# link a sites-available file that does not carry the live TLS blocks.
+
 ## 3c. Append each repository's deploy public key
 
 After `bin/bootstrap` has created the identities and their
@@ -227,37 +250,37 @@ sudo journalctl -u vps-apply.service -n 40 --no-pager
 sudo journalctl -t vps-deploy -n 20 --no-pager
 ```
 
-### 6a. Pre-cutover byte check (homepage and gunbatte)
+### 6a. What the apply changed, and the deliberate gunbatte restart
 
-The phase-2 templates are reconstructed for gunbatte and migrated for homepage.
-The first apply rewrites `gunbatte.service` (it is `config`, not `once`), so
-compare the live bytes with the rendered candidate **before** treating the
-restart as expected. The live hashes observed during preparation are:
+The phase-2 templates are reconstructed for gunbatte and migrated for homepage,
+and the first apply rewrites `gunbatte.service`. § 3b recorded the live bytes in
+`/root/phase2-pre/` and verified them against these hashes:
 
-| File | Live SHA-256 |
+| File | Live SHA-256 at preparation |
 | --- | --- |
 | `/etc/systemd/system/gunbatte.service` | `7661bf5fbd7d4e8586005ff9c680b3503cb007d766f3c2c7f4b454d94b9130c0` |
 | `/etc/nginx/sites-available/gunbatte.conf` | `41f4b7e831316d8a4de719a2dba8728ada9f3d788d0259fa9d26a1d12d1cce62` |
 | `/etc/nginx/sites-available/homepage.conf` | `9e908ff34f83d090810847bf84fb9255dbaf03b013be6a53f438a0384a12ac23` |
 
+After the apply, compare the installed bytes with that record. The diff is the
+exact change this transaction made; it is not assumed benign:
+
 ```sh
-sha256sum /etc/systemd/system/gunbatte.service \
-          /etc/nginx/sites-available/gunbatte.conf \
-          /etc/nginx/sites-available/homepage.conf
-# Render the candidate with the real env (bin/apply --dry-run prints the plan;
-# `bin/plan --root / --repo /var/lib/vps/repo` prints the rendered diff):
-sudo /var/lib/vps/repo/bin/apply --dry-run | grep -E 'modify|create'
-sudo systemctl cat gunbatte.service --no-pager > /tmp/gunbatte.live
-sudo diff -u /tmp/gunbatte.live <(rendered template) || true
+sudo diff -u /root/phase2-pre/gunbatte.service /etc/systemd/system/gunbatte.service
+sudo diff -u /root/phase2-pre/gunbatte.conf /etc/nginx/sites-available/gunbatte.conf
+sudo diff -u /root/phase2-pre/homepage.conf /etc/nginx/sites-available/homepage.conf
 ```
 
-If a hash or the rendered diff does **not** match the live file, stop and
-report the diff before the first apply. A mismatch is not assumed benign: the
-reconstruction may have dropped a live directive (the service has been running
-since before this repository owned its unit).
+Read the diff before restarting gunbatte. A changed `ExecStart`, sandbox
+directive, environment file or port is a live-behaviour change; if the diff is
+not what this PR described, stop and roll the transaction back:
 
-Once the diff is understood and accepted, prove the new unit deliberately
-rather than discovering it on the next timer tick:
+```sh
+sudo /usr/local/sbin/vps-apply --rollback
+```
+
+If the diff is understood and accepted, prove the new unit deliberately rather
+than discovering it on the next deploy:
 
 ```sh
 sudo systemctl daemon-reload
@@ -267,29 +290,15 @@ journalctl -u gunbatte.service -n 40 --no-pager
 curl -fsS http://127.0.0.1:8321/ladder >/dev/null && echo gunbatte-healthy
 ```
 
-The same check applies to both site links. The site file is `once`, so the
-applier will not rewrite it; but the `sites-enabled` entry must be the symlink
-the manifest declares. gunbatte's live entry is a root-owned **regular file**
-(size 6104), because certbot rewrote it in place. A `link` row refuses to
-replace a regular file and the first apply would abort. Check both:
+If gunbatte does not come back, restore the recorded unit and restart it, then
+report:
 
 ```sh
-ls -l /etc/nginx/sites-enabled/homepage.conf /etc/nginx/sites-enabled/gunbatte.conf
-# expected: -> /etc/nginx/sites-available/<name>.conf
-sudo cmp /etc/nginx/sites-available/gunbatte.conf /etc/nginx/sites-enabled/gunbatte.conf
+sudo install -o root -g root -m 0644 /root/phase2-pre/gunbatte.service \
+  /etc/systemd/system/gunbatte.service
+sudo systemctl daemon-reload
+sudo systemctl restart gunbatte.service
 ```
-
-If an entry is a regular file and `cmp` says the two files are identical, remove
-the enabled copy and let the applier create the link:
-
-```sh
-sudo mv /etc/nginx/sites-enabled/gunbatte.conf /root/gunbatte.conf.phase2-backup
-```
-
-If they differ, reconcile first: copy the reviewed live file into
-`sites-available` (the `once` row then matches live TLS), run `sudo nginx -t`,
-and only then remove the enabled copy and apply. Never let the applier create a
-link to an `sites-available` file that does not carry the live TLS blocks.
 
 Accept the bootstrap only when:
 

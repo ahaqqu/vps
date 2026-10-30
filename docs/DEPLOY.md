@@ -230,7 +230,7 @@ other app touches Postgres: gunbatte uses SQLite, rumaq has no database.
    replace a regular file, and the first apply would abort. Verify
    `sites-available/<app>.conf` carries the live TLS content, then remove the
    regular `sites-enabled` copy and let the applier create the link. The exact
-   check and the live hashes are in `runbook/BOOTSTRAP.md` § 6a.
+   check and the live hashes are in `runbook/BOOTSTRAP.md` § 3b.
 6. Run the applier's first apply; then run the doctor and the rollback drill
    from `runbook/BOOTSTRAP.md`.
 6. Only then point each project's deploy at `vps-deploy` (the project repos are
