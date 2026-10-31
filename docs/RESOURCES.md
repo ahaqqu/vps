@@ -101,15 +101,15 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 
 ## Shared Bun, Chromium, Postgres
 
-Bun is pinned at `/usr/bin/bun` 1.4.0: deploys build with the version they run, and the
-applier never upgrades it. Chromium: `playwright-core` ships its revision, and the
-RumaQ deploy installs it into `/srv/rumaq-scraper/browsers` (deploy-owned,
-`PLAYWRIGHT_BROWSERS_PATH`), which `vps-deploy` preserves; Playwright's shared
-libraries and pdftoppm (`poppler-utils`, RumaQ's Indomaret render at 150 DPI) are
-one-time root apt actions — a missing binary fails the store red with a typed
-error, never a silent zero. Postgres is 17 + pgvector on `localhost:5432`, db/role
-`kajianq`, loopback only; the applier installs `kajianq/postgres/99-kajianq.conf`,
-restarting Postgres when it changes. Gunbatte is SQLite; RumaQ has no database.
+Bun is pinned at `/usr/bin/bun` 1.4.0: deploys build with the version they run
+(`/usr/bin/bun --version`), and the applier never upgrades it. Chromium:
+`playwright-core` ships its revision, and the RumaQ deploy installs it into `/srv/rumaq-scraper/browsers`
+(deploy-owned, `PLAYWRIGHT_BROWSERS_PATH`), which `vps-deploy` preserves; Playwright's shared
+libraries and pdftoppm (`poppler-utils`, RumaQ's Indomaret render at 150 DPI) are one-time root
+apt actions — a missing binary fails the store red with a typed error, never a silent zero.
+Postgres is 17 + pgvector on `localhost:5432`, db/role `kajianq`, loopback only; the applier
+installs `kajianq/postgres/99-kajianq.conf`, restarting Postgres when it changes. Gunbatte
+is SQLite; RumaQ has no database.
 
 ## Root-only env files
 
