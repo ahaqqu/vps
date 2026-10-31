@@ -10,8 +10,8 @@ contract [docs/DEPLOY.md](../docs/DEPLOY.md).
 ## 0. Prerequisites
 
 - Debian with nginx, systemd and Postgres already serving KajianQ; `git`,
-  `logrotate`, `nginx`, `systemd-analyze`, `visudo`, `rsync`, `curl` installed
-  (`shellcheck` optional on the box; CI lints).
+  `logrotate`, `nginx`, `poppler-utils`, `systemd-analyze`, `visudo`, `rsync`,
+  `curl` installed (`shellcheck` optional on the box; CI lints).
 - Branch protection decided before anyone else gets write access:
 
         gh api repos/ahaqqu/vps/branches/main/protection >/dev/null && echo protected
