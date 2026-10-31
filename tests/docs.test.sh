@@ -511,5 +511,11 @@ assert_contains "$(cat "${RESOURCES}")" "/var/lib/kajianq/backup-provenance" \
     "RESOURCES names the real backup marker"
 assert_not_contains "$(cat "${RESOURCES}")" "backup-pending" \
     "RESOURCES has no stale backup marker"
+assert_contains "$(cat "${RESOURCES}")" "pdftoppm" \
+    "RESOURCES records the indomaret pdftoppm dependency"
+assert_contains "$(cat "${ROOT}/rumaq/README.md")" "pdftoppm" \
+    "rumaq's README carries its pdftoppm runtime dependency"
+assert_contains "$(cat "${ROOT}/runbook/BOOTSTRAP.md")" "poppler-utils" \
+    "the runbook lists poppler-utils among the prerequisites"
 
 finish

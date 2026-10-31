@@ -25,9 +25,7 @@ and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
 | [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 23:00 UTC · self-check gate · posts to the RumaQ Worker | rumaq | `rumaq/manifest` |
 
-Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME;
-[rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain whose
-nightly prices come from this box's `rumaq-scraper.timer`.
+Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
 ## Resources
 
@@ -103,14 +101,15 @@ nightly prices come from this box's `rumaq-scraper.timer`.
 
 ## Shared Bun, Chromium, Postgres
 
-Bun is pinned at `/usr/bin/bun` 1.4.0: an app deploy must build with the version
-it runs (`/usr/bin/bun --version`), and the applier never upgrades it. Chromium:
-`playwright-core` ships its revision, and the RumaQ deploy installs it into
-`/srv/rumaq-scraper/browsers` (deploy-owned, `PLAYWRIGHT_BROWSERS_PATH`), which
-`vps-deploy` preserves; Playwright's shared libraries are a one-time root action.
-Postgres is 17 + pgvector on `localhost:5432`, database and role `kajianq`,
-loopback only; the applier installs `kajianq/postgres/99-kajianq.conf` and
-restarts Postgres when it changes. Gunbatte is SQLite; RumaQ has no database.
+Bun is pinned at `/usr/bin/bun` 1.4.0: deploys build with the version they run
+(`/usr/bin/bun --version`), and the applier never upgrades it. Chromium:
+`playwright-core` ships its revision, and the RumaQ deploy installs it into `/srv/rumaq-scraper/browsers`
+(deploy-owned, `PLAYWRIGHT_BROWSERS_PATH`), which `vps-deploy` preserves; Playwright's shared
+libraries and pdftoppm (`poppler-utils`, RumaQ's Indomaret render at 150 DPI) are one-time root
+apt actions — a missing binary fails the store red with a typed error, never a silent zero.
+Postgres is 17 + pgvector on `localhost:5432`, db/role `kajianq`, loopback only; the applier
+installs `kajianq/postgres/99-kajianq.conf`, restarting Postgres when it changes. Gunbatte
+is SQLite; RumaQ has no database.
 
 ## Root-only env files
 
@@ -125,9 +124,9 @@ restarts Postgres when it changes. Gunbatte is SQLite; RumaQ has no database.
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 
-The applier never installs or rewrites an env file: it checks ownership/mode and
-reads values to render. `env/*.example` files are placeholders with `CHANGE_ME`;
-the owner creates the real files at bootstrap ([BOOTSTRAP](../runbook/BOOTSTRAP.md)).
+The applier never installs or rewrites an env file: it checks ownership, mode and
+placeholders; `env/*.example` files ship `CHANGE_ME`, the owner fills the real
+files at bootstrap ([BOOTSTRAP](../runbook/BOOTSTRAP.md)).
 
 ## DNS
 

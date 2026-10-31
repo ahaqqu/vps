@@ -3,7 +3,10 @@
 A nightly price scrape and a long-lived Scrape Now agent, no inbound listener.
 Code: [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ); this directory owns
 [`manifest`](manifest) ([grammar](../docs/APPLIER.md)), units, timer, deploy
-contract, grant and `env/scraper.env.example`.
+contract, grant and `env/scraper.env.example`. The Indomaret render shells out
+to `pdftoppm` (`poppler-utils`, a one-time root apt action like Playwright's
+shared libraries — [RESOURCES § Shared](../docs/RESOURCES.md#shared-bun-chromium-postgres));
+a missing binary fails the store red, never a silent zero.
 
 | Path | Installed as |
 | --- | --- |
@@ -19,16 +22,14 @@ builds the Bun bundle and uploads `/srv/vps-incoming/rumaq.tar.gz` as
 
     ssh rumaq-deploy@62.83.35.220 'sudo -n /usr/local/sbin/vps-deploy rumaq'
 
-It swaps `/srv/rumaq-scraper`, keeps `browsers/`, restarts the agent and proves
-the deploy by starting the self-check. The four bounded verbs act on the agent;
-`rumaq-scraper.timer` is live production and every verb refuses it
-([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
+It swaps `/srv/rumaq-scraper` (keeping `browsers/`), restarts the agent and proves
+the deploy via the self-check. The four bounded verbs act on the agent; the
+live-production `rumaq-scraper.timer` refuses them all ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
 
 ## Env, state and retirements
 
-`/etc/rumaq/scraper.env` holds the Gemini key, ingest URL/secret and
-`RUMAQ_PUBLISH` (live `true`); the three units read it. `/var/lib/rumaq-scraper` is state;
-`/srv/rumaq-scraper` is code and only `browsers/` is deploy-owned; three
-hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
+`/etc/rumaq/scraper.env` (Gemini key, ingest URL/secret, `RUMAQ_PUBLISH` live `true`) is read by the
+three units; `/var/lib/rumaq-scraper` is state, `/srv/rumaq-scraper` is code with deploy-owned
+`browsers/`; three hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
 
 Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [RESOURCES](../docs/RESOURCES.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).
