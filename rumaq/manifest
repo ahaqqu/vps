@@ -63,11 +63,14 @@ artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|
 # --- directories -------------------------------------------------------------
 # The service user owns the code tree and the state dir; the deploy identity
 # owns only the browser revision. /etc/rumaq is root-only because the units
-# source the env file there before dropping privileges.
+# source the env file there before dropping privileges. The state dir is
+# world-readable (755) on purpose: the operator reads scrape state
+# (rejected-items.log, status.json, the outbox) without root — no secrets live
+# there; the env stays in the root-only /etc/rumaq.
 dir|/srv/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
 dir|/srv/rumaq-scraper/browsers|rumaq-deploy|rumaq-deploy|755
 dir|/srv/rumaq-scraper.vps-staging|root|root|700
-dir|/var/lib/rumaq-scraper|rumaq-scraper|rumaq-scraper|750
+dir|/var/lib/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
 dir|/etc/rumaq|root|root|750
 
 # The agent is an idle poller until a command is queued; vps-deploy restarts
