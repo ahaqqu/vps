@@ -251,6 +251,11 @@ validate_nginx() {
     mkdir -p "${prefix}/logs"
     cat >"${prefix}/nginx.conf" <<EOF
 worker_processes 1;
+# The box's worker user (its /etc/nginx/nginx.conf names www-data). nginx -t
+# re-owns every temp path a site declares to this user, so a validator that let
+# it fall back to the compile-time default would leave a site's client_body or
+# proxy path owned by nobody. Ignored, with a warning, when not root.
+user www-data;
 pid nginx.pid;
 error_log stderr;
 events {}

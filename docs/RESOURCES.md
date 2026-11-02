@@ -61,6 +61,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/rumaq-scraper` | deployed tree | Bun bundles + `node_modules` | rumaq | `rumaq/deploy.conf` | Owned by `rumaq-scraper` 0755; the deploy identity can write only `browsers/` |
 | `/srv/rumaq-scraper/browsers` | chromium revision | Playwright browser cache | rumaq | `rumaq/deploy.conf` | Revision-locked to the shipped `playwright-core`; preserved |
 | `/var/lib/rumaq-scraper` | state dir | novelty hashes, cache, outbox, `status.json` | rumaq | `rumaq/manifest` | `rumaq-scraper:rumaq-scraper` 0750 |
+| `/var/lib/kajianq/{nginx-client-body,nginx-proxy}` | nginx spill dirs | request/response bodies over nginx's in-memory buffer | kajianq | `kajianq/manifest` | `www-data:www-data` 0700; app scoped instead of the shared `/var/lib/nginx` |
 | `/var/lib/vps` | applier state | applied set, transactions, protection decision | vps | `bin/apply` | Root-only; never a project target |
 | `/srv/vps-incoming` | upload dir | `/srv/vps-incoming/<app>.tar.gz` | vps | `vps/manifest` | `vps-upload` group may write; the helper accepts only the contract's `upload_user` owner |
 | `/srv/vps-staging` | staging base | fresh `mktemp -d` tree per deploy | vps | `vps/manifest` | Root-only 0700; same filesystem as the `/srv` targets |
