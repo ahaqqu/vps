@@ -115,9 +115,12 @@ artifact|link|/etc/nginx/sites-available/kajianq.conf|/etc/nginx/sites-enabled/k
 # rather than the packaged /var/lib/nginx tree because the worker user must be
 # able to create the spill files: an unwritable path turns a body larger than
 # the in-memory buffer into a proxy-generated 500 that never reaches the API.
-# The parent is root-owned and bootstrap-created so the leaf directories can
-# exist before the first apply validates the rendered site (validation runs
-# before directory rows are installed).
+# The parent is root-owned and not writable by the worker: that is what stops a
+# worker from swapping a leaf for a symlink that `nginx -t`'s root chown would
+# follow. Validation runs before directory rows install, and `nginx -t` creates a
+# declared temp path's leaf but not its parent, so the parent must already be on
+# the box: bin/bootstrap creates it (root:root 0755) on a fresh box, and the
+# applier refuses a pass that needs it with the missing path named.
 dir|/var/lib/kajianq|root|root|755
 dir|/var/lib/kajianq/nginx-client-body|www-data|www-data|700
 dir|/var/lib/kajianq/nginx-proxy|www-data|www-data|700

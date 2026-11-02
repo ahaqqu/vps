@@ -61,12 +61,17 @@ assert_no_file "${ROOT}/var/lib/vps/protection"
 # --- 3. protection enforced: no flag needed --------------------------------
 case_dir enforced
 rm -f "${ROOT}/var/lib/vps/protection"
+# A fresh box has no KajianQ state root: the first apply validates a site that
+# points a temp path into it before any `dir` row installs, so bootstrap has to
+# create the parent. The bootstrap below only succeeds if it does.
+rm -rf "${ROOT}/var/lib/kajianq"
 export STUB_GH_PROTECTION=enforced
 run_bootstrap
 assert_status 0 "bootstrap with enforced protection"
 assert_contains "$(cat "${ROOT}/var/lib/vps/protection")" "state=enforced" "the enforced decision is recorded"
 assert_file_exists "${ROOT}/etc/systemd/system/vps-apply.timer"
 assert_file_exists "${SYSTEMCTL_STATE_DIR}/vps-apply.timer.enabled" "the timer is armed by the first apply"
+if [ -d "${ROOT}/var/lib/kajianq" ]; then ok; else bad "bootstrap did not create the KajianQ state root"; fi
 assert_contains "${LAST_OUTPUT}" "would ensure deploy identity homepage-deploy" \
     "bootstrap creates the per-app deploy identities before the first apply"
 assert_contains "${LAST_OUTPUT}" "would ensure deploy identity rumaq-deploy" \
