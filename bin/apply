@@ -243,21 +243,46 @@ stage_artifacts() {
     done
 }
 
+# check_nginx_temp_path_parents <staged> <label>
+#
+# `nginx -t` creates every declared temp path but not a parent, and directory
+# rows install after validation. A site that names an absolute temp path
+# therefore needs that parent already on the box; refuse with the precondition
+# named instead of nginx's `mkdir() ... No such file or directory` emerg, which
+# reads like a config error and only appears after the whole render stage.
+check_nginx_temp_path_parents() {
+    local staged="$1" label="$2" line directive value path parent
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        directive="${line%%[[:space:]]*}"
+        value="${line#*[[:space:]]}"
+        value="${value%%;*}"
+        read -r path _ <<<"${value}"
+        path="${path#\"}"
+        path="${path%\"}"
+        # A relative temp path resolves under the validation prefix, which is
+        # not host state and needs no precondition.
+        case "${path}" in
+            /*) ;;
+            *) continue ;;
+        esac
+        parent="$(dirname "${path}")"
+        [ -d "${TARGET_ROOT}${parent}" ] && continue
+        die "$(redact_values "${label}: ${directive} ${path} needs its parent ${parent} on the box before validation: nginx -t creates the leaf but not its parent, and directory rows install after validation. bin/bootstrap creates a project's declared state root on a fresh box; on an existing box create ${parent} root:root 0755 before the next apply.")"
+    done < <(grep -E '^[[:space:]]*(client_body|proxy|fastcgi|uwsgi|scgi)_temp_path[[:space:]]' "${staged}" || true)
+}
+
 validate_nginx() {
     local staged="$1" label="$2" prefix output
     command -v nginx >/dev/null 2>&1 ||
         die "${label}: nginx is not installed, so the rendered site cannot be validated"
+    check_nginx_temp_path_parents "${staged}" "${label}"
     prefix="${STAGE_DIR}/nginx-${label//[^a-zA-Z0-9]/_}"
-    mkdir -p "${prefix}/logs"
-    cat >"${prefix}/nginx.conf" <<EOF
-worker_processes 1;
-pid nginx.pid;
-error_log stderr;
-events {}
-http {
-    include ${staged};
-}
-EOF
+    mkdir -p "${prefix}"
+    # The wrapper is bin/lib/nginx.sh's, the same function tests/nginx-container.sh
+    # validates with, so the worker user and validation's own temp paths cannot
+    # drift from what the gate exercises.
+    nginx_validator_conf "${prefix}" "${staged}" >"${prefix}/nginx.conf"
     if ! output="$(nginx -t -c "${prefix}/nginx.conf" -p "${prefix}" -e stderr 2>&1)"; then
         die "$(redact_values "${label}: nginx -t rejected the rendered config: ${output}")"
     fi

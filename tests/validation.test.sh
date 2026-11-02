@@ -216,4 +216,27 @@ assert_ne "${LAST_STATUS}" "0" "a traversing deploy_exec is refused"
 assert_contains "${LAST_OUTPUT}" "deploy_exec must be an absolute path" "the refusal names the absolute-path rule"
 assert_nothing_installed "deploy_exec traversal refusal"
 
+# --- A2: a declared temp path needs its parent before validation ------------
+# The parent row cannot create it in time (`nginx -t` runs before install_dirs),
+# and nginx creates a declared temp path's leaf but not its parent. The applier
+# refuses with the precondition named — and writes nothing — instead of letting
+# nginx fail its mkdir() mid-validation. bin/bootstrap creates the parent on a
+# fresh box (make_root mirrors that), so this case starts without it.
+case_dir missing-temp-parent
+rm -rf "${ROOT}/var/lib/kajianq"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a missing temp-path parent refuses the apply"
+assert_contains "${LAST_OUTPUT}" \
+    "client_body_temp_path /var/lib/kajianq/nginx-client-body needs its parent /var/lib/kajianq on the box before validation" \
+    "the refusal names the declared path and its missing parent"
+assert_no_file "${ROOT}/var/lib/kajianq"
+assert_nothing_installed "missing temp-path parent"
+
+# The same pass succeeds once the parent exists, so the refusal is about the
+# precondition, not about the site.
+case_dir present-temp-parent
+run_apply
+assert_status 0 "the apply installs once the parent exists"
+if [ -d "${ROOT}/var/lib/kajianq/nginx-client-body" ]; then ok; else bad "the leaf directory was not installed"; fi
+
 finish

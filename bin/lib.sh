@@ -41,3 +41,5 @@ _LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${_LIB_DIR}/lib/checkout.sh"
 # shellcheck source=bin/lib/logrotate.sh
 . "${_LIB_DIR}/lib/logrotate.sh"
+# shellcheck source=bin/lib/nginx.sh
+. "${_LIB_DIR}/lib/nginx.sh"

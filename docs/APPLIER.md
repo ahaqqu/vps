@@ -1,10 +1,9 @@
 # APPLIER — how a merged change reaches the box
 
 The root applier is the only writer of the host files this repository declares.
-It runs from the root-owned checkout at `/var/lib/vps/repo` on `main`,
-renders and validates every candidate, and installs the difference as
-one journaled transaction. It never runs an app deploy; [`vps-deploy`](DEPLOY.md)
-never writes `/etc`.
+It runs from `/var/lib/vps/repo` on `main`, renders and validates every
+candidate, and installs the difference as one journaled transaction. It never
+runs an app deploy; [`vps-deploy`](DEPLOY.md) never writes `/etc`.
 
 ## Entry points
 
@@ -69,18 +68,21 @@ deploy, `/usr/local/sbin` → shell. `none` is valid only on a `link` row.
 
 A file destination's basename must carry the project name; only `host/` and
 `ops/` may install a shared basename. A `dir` row must fall inside the project's
-explicit directory namespace (listed in `bin/lib/manifest.sh`), so no row can chmod
-`/etc` or another app's tree. Mode is the form `stat -c %a` prints (`644`, not
-`0644`).
+directory namespace (`bin/lib/manifest.sh`), so no row can chmod `/etc` or
+another app's tree; mode is the form `stat -c %a` prints (`644`, not `0644`).
 
 ## Validation, transaction, rollback
 
 Every candidate is rendered and validated before install; one failure refuses the
 transaction, including the artifacts that passed.
 
-- `nginx -t` on the rendered site; `systemd-analyze verify` on the units with
-  parse warnings promoted to failures (an `Exec*` typo naming a command the
-  transaction does not install fails).
+- `nginx -t` on the rendered site through the wrapper `bin/lib/nginx.sh` emits.
+  It names the worker user because `nginx -t` chowns every configured temp path
+  to the user it would run as (the compile-time default — `nobody` on Debian —
+  when unnamed), and keeps its own five temp paths under a scratch prefix, so
+  validation never touches `/var/lib/nginx`.
+- `systemd-analyze verify` on the units with parse warnings promoted to failures
+  (an `Exec*` typo naming a command the transaction does not install fails).
 - `logrotate --debug` on the stanza. A `su` directive is checked for shape and
   for both accounts existing, then rewritten to `su root root` only in the copy
   `--debug` reads (the unit has `NoNewPrivileges=yes`, so logrotate cannot
@@ -111,14 +113,13 @@ triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald res
 - **`once`/`once-render`** belong to their later writer after the first install
   (certbot for the live site files; [RESOURCES § Shared rules](RESOURCES.md#shared-rules)).
   Removing the row stops managing the file; it never deletes it.
-- **`dir`** ensures a directory and its owner/group/mode on every pass and is
-  never removed by the applied-set diff, because it may hold state.
+- **`dir`** ensures a directory's owner/group/mode every pass and is never
+  removed by the applied-set diff (it may hold state).
 - **`retire`** removes one file the applier never installed, from the project's
   retired namespace, only while its sha256 matches the pin. A mismatch refuses
   the pass before anything is written; a match is journaled with its bytes so
   `--rollback` restores it; a missing file is a no-op, so the row stays as a
-  standing guard. Every sudoers change re-runs `visudo -cf` on the installed
-  tree. A project's retirement pins live in its `manifest`.
+  standing guard, and every sudoers change re-runs `visudo -cf` on the tree.
 
 The applied set is authoritative: a `file`/`link` destination in `applied.tsv`
 that the manifest does not declare is removed and journaled; an undeclared
@@ -130,8 +131,7 @@ Placeholders are `__VAR__`; values come only from the project's root-only env
 file (`root:root`, `0600` or tighter, no setuid bits). A missing, loose or
 unreadable env file, a missing required variable, a multi-line value or a
 leftover `CHANGE_ME` refuses the pass. The journal records paths, actions and
-pre-states, never values; validator output is passed through `redact_values`, so a
-required value prints as `[redacted]`.
+pre-states, never values; validator output passes through `redact_values`.
 
 ## CI gates
 

@@ -110,6 +110,20 @@ requires|KAJIANQ_DOMAIN KAJIANQ_TLS_CERT KAJIANQ_TLS_KEY KAJIANQ_API_UPSTREAM
 # --- reverse proxy -----------------------------------------------------------
 artifact|render|nginx/kajianq.conf|/etc/nginx/sites-available/kajianq.conf|root|root|644|nginx
 artifact|link|/etc/nginx/sites-available/kajianq.conf|/etc/nginx/sites-enabled/kajianq.conf|root|root|-|none
+# The site's request/response spill directories (client_body_temp_path and
+# proxy_temp_path in the rendered site). They live in the project namespace
+# rather than the packaged /var/lib/nginx tree because the worker user must be
+# able to create the spill files: an unwritable path turns a body larger than
+# the in-memory buffer into a proxy-generated 500 that never reaches the API.
+# The parent is root-owned and not writable by the worker: that is what stops a
+# worker from swapping a leaf for a symlink that `nginx -t`'s root chown would
+# follow. Validation runs before directory rows install, and `nginx -t` creates a
+# declared temp path's leaf but not its parent, so the parent must already be on
+# the box: bin/bootstrap creates it (root:root 0755) on a fresh box, and the
+# applier refuses a pass that needs it with the missing path named.
+dir|/var/lib/kajianq|root|root|755
+dir|/var/lib/kajianq/nginx-client-body|www-data|www-data|700
+dir|/var/lib/kajianq/nginx-proxy|www-data|www-data|700
 
 # --- log rotation and journald retention -------------------------------------
 artifact|config|logrotate/kajianq-proxy|/etc/logrotate.d/kajianq-proxy|root|root|644|logrotate

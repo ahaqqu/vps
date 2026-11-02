@@ -7,7 +7,7 @@ contract and grant, the backup marker and env templates. Code and deploy:
 
 | Path | Installed as |
 | --- | --- |
-| `manifest` | — (the whole contract; [grammar](../docs/APPLIER.md)) |
+| `manifest` | — (the whole contract; [grammar](../docs/APPLIER.md)); also declares the nginx spill dirs under `/var/lib/kajianq` |
 | `deploy.conf` | `/etc/vps/deploy/kajianq.conf` (root:root 0600) |
 | `nginx/kajianq.conf` | `/etc/nginx/sites-available/kajianq.conf`, cert-only pattern |
 | `systemd/*` | `/etc/systemd/system/` — API, cron (03:17) and backup (03:15) units |

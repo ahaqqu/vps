@@ -52,6 +52,19 @@ assert_eq "$(stat -c '%a' "${ROOT}/etc/systemd/system/kajianq-api.service")" "64
 assert_eq "$(stat -c '%a' "${ROOT}/usr/local/sbin/kajianq-backup-pending")" "755" "marker mode"
 assert_eq "$(stat -c '%a' "${ROOT}/etc/sudoers.d/kajianq-deploy")" "440" "sudoers mode"
 
+# --- the nginx spill directories' posture ------------------------------------
+# The fixture cannot chown, so the manifest rows carry the owner half and the
+# applied modes carry the rest. The parent must stay root-owned and not
+# worker-writable: a worker-writable parent lets the worker replace a leaf with
+# a symlink that `nginx -t`'s root chown would then follow.
+spill_rows="$(grep '^dir|/var/lib/kajianq' "${REPO}/kajianq/manifest")"
+assert_contains "${spill_rows}" "dir|/var/lib/kajianq|root|root|755" "the spill parent is root-owned 0755"
+assert_contains "${spill_rows}" "dir|/var/lib/kajianq/nginx-client-body|www-data|www-data|700" "the client-body leaf is worker-owned 0700"
+assert_contains "${spill_rows}" "dir|/var/lib/kajianq/nginx-proxy|www-data|www-data|700" "the proxy leaf is worker-owned 0700"
+assert_eq "$(stat -c '%a' "${ROOT}/var/lib/kajianq")" "755" "spill parent mode"
+assert_eq "$(stat -c '%a' "${ROOT}/var/lib/kajianq/nginx-client-body")" "700" "client-body mode"
+assert_eq "$(stat -c '%a' "${ROOT}/var/lib/kajianq/nginx-proxy")" "700" "proxy mode"
+
 # --- evidence ----------------------------------------------------------------
 assert_file_exists "${ROOT}/var/lib/vps/applied"
 assert_contains "$(cat "${ROOT}/var/lib/vps/applied")" "commit=$(git -C "${REPO}" rev-parse HEAD)" \

@@ -219,6 +219,10 @@ ensure_deploy_identities() {
 ensure_deploy_identities
 
 step install -d -m 0755 "${STATE_DIR}"
+# KajianQ's state tree. Its applier `dir` rows own the leaves inside it, but the
+# parent must exist before the first apply validates a rendered nginx site that
+# points a temp path into it (validation runs before directory rows install).
+step install -d -m 0755 "${TARGET_ROOT}/var/lib/kajianq"
 if [ "${FIXTURE}" -eq 1 ]; then
     step install -d -m 0755 "${TARGET_ROOT}/usr/local/sbin" "${TARGET_ROOT}/etc/systemd/system"
 fi

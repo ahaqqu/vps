@@ -312,6 +312,7 @@ make_root() {
         "${ROOT}/srv/gunbatte.vps-staging" \
         "${ROOT}/srv/vps-ops" \
         "${ROOT}/home/kajianq-deploy/gunbatte" \
+        "${ROOT}/var/lib/kajianq" \
         "${ROOT}/var/lib/rumaq-scraper" \
         "${ROOT}/certs"
     # The applier re-parses the installed sudoers tree after a grant change;
