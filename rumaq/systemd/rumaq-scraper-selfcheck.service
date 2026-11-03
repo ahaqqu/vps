@@ -3,7 +3,7 @@
 # deploy identity's single sudo grant): the self-check runs AS THE SERVICE
 # USER with the real env file, so a deploy that cannot prove the nightly job
 # would run (missing key, unwritable state, absent chromium revision) turns
-# the deploy red instead of surfacing at 06:00 WIB.
+# the deploy red instead of surfacing at 20:00 WIB.
 #
 # Hardening matches rumaq-scraper.service verbatim: the deploy identity can
 # trigger this unit at will, so it gets the same sandbox as the nightly job
