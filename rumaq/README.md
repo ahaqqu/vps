@@ -10,7 +10,7 @@ a missing binary fails the store red, never a silent zero.
 
 | Path | Installed as |
 | --- | --- |
-| `systemd/rumaq-scraper.service` + `.timer` | `/etc/systemd/system/rumaq-scraper.service` + `.timer` (nightly, 23:00 UTC) |
+| `systemd/rumaq-scraper.service` + `.timer` | `/etc/systemd/system/rumaq-scraper.service` + `.timer` (nightly, 13:00 UTC = 20:00 WIB) |
 | `systemd/rumaq-scraper-{agent,selfcheck}.service` | `/etc/systemd/system/rumaq-scraper-{agent,selfcheck}.service` |
 | `deploy.conf`, `sudoers/rumaq-deploy` | `/etc/vps/deploy/rumaq.conf` (0600), `/etc/sudoers.d/rumaq-deploy` |
 

@@ -23,7 +23,7 @@ and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`
 | [homepage](https://github.com/ahaqqu/homepage) | ahaqqu.com, www | `/srv/homepage` (static) | — | homepage | `homepage/manifest` |
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
-| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 23:00 UTC · self-check gate · posts to the RumaQ Worker | rumaq | `rumaq/manifest` |
+| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker | rumaq | `rumaq/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
@@ -39,7 +39,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir; `MemoryMax=1G CPUQuota=150%` |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent |
-| `rumaq-scraper.timer` | systemd timer | 23:00 UTC (06:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state |
+| `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state |
 | `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle poller; restarted by `vps-deploy`; the four service verbs control it |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check as the service user |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |

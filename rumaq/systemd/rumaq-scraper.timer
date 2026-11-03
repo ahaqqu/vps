@@ -1,11 +1,14 @@
 # rumaq/systemd/rumaq-scraper.timer — the nightly schedule.
 #
-# 23:00 UTC = 06:00 WIB: the brochures for the day are up and the ingest
-# lands before breakfast planning. The UTC suffix on OnCalendar is
+# 13:00 UTC = 20:00 WIB: the run completes (~21:10 WIB) before the owner's
+# 22:00 WIB work session, so scraper results are fresh for same-evening
+# review and fixes. App users still see data < 24 h old either way.
+# (History: 23:00 UTC / 06:00 WIB until 2026-11-04 — breakfast-planning
+# freshness; the evening slot won.) The UTC suffix on OnCalendar is
 # deliberate: without it systemd reads the time in the box's local zone
-# (Europe/Berlin), which fired at 22:00 UTC / 05:00 WIB in winter and
-# 21:00 UTC / 04:00 WIB in summer. Persistent=true runs a missed job after
-# downtime (the next run's novelty state makes that cheap).
+# (Europe/Berlin), which fires an hour off between summer and winter.
+# Persistent=true runs a missed job after downtime (the next run's novelty
+# state makes that cheap).
 #
 # The timer is live production on the box: enabled and active, spending Gemini
 # quota on every nightly run. The applier enables it after a successful install
@@ -13,10 +16,10 @@
 # disabling it is a production change, never a side effect of this repository.
 
 [Unit]
-Description=Nightly RumaQ price scrape (23:00 UTC = 06:00 WIB)
+Description=Nightly RumaQ price scrape (13:00 UTC = 20:00 WIB)
 
 [Timer]
-OnCalendar=*-*-* 23:00:00 UTC
+OnCalendar=*-*-* 13:00:00 UTC
 Persistent=true
 Unit=rumaq-scraper.service
 
