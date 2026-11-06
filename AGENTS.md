@@ -44,6 +44,10 @@ grants), [RESOURCES](docs/RESOURCES.md) (inventory, env files) and
   URL.
 - **Open a PR and let review and CI finish**; the owner (or the manager acting
   with the owner's authority) merges it.
+- **Manager orchestration.** When a work unit is orchestrated by the manager,
+  follow `/home/ahaqqu/Projects/RumaQ/.agents/skills/manager/SKILL.md`
+  ([ahaqqu/RumaQ manager skill](https://github.com/ahaqqu/RumaQ/blob/main/.agents/skills/manager/SKILL.md));
+  this file wins on repo-specific rules.
 
 ## Don't
 
