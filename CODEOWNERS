@@ -27,6 +27,10 @@
 # contract).
 /rumaq/ @ahaqqu
 
+# DokumenQ's host configuration (unit, nginx site, env template; no deploy
+# contract yet — binary shipping is a follow-up PR).
+/dokumenq/ @ahaqqu
+
 # Shared host files: only the host owner reviews these, because they are the
 # namespaces a project manifest may write into without carrying its name.
 /host/ @ahaqqu

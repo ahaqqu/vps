@@ -23,7 +23,7 @@ DEPLOY="${DOCS}/DEPLOY.md"
 RESOURCES="${DOCS}/RESOURCES.md"
 RUNBOOK="${ROOT}/runbook/BOOTSTRAP.md"
 OWNERS="${ROOT}/CODEOWNERS"
-APPS="homepage gunbatte rumaq kajianq"
+APPS="homepage gunbatte rumaq kajianq dokumenq"
 
 trim() {
     local s="$1"
@@ -60,7 +60,7 @@ assert_max_lines "${AGENTS}" 100
 assert_max_lines "${APPLIER}" 150
 assert_max_lines "${ACCESS}" 150
 assert_max_lines "${DEPLOY}" 150
-assert_max_lines "${RESOURCES}" 200
+assert_max_lines "${RESOURCES}" 204
 assert_max_lines "${RUNBOOK}" 260
 for app in ${APPS}; do assert_max_lines "${ROOT}/${app}/README.md" 35; done
 for dir in vps ops host; do assert_max_lines "${ROOT}/${dir}/README.md" 25; done
@@ -119,7 +119,7 @@ while IFS= read -r row; do
     [ -n "${resource}" ] || continue
     resource_rows=$((resource_rows + 1))
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq | host | vps | ops) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq | host | vps | ops) ok ;;
         *) bad "resource '${resource}' has no valid Owner" ;;
     esac
     config="$(trim "${config}" | tr -d '`')"
@@ -127,7 +127,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "68" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "70" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -163,11 +163,11 @@ while IFS= read -r row; do
     dns_rows=$((dns_rows + 1))
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${name}" "the doctor resolves ${name}"
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq | host) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq | host) ok ;;
         *) bad "DNS record '${name}' has no valid Owner" ;;
     esac
 done < <(section "${RESOURCES}" '## DNS' | grep '^|' | awk 'NR>2')
-assert_eq "${dns_rows}" "7" "the DNS table keeps every zone record"
+assert_eq "${dns_rows}" "8" "the DNS table keeps every zone record"
 for var in DOCTOR_DNS_DIRECT DOCTOR_DNS_RESOLVED; do
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${var}" "the doctor defines ${var}"
 done
@@ -185,7 +185,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "8" "the env table lists every root-only file"
+assert_eq "${env_rows}" "9" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"
@@ -200,7 +200,7 @@ for unit in "${ROOT}"/rumaq/systemd/*.service; do
 done
 
 # --- every project directory has a CODEOWNERS route ----------------------
-for dir in kajianq homepage gunbatte rumaq host ops bin vps docs tests runbook .github; do
+for dir in kajianq homepage gunbatte rumaq dokumenq host ops bin vps docs tests runbook .github; do
     assert_contains "$(cat "${OWNERS}")" "/${dir}/ @" "CODEOWNERS routes /${dir}/"
 done
 

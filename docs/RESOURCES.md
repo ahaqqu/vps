@@ -69,6 +69,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/kajianq.vps-staging` | staging base | fresh root-owned tree beside `/srv/kajianq` | kajianq | `kajianq/manifest` | Root-only 0700; same filesystem as the target; declared by the manifest |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
+| `/etc/dokumenq` | config dir | `dokumenq.env`, `secrets/` | dokumenq | `dokumenq/manifest` | Root-only 0750; secrets subdir 0700 (LoadCredential sources) |
 | `/etc/rumaq` | config dir | `scraper.env` | rumaq | `rumaq/manifest` | Root-only 0750; the single env file is 0600 |
 | `/etc/kajianq` | config dir | `api.env`, `proxy.env`, `backup.env`, `deploy.env`, `restic.pass` | kajianq | `kajianq/manifest` | Root-only 0700 |
 | `/etc/vps` | applier config | `deploy.key`, `known_hosts`, `deploy/` | vps | `runbook/BOOTSTRAP.md` | Root-only; deploy configs are 0600 |
@@ -82,6 +83,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; only the owner writes it |
+| `/etc/dokumenq/dokumenq.env` | env file | DokumenQ non-secret service config | dokumenq | `dokumenq/env/dokumenq.env.example` | Root-only 0600; created by the owner before the first apply |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + the post-swap cron start + two read-only diagnostics | kajianq | `kajianq/sudoers/kajianq-deploy` | No raw `systemctl` restart; the helper owns the swap and the restart |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
@@ -119,6 +121,7 @@ is SQLite; RumaQ has no database.
 | `/etc/kajianq/proxy.env` | applier render (`kajianq` site) | domain, TLS cert/key paths, API upstream |
 | `/etc/kajianq/api.env` | `kajianq-api.service`, `kajianq-cron.service` | provider keys, database URL, admin credential |
 | `/etc/kajianq/backup.env` | `kajianq-backup.service` | restic repository and password file, database URL |
+| `/etc/dokumenq/dokumenq.env` | `dokumenq.service` | listener addresses, caps, rate limits (§7.3; secrets are LoadCredential files, never here) |
 | `/etc/homepage/proxy.env` | applier render (`homepage` site, deploy config) | homepage domain |
 | `/etc/gunbatte/proxy.env` | applier render (unit, site, deploy config) | game/site hostnames, port, app and web-root paths |
 | `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter key, ingest URL and secret, `RUMAQ_PUBLISH` |
