@@ -11,7 +11,7 @@ the grammar.
 ## The box
 
 `v2202609422570524352` — `62.83.35.220`, IPv6
-`2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (disk is scarce),
+`2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (3.9 GiB usable; disk is scarce),
 Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
 `ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`
 and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
@@ -23,7 +23,7 @@ and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`
 | [homepage](https://github.com/ahaqqu/homepage) | ahaqqu.com, www | `/srv/homepage` (static) | — | homepage | `homepage/manifest` |
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
-| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker | rumaq | `rumaq/manifest` |
+| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=1536M` / `MemoryMax=2G` | rumaq | `rumaq/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
@@ -38,10 +38,10 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `kajianq-cron.service` / `.timer` | systemd oneshot + timer | 03:17 daily | kajianq | `kajianq/systemd/kajianq-cron.timer` | Enabled by the applier at bootstrap |
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir; `MemoryMax=1G CPUQuota=150%` |
-| `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent |
+| `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent; cold-cache pipeline working set ≈ 1 GiB < `MemoryHigh=1536M` < `MemoryMax=2G` < 3.9 GiB box RAM (issue #25) |
 | `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state |
-| `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle poller; restarted by `vps-deploy`; the four service verbs control it |
-| `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check as the service user |
+| `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle poller; restarted by `vps-deploy`; runs the pipeline child under the same `MemoryHigh=1536M` / `MemoryMax=2G`; the four service verbs control it |
+| `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check as the service user; same memory pair as the nightly it proves |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
