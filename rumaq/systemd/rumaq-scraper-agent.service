@@ -44,6 +44,22 @@ ExecStart=/usr/bin/bun /srv/rumaq-scraper/dist/agent.js
 # journal without hammering the Worker.
 Restart=always
 RestartSec=5
+# An agent restart must not take the run with it. vps-deploy restarts this
+# unit after every successful swap, and systemd's default
+# KillMode=control-group SIGTERMs every pid in the unit's cgroup — a detached
+# child leaves the process group, not the cgroup — so the 40-90 min run the
+# agent spawns (its own session, reporting itself; RumaQ-pipeline #76) died
+# mid-flight and the night's work was lost. KillMode=process signals only the
+# main process, so the run survives the restart, publishes, and closes its
+# own command row. The trade-off is systemd's cgroup-wide supervision of
+# descendants, which the run now has to carry itself: RUN_DEADLINE_MS (90 min)
+# plus the 30 min post-deadline headroom bound it in-process, the Worker's 2 h
+# stale sweep closes a row that never reports, and the run.lock lease lets the
+# next agent signal a wedged holder (RumaQ-pipeline #54). The agent's own stop
+# is unchanged: SIGTERM, then SIGKILL after the default TimeoutStopSec=90s if
+# it wedges, and Restart=always still restarts a crashed agent. The two
+# oneshots keep the default on purpose — their whole tree must die with them.
+KillMode=process
 
 NoNewPrivileges=yes
 PrivateTmp=yes

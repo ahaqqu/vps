@@ -52,6 +52,12 @@ ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/run.lock /usr/bin/bun /srv/ru
 # the whole cgroup dies, so the next activation is not blocked by this one.
 TimeoutStartSec=150min
 TimeoutStopSec=60s
+# KillMode stays the default control-group, unlike the agent: this oneshot
+# owns its whole tree (flock -> bun -> chromium), so a stop or the timeout
+# above must take every pid, and there is no detached child to spare. The
+# agent's unit is the opposite case — its run is designed to outlive the
+# supervisor — and that is the only unit in this project where the default is
+# wrong.
 
 NoNewPrivileges=yes
 PrivateTmp=yes
