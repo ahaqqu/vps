@@ -357,7 +357,7 @@ EOF
     chmod 600 "${ROOT}/etc/gunbatte/proxy.env"
 
     cat >"${ROOT}/etc/rumaq/scraper.env" <<EOF
-GEMINI_API_KEY=fixture
+OPEN_ROUTER_KEY=fixture
 RUMAQ_INGEST_URL=https://rumaq.fixture.example.org/api/internal/ingest/prices
 RUMAQ_INGEST_SECRET=fixture
 RUMAQ_PUBLISH=true

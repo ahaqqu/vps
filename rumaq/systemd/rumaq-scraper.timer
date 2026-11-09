@@ -10,10 +10,11 @@
 # Persistent=true runs a missed job after downtime (the next run's novelty
 # state makes that cheap).
 #
-# The timer is live production on the box: enabled and active, spending Gemini
-# quota on every nightly run. The applier enables it after a successful install
-# and the runbook verifies it stayed enabled+active across the phase-2 apply;
-# disabling it is a production change, never a side effect of this repository.
+# The timer is live production on the box: enabled and active, spending
+# OpenRouter credit on every nightly run. The applier enables it after a
+# successful install and the runbook verifies it stayed enabled+active across
+# the phase-2 apply; disabling it is a production change, never a side effect
+# of this repository.
 
 [Unit]
 Description=Nightly RumaQ price scrape (13:00 UTC = 20:00 WIB)

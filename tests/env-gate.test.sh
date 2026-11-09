@@ -5,7 +5,9 @@
 # the scraper's service variables, and an unedited copy is refused. The template
 # ships RUMAQ_INGEST_URL=CHANGE_ME deliberately; rumaq's manifest requires the
 # variable, so the applier refuses the placeholder even though no rumaq artifact
-# renders it. The live file is never installed or rewritten by the applier, so a
+# renders it. The template names OPEN_ROUTER_KEY (the single AI credential for
+# vision, verifier, embeddings and classification) and no retired GEMINI_*
+# variable. The live file is never installed or rewritten by the applier, so a
 # filled file (including RUMAQ_PUBLISH=true) survives an apply byte-for-byte.
 # bin/plan still renders the committed template, where CHANGE_ME is expected.
 
@@ -34,6 +36,10 @@ assert_contains "$(cat "${EXAMPLE}")" "RUMAQ_INGEST_URL=CHANGE_ME" \
     "the single template ships CHANGE_ME, not a working URL"
 assert_not_contains "$(cat "${EXAMPLE}")" "RUMAQ_INGEST_URL=https://" \
     "the template's active URL line is deliberately not a URL"
+assert_contains "$(cat "${EXAMPLE}")" "OPEN_ROUTER_KEY=" \
+    "the template's key placeholder is OPEN_ROUTER_KEY"
+assert_not_contains "$(cat "${EXAMPLE}")" "GEMINI_" \
+    "the template carries no retired Gemini variable"
 
 # --- 2. the applier refuses an unedited copy and installs nothing -----------
 install -m 600 "${EXAMPLE}" "${LIVE}"

@@ -121,7 +121,7 @@ is SQLite; RumaQ has no database.
 | `/etc/kajianq/backup.env` | `kajianq-backup.service` | restic repository and password file, database URL |
 | `/etc/homepage/proxy.env` | applier render (`homepage` site, deploy config) | homepage domain |
 | `/etc/gunbatte/proxy.env` | applier render (unit, site, deploy config) | game/site hostnames, port, app and web-root paths |
-| `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | Gemini key, ingest URL and secret, `RUMAQ_PUBLISH` |
+| `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter key, ingest URL and secret, `RUMAQ_PUBLISH` |
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 

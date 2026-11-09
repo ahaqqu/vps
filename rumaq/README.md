@@ -28,7 +28,7 @@ live-production `rumaq-scraper.timer` refuses them all ([DEPLOY](../docs/DEPLOY.
 
 ## Env, state and retirements
 
-`/etc/rumaq/scraper.env` (Gemini key, ingest URL/secret, `RUMAQ_PUBLISH` live `true`) is read by the
+`/etc/rumaq/scraper.env` (OpenRouter key, ingest URL/secret, `RUMAQ_PUBLISH` live `true`) is read by the
 three units; `/var/lib/rumaq-scraper` is state, `/srv/rumaq-scraper` is code with deploy-owned
 `browsers/`; three hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
 
