@@ -59,9 +59,10 @@ done
 # store fetch keeps the unit "activating", and the timer — in `running` until
 # the triggered job ends — has no next elapse, so the schedule is parked and
 # later runs are skipped (issue #23: a 12 h activation). The ceiling sits above
-# the app's RUN_DEADLINE_MS (90 min) and below the 24 h interval. The timer
-# keys are pinned too: re-arming after a timeout is the timer's own behaviour,
-# so this change must not alter the schedule.
+# the app's worst-case clean run (its RUN_DEADLINE_MS 90 min plus the 30 min
+# post-deadline headroom = 120 min) and below the 24 h interval. The timer keys
+# are pinned too: re-arming after a timeout is the timer's own behaviour, so
+# this change must not alter the schedule.
 checks=0
 # require_unit_line <file> <exact line> — the file carries this directive
 # verbatim; a comment that mentions the key does not satisfy the guard.
@@ -78,7 +79,7 @@ require_unit_line() {
 nightly="${REPO}/rumaq/systemd/rumaq-scraper.service"
 nightly_timer="${REPO}/rumaq/systemd/rumaq-scraper.timer"
 require_unit_line "${nightly}" 'Type=oneshot'
-require_unit_line "${nightly}" 'TimeoutStartSec=120min'
+require_unit_line "${nightly}" 'TimeoutStartSec=150min'
 require_unit_line "${nightly}" 'TimeoutStopSec=60s'
 require_unit_line "${nightly_timer}" 'OnCalendar=*-*-* 13:00:00 UTC'
 require_unit_line "${nightly_timer}" 'Persistent=true'

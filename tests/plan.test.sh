@@ -22,7 +22,7 @@ assert_contains "${LAST_OUTPUT}" "kajianq" "the project column is rendered"
 assert_contains "${LAST_OUTPUT}" "/etc/nginx/sites-available/kajianq.conf" "the site is in the plan"
 # The rendered bytes a reviewer approves carry the nightly unit's bound, so a
 # plan that silently drops the timeout keys is visible before the apply.
-assert_contains "${LAST_OUTPUT}" "TimeoutStartSec=120min" \
+assert_contains "${LAST_OUTPUT}" "TimeoutStartSec=150min" \
     "the nightly unit's start timeout is rendered"
 assert_contains "${LAST_OUTPUT}" "TimeoutStopSec=60s" \
     "the nightly unit's stop timeout is rendered"

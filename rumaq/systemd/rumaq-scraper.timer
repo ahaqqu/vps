@@ -12,7 +12,7 @@
 # was inactive (box down), not one skipped behind an activation that is still
 # running: while the triggered unit is active the timer is in `running`, shows
 # no next elapse and starts no second run. The service's TimeoutStartSec
-# (120min) is what ends a hung activation, after which the timer recomputes the
+# (150min) is what ends a hung activation, after which the timer recomputes the
 # next 13:00Z; a failed activation does not disable or park the timer.
 #
 # The timer is live production on the box: enabled and active, spending

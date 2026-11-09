@@ -151,7 +151,7 @@ assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
 # A oneshot has no start timeout by default; a hung activation parks the timer
 # (issue #23), so the installed unit must bound both phases.
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
-    "TimeoutStartSec=120min" "the installed nightly unit bounds its start"
+    "TimeoutStartSec=150min" "the installed nightly unit bounds its start"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "TimeoutStopSec=60s" "the installed nightly unit bounds its stop"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service")" \
