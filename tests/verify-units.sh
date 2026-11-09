@@ -113,5 +113,27 @@ for unit in "${REPO}"/rumaq/systemd/*.service; do
     fi
 done
 
+# --- the agent spares its detached run; the oneshots must not --------------
+# RumaQ-pipeline #76 spawns the scrape run detached (its own session) and it
+# reports its own finish, so it has to outlive an agent restart. systemd's
+# default KillMode=control-group SIGTERMs every pid in the unit's cgroup on a
+# restart, and a detached process leaves the process group, not the cgroup —
+# without this line every deploy kills the run in flight and loses the work,
+# which is the whole point of the pipeline change. The two oneshots are the
+# opposite case: systemd owns their whole tree (the nightly's 150 min ceiling
+# and both units' stop), so `process`/`none` there would orphan the browser
+# children and let the run outlive the only bound on it.
+agent="${REPO}/rumaq/systemd/rumaq-scraper-agent.service"
+require_unit_line "${agent}" 'KillMode=process'
+for unit in "${nightly}" "${REPO}/rumaq/systemd/rumaq-scraper-selfcheck.service"; do
+    if grep -qxE 'KillMode=(process|none)' "${unit}"; then
+        printf 'verify-units: %s: only the agent may spare descendants\n' \
+            "${unit#"${REPO}"/}" >&2
+        failed=1
+    else
+        checks=$((checks + 1))
+    fi
+done
+
 [ "${failed}" -eq 0 ] || exit 1
 printf 'verify-units: OK (%d files, %d assertions)\n' "${checked}" "${checks}"
