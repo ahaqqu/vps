@@ -3,13 +3,13 @@
 #
 # The scraper is a headless nightly oneshot plus a long-lived "Scrape Now"
 # agent. It has no inbound listener and no nginx site: the only network it
-# uses is outbound (Gemini) and the RumaQ Worker ingest endpoint.
+# uses is outbound (OpenRouter) and the RumaQ Worker ingest endpoint.
 #
-# The nightly timer is live production: enabled and active, spending Gemini
-# quota every night. The manifest enables it so a pass converges that state;
-# the runbook records the next elapse before the first apply and verifies it
-# did not move. The agent is enabled because it is an idle poller until an
-# admin queues a command, and it runs the code vps-deploy just shipped.
+# The nightly timer is live production: enabled and active, spending
+# OpenRouter credit every night. The manifest enables it so a pass converges
+# that state; the runbook records the next elapse before the first apply and
+# verifies it did not move. The agent is enabled because it is an idle poller
+# until an admin queues a command, and it runs the code vps-deploy just shipped.
 #
 # The real env file is root-only and never committed:
 #   /etc/rumaq/scraper.env   service configuration + keys + ingest URL (0600)

@@ -103,7 +103,7 @@ units land. **Stop the applier timer first**, and merge only with the bridge up.
         sudo mv /etc/rumaq-scraper/env /etc/rumaq/scraper.env
     elif ! sudo test -f /etc/rumaq/scraper.env; then
         sudo install -o root -g root -m 0600 /var/lib/vps/repo/rumaq/env/scraper.env.example /etc/rumaq/scraper.env
-        sudoedit /etc/rumaq/scraper.env   # fill GEMINI_API_KEY, ingest URL and secret
+        sudoedit /etc/rumaq/scraper.env   # fill OPEN_ROUTER_KEY, ingest URL and secret
     fi
     sudo chown root:root /etc/rumaq/scraper.env && sudo chmod 0600 /etc/rumaq/scraper.env
     sudo test ! -e /etc/rumaq-scraper/env && sudo ln -s /etc/rumaq/scraper.env /etc/rumaq-scraper/env
