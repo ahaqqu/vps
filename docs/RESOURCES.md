@@ -140,6 +140,7 @@ The zone is hand-managed in the Cloudflare dashboard — no IaC owns it. This ta
 | `kajianq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | kajianq | kajianq |
 | `gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte site | gunbatte |
 | `play.gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte game (WebSocket) | gunbatte |
+| `dokumenq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | DokumenQ file service | dokumenq |
 | `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API | rumaq |
 | `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
 

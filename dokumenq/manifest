@@ -1,0 +1,56 @@
+# dokumenq/manifest — the host artifacts the root applier installs for the
+# DokumenQ file service. One directive per line; see docs/APPLIER.md for the
+# format.
+#
+# DokumenQ is the self-hosted file/attachment service (signed HMAC URLs,
+# quotas, audit): apps authorize, subjects upload through signed URLs, nginx
+# terminates TLS and proxies to a loopback listener. Code:
+# ahaqqu/DokumenQ; the reference shapes live in its deploy/ directory.
+#
+# The real env file is root-only and never committed:
+#   /etc/dokumenq/dokumenq.env    non-secret service configuration (0600)
+#   /etc/dokumenq/secrets/*       signing key, subject-tag key, admin token
+#                                 (root 0600 each, read via LoadCredential=)
+# `env/` holds the template; the owner creates both on the box before the
+# first start (DokumenQ DESIGN.md §5.9/§7.3). The applier never installs
+# them: operator-owned bytes.
+#
+# The service is enabled but NOT started by the manifest (`enable`, not
+# `enable_now`): at merge time the binary (/usr/local/bin/dokumenq) and the
+# secrets do not exist yet, and enable_now would start a unit that cannot
+# come up. Boot is the owner's explicit step after both are in place.
+
+project|dokumenq
+# The operator-owned env file is gated on every pass: root:root 0600, and a
+# missing or loose one refuses the transaction. The applier never installs it
+# (env/ holds placeholders only).
+env|/etc/dokumenq/dokumenq.env
+env_example|env/dokumenq.env.example
+# Operator decisions and rendered paths — an unedited template (CHANGE_ME)
+# must refuse the pass, not reach the service.
+requires|DOKUMENQ_NODE_ID DOKUMENQ_BASE_URL DOKUMENQ_TLS_CERT DOKUMENQ_TLS_KEY
+
+# --- unit --------------------------------------------------------------------
+artifact|config|systemd/dokumenq.service|/etc/systemd/system/dokumenq.service|root|root|644|systemd
+
+# --- the site ----------------------------------------------------------------
+# Verbatim except the two TLS paths, which the env renders: certbot issues
+# with `certonly --webroot` (the port-80 block serves the ACME path) and
+# never edits this file in place — a renewal swaps the pem bytes at the same
+# paths, and template changes ride the applier (unlike gunbatte's
+# certbot-owned once-install site file).
+artifact|render|nginx/dokumenq.conf|/etc/nginx/sites-available/dokumenq.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/dokumenq.conf|/etc/nginx/sites-enabled/dokumenq.conf|root|root|-|none
+
+# --- directories -------------------------------------------------------------
+# /srv/dokumenq is the single self-contained state root (§7.2: data/,
+# manifest/, snapshots/, config/ under it) — the ONLY path the unit can write
+# (ProtectSystem=strict + ReadWritePaths). /etc/dokumenq is root-only: the
+# unit reads the env file there before dropping privileges, and the secrets
+# subdirectory must be root-only for LoadCredential to mean anything.
+dir|/srv/dokumenq|dokumenq|dokumenq|700
+dir|/etc/dokumenq|root|root|750
+dir|/etc/dokumenq/secrets|root|root|700
+
+# Enabled on install; boot is explicit (header note above).
+enable|dokumenq.service

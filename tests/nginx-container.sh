@@ -76,6 +76,12 @@ render_site() {
                 -e 's|__GUNBATTE_WEB_ROOT__|/w/gunbatte-site|g' \
                 "${REPO}/gunbatte/nginx/gunbatte.conf"
             ;;
+        dokumenq)
+            sed \
+                -e 's|__DOKUMENQ_TLS_CERT__|/w/fullchain.pem|g' \
+                -e 's|__DOKUMENQ_TLS_KEY__|/w/privkey.pem|g' \
+                "${REPO}/dokumenq/nginx/dokumenq.conf"
+            ;;
         *)
             fail "unknown site $1"
             ;;
@@ -94,7 +100,7 @@ host_uid="$(id -u)"
 # behavioural case starts from the installed posture.
 mkdir -p "${WORK}/body-temp" "${WORK}/proxy-temp"
 
-for site in kajianq homepage gunbatte; do
+for site in kajianq homepage gunbatte dokumenq; do
     render_site "${site}" >"${WORK}/site-${site}.conf"
     if grep -qE '__[A-Z][A-Z0-9_]*__' "${WORK}/site-${site}.conf"; then
         fail "rendered ${site} site still carries a placeholder"
