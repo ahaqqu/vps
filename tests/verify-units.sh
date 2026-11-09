@@ -78,6 +78,8 @@ require_unit_line() {
 
 nightly="${REPO}/rumaq/systemd/rumaq-scraper.service"
 nightly_timer="${REPO}/rumaq/systemd/rumaq-scraper.timer"
+agent="${REPO}/rumaq/systemd/rumaq-scraper-agent.service"
+selfcheck="${REPO}/rumaq/systemd/rumaq-scraper-selfcheck.service"
 require_unit_line "${nightly}" 'Type=oneshot'
 require_unit_line "${nightly}" 'TimeoutStartSec=150min'
 require_unit_line "${nightly}" 'TimeoutStopSec=60s'
@@ -93,25 +95,56 @@ else
     failed=1
 fi
 
-# --- every rumaq unit carries the same memory pair ------------------------
-# Issue #25: the agent's 1G cap OOM-killed a cold-cache pipeline pass
-# (anon-rss 1.037 GB on a 3.9 GiB box) and the run left no row and no status
-# file. The agent and the nightly oneshot run that pipeline; the self-check
-# proves the same sandbox with chromium, so all three carry one pair.
-# MemoryHigh=1536M is the throttle watermark above the ≈1 GiB working set;
-# MemoryMax=2G is the kill backstop, still leaving ~1.9 GiB of the box to
-# Postgres, the API and gunbatte.
-for unit in "${REPO}"/rumaq/systemd/*.service; do
-    require_unit_line "${unit}" 'MemoryHigh=1536M'
-    require_unit_line "${unit}" 'MemoryMax=2G'
-    if grep -qx 'MemoryMax=1G' "${unit}"; then
+# --- the pipeline units carry the tightened memory pair ---------------------
+# Owner decision: the nightly's last three peaks were 546.8, 602.8 and
+# 575.9 MB, so MemoryHigh=900M throttles at ≈1.7× the observed peak and
+# MemoryMax=1.2G is the kill backstop. The 2G ceiling existed only for the
+# one-off cold embedding-cache migration (issue #25); that cache is a compact
+# v2 binary now, and a 3.9 GiB box with no swap cannot afford 3.5× headroom.
+# Exactly one assignment per key is required because systemd resolves a repeat
+# last-wins: an appended larger ceiling would win while the pinned line still
+# reads correct.
+require_directive() {
+    local file="$1" key="$2" value="$3"
+    local count found
+    count="$(grep -cE "^[[:space:]]*${key}[[:space:]]*=" "${file}" 2>/dev/null || true)"
+    count="${count:-0}"
+    found="$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "${file}" 2>/dev/null |
+        sed -E "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//" |
+        head -1 || true)"
+    if [ "${count}" -eq 1 ] && [ "${found}" = "${value}" ]; then
+        checks=$((checks + 1))
+    else
+        printf 'verify-units: %s: expected exactly one [%s=%s], found %s match(es), first [%s]\n' \
+            "${file#"${REPO}"/}" "${key}" "${value}" "${count}" "${found}" >&2
+        failed=1
+    fi
+}
+
+# The 1G cap from issue #25 is the known-bad ceiling: it OOM-killed a run and
+# must not return on any rumaq unit.
+reject_one_gig() {
+    local file="$1"
+    if grep -qx 'MemoryMax=1G' "${file}"; then
         printf 'verify-units: %s: the 1G ceiling from issue #25 is still present\n' \
-            "${unit#"${REPO}"/}" >&2
+            "${file#"${REPO}"/}" >&2
         failed=1
     else
         checks=$((checks + 1))
     fi
+}
+
+for unit in "${nightly}" "${agent}"; do
+    require_directive "${unit}" 'MemoryHigh' '900M'
+    require_directive "${unit}" 'MemoryMax' '1.2G'
+    reject_one_gig "${unit}"
 done
+# The self-check is a deploy gate, not the pipeline run: it keeps the looser
+# pair so the gate cannot fail below the run it proves (the owner tightened
+# only the two pipeline units).
+require_directive "${selfcheck}" 'MemoryHigh' '1536M'
+require_directive "${selfcheck}" 'MemoryMax' '2G'
+reject_one_gig "${selfcheck}"
 
 # --- the agent spares its detached run; the oneshots must not --------------
 # RumaQ-pipeline #76 spawns the scrape run detached (its own session) and it
@@ -123,9 +156,8 @@ done
 # opposite case: systemd owns their whole tree (the nightly's 150 min ceiling
 # and both units' stop), so `process`/`none` there would orphan the browser
 # children and let the run outlive the only bound on it.
-agent="${REPO}/rumaq/systemd/rumaq-scraper-agent.service"
 require_unit_line "${agent}" 'KillMode=process'
-for unit in "${nightly}" "${REPO}/rumaq/systemd/rumaq-scraper-selfcheck.service"; do
+for unit in "${nightly}" "${selfcheck}"; do
     if grep -qxE 'KillMode=(process|none)' "${unit}"; then
         printf 'verify-units: %s: only the agent may spare descendants\n' \
             "${unit#"${REPO}"/}" >&2

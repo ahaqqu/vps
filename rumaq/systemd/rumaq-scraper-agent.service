@@ -11,13 +11,15 @@
 # `flock -n` — so a manual run and the nightly can never overlap.
 #
 # Chromium hardening notes carry over: MemoryDenyWriteExecute is absent
-# (V8 JIT). MemoryHigh=1536M / MemoryMax=2G bound the scrape child this agent
-# runs, not just the poller: a cold-cache pipeline pass hit the old 1G cap
-# with anon-rss 1.037 GB (0.99 GiB) and was OOM-killed (issue #25) on a
-# 3.9 GiB box. The watermark sits above the observed ≈1 GiB working set, so a
-# normal run does not throttle; the 2G maximum is the backstop and still
-# leaves ~1.9 GiB of the box to Postgres, the API and gunbatte. CPUQuota=100%
-# follows the 2-vCPU box budget (§9).
+# (V8 JIT). MemoryHigh=900M / MemoryMax=1.2G bound the scrape child this agent
+# runs, not just the poller: the last three nightly peaks were 546.8, 602.8
+# and 575.9 MB, so 900M throttles at ≈1.7× the observed peak and 1.2G is the
+# backstop. The 2G ceiling existed for the one-off cold embedding-cache
+# migration of 2026-11-09 (anon-rss 1.037 GB, killed inside a 1 GiB cgroup,
+# issue #25); the cache is now a compact v2 binary (216 MB JSON -> 54 MB,
+# ~39 MB RSS), so that spike class is gone. The box has 3.9 GiB of RAM and no
+# swap: 3.5× headroom let a runaway take half of it before the cgroup OOM
+# killer acted. CPUQuota=100% follows the 2-vCPU box budget (§9).
 
 [Unit]
 Description=RumaQ scrape agent (polls the scrape command queue)
@@ -73,8 +75,8 @@ ReadWritePaths=/var/lib/rumaq-scraper
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryHigh=1536M
-MemoryMax=2G
+MemoryHigh=900M
+MemoryMax=1.2G
 CPUQuota=100%
 
 StandardOutput=journal
