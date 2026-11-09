@@ -30,6 +30,15 @@ env_example|env/dokumenq.env.example
 # must refuse the pass, not reach the service.
 requires|DOKUMENQ_NODE_ID DOKUMENQ_BASE_URL DOKUMENQ_TLS_CERT DOKUMENQ_TLS_KEY
 
+# The binary arrives with the deploy contract's follow-up PR (DokumenQ ships
+# it to /usr/local/bin/dokumenq), so at merge time systemd-analyze verify
+# would refuse every pass over the not-executable ExecStart. deploy_exec is
+# the grammar's designed tolerance for exactly this: an executable the
+# project's deploy ships that the transaction does not install yet
+# (precedent: gunbatte's deploy_exec row). It does NOT whitelist the path —
+# a typo'd ExecStart still fails validation.
+deploy_exec|/usr/local/bin/dokumenq
+
 # --- unit --------------------------------------------------------------------
 artifact|config|systemd/dokumenq.service|/etc/systemd/system/dokumenq.service|root|root|644|systemd
 
