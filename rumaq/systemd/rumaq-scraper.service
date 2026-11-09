@@ -32,6 +32,23 @@ EnvironmentFile=/etc/rumaq/scraper.env
 Environment=PLAYWRIGHT_BROWSERS_PATH=/srv/rumaq-scraper/browsers
 ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/run.lock /usr/bin/bun /srv/rumaq-scraper/dist/index.js --state-dir=/var/lib/rumaq-scraper
 
+# Type=oneshot disables systemd's start timeout by default (infinity): a hung
+# store fetch keeps the unit "activating", and the timer — in `running` until
+# the triggered job ends — has no next elapse, so the schedule is parked and
+# every later run is blocked (issue #23: a 12 h activation). The bound must sit
+# above the app's worst-case clean run, not just its fetch deadline: the
+# pipeline stops fetching at RUN_DEADLINE_MS (90 min, default) but still
+# matches and publishes for up to POST_DEADLINE_HEADROOM_MS (30 min), so its
+# own ceiling is 120 min. 150min is that ceiling plus a 30 min margin — above
+# the agent's 120 min child kill and stale-lock lease too — and far below the
+# 24 h interval, so the app and the agent act before the host backstop. On
+# timeout systemd sends SIGTERM, then SIGKILL after TimeoutStopSec, records
+# result=timeout, and the timer re-arms for the next 13:00Z, so a wedged
+# browser cannot outlive the ceiling. The flock is a kernel lock released when
+# the whole cgroup dies, so the next activation is not blocked by this one.
+TimeoutStartSec=150min
+TimeoutStopSec=60s
+
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes

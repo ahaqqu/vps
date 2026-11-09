@@ -148,6 +148,12 @@ assert_eq "$(stat -c '%a' "${ROOT}/etc/rumaq/scraper.env")" "600" "rumaq's singl
 assert_no_file "${ROOT}/etc/rumaq-scraper" "the retired rumaq config dir is not created"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "EnvironmentFile=/etc/rumaq/scraper.env" "the nightly unit reads the single env file"
+# A oneshot has no start timeout by default; a hung activation parks the timer
+# (issue #23), so the installed unit must bound both phases.
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
+    "TimeoutStartSec=150min" "the installed nightly unit bounds its start"
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
+    "TimeoutStopSec=60s" "the installed nightly unit bounds its stop"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service")" \
     "EnvironmentFile=/etc/rumaq/scraper.env" "the agent reads the single env file"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service")" \

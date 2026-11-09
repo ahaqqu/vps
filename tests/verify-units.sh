@@ -53,5 +53,45 @@ done
     printf 'verify-units: no unit files found\n' >&2
     exit 1
 }
+
+# --- the nightly oneshot bounds its activation -----------------------------
+# Type=oneshot disables systemd's start timeout by default (infinity): a hung
+# store fetch keeps the unit "activating", and the timer — in `running` until
+# the triggered job ends — has no next elapse, so the schedule is parked and
+# later runs are skipped (issue #23: a 12 h activation). The ceiling sits above
+# the app's worst-case clean run (its RUN_DEADLINE_MS 90 min plus the 30 min
+# post-deadline headroom = 120 min) and below the 24 h interval. The timer keys
+# are pinned too: re-arming after a timeout is the timer's own behaviour, so
+# this change must not alter the schedule.
+checks=0
+# require_unit_line <file> <exact line> — the file carries this directive
+# verbatim; a comment that mentions the key does not satisfy the guard.
+require_unit_line() {
+    local file="$1" line="$2"
+    if [ -f "${file}" ] && grep -qxF -- "${line}" "${file}"; then
+        checks=$((checks + 1))
+    else
+        printf 'verify-units: %s: missing [%s]\n' "${file#"${REPO}"/}" "${line}" >&2
+        failed=1
+    fi
+}
+
+nightly="${REPO}/rumaq/systemd/rumaq-scraper.service"
+nightly_timer="${REPO}/rumaq/systemd/rumaq-scraper.timer"
+require_unit_line "${nightly}" 'Type=oneshot'
+require_unit_line "${nightly}" 'TimeoutStartSec=150min'
+require_unit_line "${nightly}" 'TimeoutStopSec=60s'
+require_unit_line "${nightly_timer}" 'OnCalendar=*-*-* 13:00:00 UTC'
+require_unit_line "${nightly_timer}" 'Persistent=true'
+# The flock wrapper is the cross-process serialisation between the nightly and
+# the Scrape Now agent; the timeout must not replace it with a systemd lock.
+if grep -qF -- 'ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/run.lock' "${nightly}"; then
+    checks=$((checks + 1))
+else
+    printf 'verify-units: %s: the flock -n wrapper is missing from ExecStart\n' \
+        "${nightly#"${REPO}"/}" >&2
+    failed=1
+fi
+
 [ "${failed}" -eq 0 ] || exit 1
-printf 'verify-units: OK (%d files)\n' "${checked}"
+printf 'verify-units: OK (%d files, %d assertions)\n' "${checked}" "${checks}"

@@ -8,7 +8,12 @@
 # deliberate: without it systemd reads the time in the box's local zone
 # (Europe/Berlin), which fires an hour off between summer and winter.
 # Persistent=true runs a missed job after downtime (the next run's novelty
-# state makes that cheap).
+# state makes that cheap). It replays an elapse missed while the timer itself
+# was inactive (box down), not one skipped behind an activation that is still
+# running: while the triggered unit is active the timer is in `running`, shows
+# no next elapse and starts no second run. The service's TimeoutStartSec
+# (150min) is what ends a hung activation, after which the timer recomputes the
+# next 13:00Z; a failed activation does not disable or park the timer.
 #
 # The timer is live production on the box: enabled and active, spending
 # OpenRouter credit on every nightly run. The applier enables it after a
