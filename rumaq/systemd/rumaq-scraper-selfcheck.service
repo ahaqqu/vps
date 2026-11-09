@@ -8,9 +8,10 @@
 # Hardening matches rumaq-scraper.service verbatim: the deploy identity can
 # trigger this unit at will, so it gets the same sandbox as the nightly job
 # it proves (including MemoryDenyWriteExecute's deliberate absence — the
-# self-check can launch chromium, and V8 JIT needs executable memory). That
-# includes the memory pair: the gate must not fail at a lower ceiling than the
-# run it proves (issue #25).
+# self-check can launch chromium, and V8 JIT needs executable memory). The
+# memory pair stays at 1536M/2G, above the nightly's 900M/1.2G: the gate must
+# not fail at a lower ceiling than the run it proves, and it is a short smoke
+# check rather than a full pipeline pass (issue #25).
 
 [Unit]
 Description=RumaQ scraper post-deploy self-check

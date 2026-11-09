@@ -10,8 +10,8 @@ a missing binary fails the store red, never a silent zero.
 
 | Path | Installed as |
 | --- | --- |
-| `systemd/rumaq-scraper.service` + `.timer` | `/etc/systemd/system/rumaq-scraper.service` + `.timer` (nightly, 13:00 UTC = 20:00 WIB; app fetch deadline 90 min + 30 min post-deadline headroom = 120 min < `TimeoutStartSec=150min` < 24 h interval; `TimeoutStopSec=60s`; `MemoryHigh=1536M` throttles above the cold-cache working set and `MemoryMax=2G` is the OOM backstop, issue #25) |
-| `systemd/rumaq-scraper-{agent,selfcheck}.service` | `/etc/systemd/system/rumaq-scraper-{agent,selfcheck}.service` (the agent runs the scrape child and the self-check proves the same sandbox, so both carry the same `MemoryHigh=1536M`/`MemoryMax=2G` pair; the agent's `KillMode=process` spares the detached, self-reporting run across a restart — RumaQ-pipeline #76 — while both oneshots keep systemd's default, since their whole tree must die with them) |
+| `systemd/rumaq-scraper.service` + `.timer` | `/etc/systemd/system/rumaq-scraper.service` + `.timer` (nightly, 13:00 UTC = 20:00 WIB; app fetch deadline 90 min + 30 min post-deadline headroom = 120 min < `TimeoutStartSec=150min` < 24 h interval; `TimeoutStopSec=60s`; `MemoryHigh=900M` throttles at ≈1.7× the ~576 MB nightly peak and `MemoryMax=1.2G` is the OOM backstop, issue #25) |
+| `systemd/rumaq-scraper-{agent,selfcheck}.service` | `/etc/systemd/system/rumaq-scraper-{agent,selfcheck}.service` (the agent runs the scrape child under the nightly's `MemoryHigh=900M`/`MemoryMax=1.2G` pair; the self-check keeps the looser `MemoryHigh=1536M`/`MemoryMax=2G` so the gate cannot fail below the run it proves; the agent's `KillMode=process` spares the detached, self-reporting run across a restart — RumaQ-pipeline #76 — while both oneshots keep systemd's default, since their whole tree must die with them) |
 | `deploy.conf`, `sudoers/rumaq-deploy` | `/etc/vps/deploy/rumaq.conf` (0600), `/etc/sudoers.d/rumaq-deploy` |
 
 ## Deploy

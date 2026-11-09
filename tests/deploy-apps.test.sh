@@ -154,13 +154,25 @@ assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "TimeoutStartSec=150min" "the installed nightly unit bounds its start"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "TimeoutStopSec=60s" "the installed nightly unit bounds its stop"
-# Issue #25: a cold-cache pipeline pass OOM-killed under the old 1G ceiling, so
-# every installed rumaq unit carries the 1.5G watermark and the 2G backstop.
+# Owner decision: the nightly and the agent throttle at 900M and are killed at
+# 1.2G; the self-check keeps the looser 1536M/2G pair so the deploy gate cannot
+# fail below the run it proves. The 1G cap from issue #25 must not return on
+# any unit.
+for unit in rumaq-scraper rumaq-scraper-agent; do
+    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryHigh=900M" "the installed ${unit} unit carries the 900M watermark"
+    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryMax=1.2G" "the installed ${unit} unit carries the 1.2G ceiling"
+    assert_not_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryMax=2G" "the installed ${unit} unit does not keep the 2G ceiling"
+done
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service")" \
+    "MemoryHigh=1536M" "the installed self-check keeps the looser watermark"
+assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service")" \
+    "MemoryMax=2G" "the installed self-check keeps the looser ceiling"
 for unit in rumaq-scraper rumaq-scraper-agent rumaq-scraper-selfcheck; do
-    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
-        "MemoryHigh=1536M" "the installed ${unit} unit carries the throttle watermark"
-    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
-        "MemoryMax=2G" "the installed ${unit} unit carries the 2G ceiling"
+    assert_not_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryMax=1G" "the installed ${unit} unit does not carry the 1G ceiling"
 done
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service")" \
     "EnvironmentFile=/etc/rumaq/scraper.env" "the agent reads the single env file"

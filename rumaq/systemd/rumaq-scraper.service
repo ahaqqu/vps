@@ -9,12 +9,16 @@
 #
 # Chromium hardening notes: MemoryDenyWriteExecute is deliberately absent
 # (V8 JIT needs executable memory). This oneshot runs the same pipeline the
-# agent does, so it carries the same pair: MemoryHigh=1536M sits above the
-# observed ≈1 GiB cold-cache working set as the throttle signal, and
-# MemoryMax=2G is the backstop (issue #25: the old 1G cap OOM-killed a
-# cold-cache pass with anon-rss 1.037 GB / 0.99 GiB). CPUQuota=100% follows
-# the 2-vCPU box budget (§9). Logs go to the journal; journald's global caps
-# bound disk use.
+# agent does, so it carries the same pair: MemoryHigh=900M is ≈1.7× the
+# observed ~576 MB peak (last three runs: 546.8, 602.8, 575.9 MB) as the
+# throttle signal, and MemoryMax=1.2G is the backstop. The 2G ceiling existed
+# for a one-off cold embedding-cache migration (anon-rss 1.037 GB, killed
+# inside a 1 GiB cgroup, issue #25); that cache is now a compact v2 binary
+# (216 MB JSON -> 54 MB, ~39 MB RSS), so the spike class is gone. The box has
+# 3.9 GiB and no swap: 3.5× the observed peak left a runaway free to take half
+# the RAM before the cgroup OOM killer acted. CPUQuota=100% follows the 2-vCPU
+# box budget (§9). Logs go to the journal; journald's global caps bound disk
+# use.
 #
 # ExecStart is wrapped in `flock -n` on the SAME lock file the Scrape Now
 # agent holds while a manual run executes (docs/plan/scrape-now.md §2) — a
@@ -71,8 +75,8 @@ ReadWritePaths=/var/lib/rumaq-scraper
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictNamespaces=yes
 LockPersonality=yes
-MemoryHigh=1536M
-MemoryMax=2G
+MemoryHigh=900M
+MemoryMax=1.2G
 CPUQuota=100%
 
 StandardOutput=journal

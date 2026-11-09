@@ -26,12 +26,12 @@ assert_contains "${LAST_OUTPUT}" "TimeoutStartSec=150min" \
     "the nightly unit's start timeout is rendered"
 assert_contains "${LAST_OUTPUT}" "TimeoutStopSec=60s" \
     "the nightly unit's stop timeout is rendered"
-# The memory pair that bounds a cold-cache run (issue #25) is part of the bytes
-# a reviewer approves, so a plan that drops it is caught before the apply.
-assert_contains "${LAST_OUTPUT}" "MemoryHigh=1536M" \
-    "the rumaq units' throttle watermark is rendered"
-assert_contains "${LAST_OUTPUT}" "MemoryMax=2G" \
-    "the rumaq units' memory ceiling is rendered"
+# The tightened memory pair that bounds a normal run is part of the bytes a
+# reviewer approves, so a plan that drops it is caught before the apply.
+assert_contains "${LAST_OUTPUT}" "MemoryHigh=900M" \
+    "the pipeline units' throttle watermark is rendered"
+assert_contains "${LAST_OUTPUT}" "MemoryMax=1.2G" \
+    "the pipeline units' memory ceiling is rendered"
 
 BASE="${SANDBOX}/base"
 git clone -q "${ORIGIN}" "${BASE}"
