@@ -154,6 +154,14 @@ assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "TimeoutStartSec=150min" "the installed nightly unit bounds its start"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper.service")" \
     "TimeoutStopSec=60s" "the installed nightly unit bounds its stop"
+# Issue #25: a cold-cache pipeline pass OOM-killed under the old 1G ceiling, so
+# every installed rumaq unit carries the 1.5G watermark and the 2G backstop.
+for unit in rumaq-scraper rumaq-scraper-agent rumaq-scraper-selfcheck; do
+    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryHigh=1536M" "the installed ${unit} unit carries the throttle watermark"
+    assert_contains "$(cat "${ROOT}/etc/systemd/system/${unit}.service")" \
+        "MemoryMax=2G" "the installed ${unit} unit carries the 2G ceiling"
+done
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service")" \
     "EnvironmentFile=/etc/rumaq/scraper.env" "the agent reads the single env file"
 assert_contains "$(cat "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service")" \

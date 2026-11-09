@@ -93,5 +93,25 @@ else
     failed=1
 fi
 
+# --- every rumaq unit carries the same memory pair ------------------------
+# Issue #25: the agent's 1G cap OOM-killed a cold-cache pipeline pass
+# (anon-rss 1.037 GB on a 3.9 GiB box) and the run left no row and no status
+# file. The agent and the nightly oneshot run that pipeline; the self-check
+# proves the same sandbox with chromium, so all three carry one pair.
+# MemoryHigh=1536M is the throttle watermark above the ≈1 GiB working set;
+# MemoryMax=2G is the kill backstop, still leaving ~1.9 GiB of the box to
+# Postgres, the API and gunbatte.
+for unit in "${REPO}"/rumaq/systemd/*.service; do
+    require_unit_line "${unit}" 'MemoryHigh=1536M'
+    require_unit_line "${unit}" 'MemoryMax=2G'
+    if grep -qx 'MemoryMax=1G' "${unit}"; then
+        printf 'verify-units: %s: the 1G ceiling from issue #25 is still present\n' \
+            "${unit#"${REPO}"/}" >&2
+        failed=1
+    else
+        checks=$((checks + 1))
+    fi
+done
+
 [ "${failed}" -eq 0 ] || exit 1
 printf 'verify-units: OK (%d files, %d assertions)\n' "${checked}" "${checks}"
