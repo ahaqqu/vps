@@ -59,7 +59,10 @@ assert_max_lines "${README}" 90
 assert_max_lines "${AGENTS}" 100
 assert_max_lines "${APPLIER}" 150
 assert_max_lines "${ACCESS}" 150
-assert_max_lines "${DEPLOY}" 150
+# DEPLOY.md carries a stage per step plus a value per app, so its budget tracks
+# the number of components being deployed rather than the number of documents;
+# each new app in the table costs a column and a paragraph.
+assert_max_lines "${DEPLOY}" 200
 assert_max_lines "${RESOURCES}" 200
 assert_max_lines "${RUNBOOK}" 260
 for app in ${APPS}; do assert_max_lines "${ROOT}/${app}/README.md" 35; done
