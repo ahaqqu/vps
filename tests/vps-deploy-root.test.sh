@@ -62,7 +62,7 @@ STUB
 }
 
 write_config() {
-    local publish="$1"
+    local publish="$1" preserve="${2:-}"
     cat >"${ETC}/demo.conf" <<EOF
 app=demo
 kind=static
@@ -74,7 +74,7 @@ upload_user=root
 units=
 health_url=http://127.0.0.1:9/health
 health_retries=1
-preserve=
+preserve=${preserve}
 publish=${publish}
 target_owner=root
 target_group=root
@@ -98,13 +98,19 @@ build_artifact() {
     chown root:root "${ARTIFACT}"
 }
 
-# make_legacy_target <version> — the live tree before the swap: the content the
-# rollback must restore, owned by another identity with the legacy setgid bit.
+# make_legacy_target <version> [state] — the live tree before the swap: the
+# content the rollback must restore, owned by another identity with the legacy
+# setgid bit. `state` adds a preserved directory, which a deploy carries across
+# without ever taking ownership of it.
 make_legacy_target() {
-    local version="$1"
+    local version="$1" state="${2:-}"
     rm -rf "${TARGET}"
     mkdir -p "${TARGET}"
     printf '%s\n' "${version}" >"${TARGET}/index.html"
+    if [ "${state}" = "state" ]; then
+        mkdir -p "${TARGET}/state"
+        printf 'rows\n' >"${TARGET}/state/rows.json"
+    fi
     chown -R "${LEGACY_USER}:${LEGACY_GROUP}" "${TARGET}"
     chmod 2775 "${TARGET}"
 }
@@ -163,5 +169,40 @@ assert_ne "${LAST_STATUS}" "0" "a failed publish fails the deploy"
 assert_contains "${LAST_OUTPUT}" "publishing failed" "the publish failure is reported"
 assert_restored_posture "a failed-publish rollback"
 rm -f "${FAKE_DIR}/rsync-fail"
+
+# --- 3. a swap applies the contract's posture to the artifact tree and never
+# to the preserved state ------------------------------------------------
+# preserve names runtime data, not code: RumaQ's Chromium cache stays
+# rumaq-deploy's (the manifest's dir row) because that identity installs the
+# revision a bumped playwright-core expects; gunbatte's database stays the
+# writer's. A chown -R over the tree would take it.
+make_legacy_target legacy state
+assert_eq "$(stat -c '%U:%G' "${TARGET}/state")" "${LEGACY_USER}:${LEGACY_GROUP}" \
+    "the preserved state starts owned by another identity"
+write_config "" state
+run_helper
+assert_eq "${LAST_STATUS}" "0" "a deploy with preserved state succeeds"
+assert_eq "$(stat -c '%U:%G' "${TARGET}")" "root:root" \
+    "the deployed tree has the contract's owner and group"
+assert_eq "$(stat -c '%a' "${TARGET}")" "755" "the deployed tree has the contract's exact mode"
+assert_eq "$(stat -c '%U:%G' "${TARGET}/state")" "${LEGACY_USER}:${LEGACY_GROUP}" \
+    "a swap leaves the preserved state's owner alone"
+assert_eq "$(cat "${TARGET}/state/rows.json")" "rows" "the preserved state survives the swap"
+
+# --- 4. the rollback path restores the contract posture on the restored tree
+# and still leaves the preserved state's owner alone --------------------
+# This is the path that regressed on the box: rollback_swap chowned the whole
+# restored tree, browsers/ included, which broke the deploy identity's ability
+# to install a new Chromium revision.
+make_legacy_target legacy state
+touch "${FAKE_DIR}/curl-fail"
+write_config "" state
+run_helper
+assert_ne "${LAST_STATUS}" "0" "a failed health check fails the deploy"
+assert_restored_posture "a rollback with preserved state"
+assert_eq "$(stat -c '%U:%G' "${TARGET}/state")" "${LEGACY_USER}:${LEGACY_GROUP}" \
+    "a rollback leaves the preserved state's owner alone"
+assert_eq "$(cat "${TARGET}/state/rows.json")" "rows" "the preserved state survives the rollback"
+rm -f "${FAKE_DIR}/curl-fail"
 
 finish

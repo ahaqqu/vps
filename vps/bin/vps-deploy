@@ -150,13 +150,68 @@ set_target_mode() {
     chmod "${mode}" "${path}"
 }
 
+# literal_glob <text> — render text as a find -path pattern that matches only
+# itself. preserve entries are literal names (the swap moves them with mv, which
+# never expands anything), but -path matches with fnmatch, so the three
+# metacharacters are bracketed. A backslash is not an escape in find's patterns,
+# which is why the bracket form is the portable one.
+literal_glob() {
+    local out="" ch i
+    for ((i = 0; i < ${#1}; i++)); do
+        ch="${1:i:1}"
+        case "${ch}" in
+            '*') out="${out}[*]" ;;
+            '?') out="${out}[?]" ;;
+            '[') out="${out}[[]" ;;
+            *) out="${out}${ch}" ;;
+        esac
+    done
+    printf '%s' "${out}"
+}
+
+# set_tree_ownership <path> — hand the deployed tree to target_owner, except the
+# `preserve` paths, which keep the owner they already have.
+#
+# A preserved path is runtime state (gunbatte's ladder.db and replays, RumaQ's
+# Chromium cache), not the artifact this helper installed: it belongs to
+# whoever already owns it, and the contract says so — the rumaq manifest makes
+# browsers/ rumaq-deploy's because that identity is what installs the Chromium
+# revision a bumped playwright-core expects. Taking it away breaks the
+# documented heal (scripts/deploy/browser-revision.sh in ahaqqu/RumaQ-pipeline,
+# run as rumaq-deploy): after a rollback the browser cache would be
+# rumaq-scraper's, the applier's next pass re-owns only the top directory, and
+# the subdirectories the installer writes (.links, the revision trees) stay
+# unreachable — so every Chromium bump would need a hand repair.
+#
+# The prune also keeps `chown -R` off a database the service writes: a rollback
+# must not change who may write it.
+#
 # Ownership is applied only by the real root entry point. The fixture suite
 # runs as an ordinary user and cannot chown; it still exercises every other
-# branch. The executed helper is always root.
+# branch, and as root it runs the real chown (tests/vps-deploy-root.test.sh).
+# VPS_TREE_CHOWN substitutes a recorder for the ownership assertions the
+# unprivileged suite makes (the same hook bin/apply offers as VPS_DIR_CHOWN).
 set_tree_ownership() {
-    local path="$1"
-    [ "$(id -u)" -eq 0 ] || return 0
-    chown -R "${CFG_TARGET_OWNER}:${CFG_TARGET_GROUP}" "${path}"
+    local path="${1%/}" entry chown_cmd=chown
+    local -a prune=()
+    if [ "${FIXTURE}" -eq 1 ] && [ -n "${VPS_TREE_CHOWN:-}" ]; then
+        chown_cmd="${VPS_TREE_CHOWN}"
+    elif [ "$(id -u)" -ne 0 ]; then
+        return 0
+    fi
+    for entry in ${CFG_PRESERVE}; do
+        prune+=(-path "$(literal_glob "${path}/${entry}")" -prune -o)
+    done
+    if [ "${#prune[@]}" -eq 0 ]; then
+        "${chown_cmd}" -R "${CFG_TARGET_OWNER}:${CFG_TARGET_GROUP}" "${path}"
+        return
+    fi
+    # -mindepth 1 leaves the tree root out of find, so it is chowned first. The
+    # pruned entries never reach -exec, so neither they nor their contents are
+    # touched; everything else keeps the contract's owner and group.
+    "${chown_cmd}" "${CFG_TARGET_OWNER}:${CFG_TARGET_GROUP}" "${path}" || return 1
+    find "${path}" -mindepth 1 \
+        \( "${prune[@]}" -exec "${chown_cmd}" "${CFG_TARGET_OWNER}:${CFG_TARGET_GROUP}" {} + \)
 }
 
 # fail — post-swap failures must undo the swap before exiting. `die` is used
