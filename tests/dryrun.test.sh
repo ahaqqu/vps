@@ -91,4 +91,44 @@ assert_ne "${LAST_STATUS}" "0" "the install refuses the conflicting destination"
 assert_contains "${LAST_OUTPUT}" "symlink where a regular file is declared" "the install names the conflict"
 if [ -L "${ROOT}/etc/systemd/system/kajianq-api.service" ]; then ok; else bad "the conflicting symlink was replaced"; fi
 
+# --- a commit that changes a sourced lib AND a manifest applies on first pass
+# The applier sources bin/lib.sh — the namespace map and every other rule — at
+# startup, then fast-forwards the checkout, then parses the commit's manifests.
+# A merged commit that adds both a namespace and the dir rows needing it used
+# to fail its first pass (the rules were one revision stale) and only converged
+# on the next timer tick — the box incident of 2026-11-11. The post-ff re-exec
+# must make that same pass succeed.
+SANDBOX="${SANDBOX}/skew"
+mkdir -p "${SANDBOX}"
+LOG="${SANDBOX}/apply.log"
+make_root
+make_env
+make_repo
+clone_other
+mkdir -p "${OTHER}/skewlib"
+cat >"${OTHER}/skewlib/README.md" <<'EOF'
+# skewlib — fixture-only project for the dry-run skew regression test
+
+Owns nothing real: one directory row that exists to prove the post-ff re-exec
+re-loads the namespace map in the same pass that first sees a merged
+lib+manifest commit (box incident 2026-11-11).
+EOF
+cat >"${OTHER}/skewlib/manifest" <<'EOF'
+project|skewlib
+dir|/srv/skewlib|root|root|755
+EOF
+cat >>"${OTHER}/bin/lib/manifest.sh" <<'EOF'
+# fixture-only namespace for the skew regression test
+VPS_DIR_NAMESPACE_skewlib="/srv/skewlib"
+EOF
+git -C "${OTHER}" add -A
+git -C "${OTHER}" -c user.name=test -c user.email=test@example.org commit -qm "fixture: skew — namespace and dir rows land in one commit"
+git -C "${OTHER}" push -q origin main
+# The checkout is one revision behind: this pass fast-forwards, then parses the
+# commit that introduced both the dir rows and the namespace allowing them.
+run_apply --dry-run
+assert_status 0 "a lib+manifest commit applies on the pass that sees it (post-ff re-exec)"
+assert_contains "${LAST_OUTPUT}" "fast-forwarding" "the pass fast-forwarded before parsing"
+assert_contains "${LAST_OUTPUT}" "no changes made (dry-run)" "the re-executed pass still writes nothing"
+
 finish
