@@ -32,6 +32,7 @@ jobs:
             vps/bin/vps-apply vps/bin/vps-deploy vps/lib/vps-deploy-config.sh \
             ops/doctor.sh \
             gunbatte/nginx/reconcile-limits.sh \
+            dokumenq/bootstrap.sh \
             tests/*.sh \
             kajianq/backup/kajianq-backup-pending.sh
 

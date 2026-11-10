@@ -1,0 +1,85 @@
+# dokumenq/manifest — the host artifacts the root applier installs for the
+# DokumenQ file service. One directive per line; see docs/APPLIER.md for the
+# format.
+#
+# DokumenQ is the self-hosted file/attachment service (signed HMAC URLs,
+# quotas, audit): apps authorize, subjects upload through signed URLs, nginx
+# terminates TLS and proxies to a loopback listener. Code:
+# ahaqqu/DokumenQ; the reference shapes live in its deploy/ directory.
+#
+# The real env file is root-only and never committed:
+#   /etc/dokumenq/dokumenq.env    non-secret service configuration (0600)
+#   /etc/dokumenq/secrets/*       signing key, subject-tag key, admin token
+#                                 (root 0600 each, read via LoadCredential=)
+# `env/` holds the template; the owner creates both on the box before the
+# first start (DokumenQ DESIGN.md §5.9/§7.3). The applier never installs
+# them: operator-owned bytes.
+#
+# The service is enabled but NOT started by the manifest (`enable`, not
+# `enable_now`): at merge time the binary (/srv/dokumenq.app/dokumenq) and the
+# secrets do not exist yet, and enable_now would start a unit that cannot
+# come up. Bring-up is the owner's scripted sequence — dokumenq/bootstrap.sh
+# pre-merge (user, env, secrets, cert) BEFORE this PR merges, then the deploy
+# contract ships the binary, then bootstrap.sh verify.
+
+project|dokumenq
+# The operator-owned env file is gated on every pass: root:root 0600, and a
+# missing or loose one refuses the transaction. The applier never installs it
+# (env/ holds placeholders only).
+env|/etc/dokumenq/dokumenq.env
+env_example|env/dokumenq.env.example
+# Operator decisions and rendered paths — an unedited template (CHANGE_ME)
+# must refuse the pass, not reach the service.
+requires|DOKUMENQ_NODE_ID DOKUMENQ_BASE_URL DOKUMENQ_TLS_CERT DOKUMENQ_TLS_KEY
+
+# The binary arrives via the deploy contract below: DokumenQ's deploy ships
+# a single self-contained Rust binary into the root-owned /srv/dokumenq.app
+# tree (vps-deploy swaps it; the service only executes it). At merge time the
+# tree does not exist yet, so systemd-analyze verify would refuse every pass
+# over the not-executable ExecStart. deploy_exec is the grammar's designed
+# tolerance for exactly this: an executable the project's deploy ships that
+# the transaction does not install yet (precedent: gunbatte's deploy_exec
+# row). It does NOT whitelist the path — a typo'd ExecStart still fails
+# validation.
+deploy_exec|/srv/dokumenq.app/dokumenq
+
+# --- unit --------------------------------------------------------------------
+artifact|config|systemd/dokumenq.service|/etc/systemd/system/dokumenq.service|root|root|644|systemd
+
+# --- the site ----------------------------------------------------------------
+# Verbatim except the two TLS paths, which the env renders: certbot issues
+# with `certonly --webroot` (the port-80 block serves the ACME path) and
+# never edits this file in place — a renewal swaps the pem bytes at the same
+# paths, and template changes ride the applier (unlike gunbatte's
+# certbot-owned once-install site file).
+artifact|render|nginx/dokumenq.conf|/etc/nginx/sites-available/dokumenq.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/dokumenq.conf|/etc/nginx/sites-enabled/dokumenq.conf|root|root|-|none
+
+# --- deploy contract ---------------------------------------------------------
+# The single-binary artifact ships as /srv/vps-incoming/dokumenq.tar.gz, is
+# swapped into /srv/dokumenq.app by vps-deploy, and the helper restarts
+# dokumenq.service and proves it on the loopback /v1/healthz probe. The
+# contract is plain config (no render): every value is fixed, nothing comes
+# from the env. State (/srv/dokumenq) is outside the swapped tree, so the
+# contract declares no preserve — a deploy can never touch state.
+artifact|config|deploy.conf|/etc/vps/deploy/dokumenq.conf|root|root|600|deploy
+
+# --- the deploy identity's grant ---------------------------------------------
+artifact|sudoers|sudoers/dokumenq-deploy|/etc/sudoers.d/dokumenq-deploy|root|root|440|sudoers
+
+# --- directories -------------------------------------------------------------
+# /srv/dokumenq is the single self-contained state root (§7.2: data/,
+# manifest/, snapshots/, config/ under it) — the ONLY path the unit can write
+# (ProtectSystem=strict + ReadWritePaths). /srv/dokumenq.app is the swapped
+# binary tree (root:root 755, only vps-deploy writes it — homepage's shape),
+# with its root-owned staging base beside it. /etc/dokumenq is root-only: the
+# unit reads the env file there before dropping privileges, and the secrets
+# subdirectory must be root-only for LoadCredential to mean anything.
+dir|/srv/dokumenq|dokumenq|dokumenq|700
+dir|/srv/dokumenq.app|root|root|755
+dir|/srv/dokumenq.app.vps-staging|root|root|700
+dir|/etc/dokumenq|root|root|750
+dir|/etc/dokumenq/secrets|root|root|700
+
+# Enabled on install; boot is explicit (header note above).
+enable|dokumenq.service

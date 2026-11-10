@@ -28,6 +28,7 @@ merged pull request is the deploy: after the one-time bootstrap there is no
 | homepage | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `homepage/` | static ahaqqu.com |
 | gunbatte | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `gunbatte/` | game service and marketing site |
 | RumaQ | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `rumaq/` | nightly price scrape and Scrape Now agent |
+| DokumenQ | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | `dokumenq/` | file service (signed URLs) behind nginx |
 | shared | — | `host/`, `ops/`, `vps/` | nginx log rotation, doctor, applier and deploy helper |
 
 ## Layout

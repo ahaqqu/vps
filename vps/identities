@@ -18,3 +18,4 @@ kajianq-deploy|kajianq-deploy|/home/kajianq-deploy|/bin/bash|kajianq|vps-upload
 homepage-deploy|homepage-deploy|/home/homepage-deploy|/bin/bash|homepage|vps-upload
 gunbatte-deploy|gunbatte-deploy|/home/gunbatte-deploy|/bin/bash|gunbatte|vps-upload
 rumaq-deploy|rumaq-deploy|/home/rumaq-deploy|/bin/bash|rumaq|vps-upload
+dokumenq-deploy|dokumenq-deploy|/home/dokumenq-deploy|/bin/bash|dokumenq|vps-upload

@@ -19,6 +19,7 @@ configuration stay PR-only through this repository and the root applier.
 | `gunbatte-deploy` | deploy identity | `bin/bootstrap` + gunbatte's key | key only, no password | `/etc/sudoers.d/gunbatte-deploy`: `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `/etc/sudoers.d/rumaq-deploy`: `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
 | `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | `bin/bootstrap` + KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service` + diagnostics |
+| `dokumenq-deploy` | deploy identity | `bin/bootstrap` + DokumenQ's key | key only, no password | `/etc/sudoers.d/dokumenq-deploy`: `vps-deploy dokumenq` + four verbs for `dokumenq.service` + diagnostics |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
 (2775). Any member can replace another app's upload file, but the helper refuses
@@ -56,6 +57,7 @@ service verbs and the two read-only doctor diagnostics (`nginx -t`, `certbot cer
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` deploy/rollback + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the helper owns the API restart) |
+| [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/dokumenq-deploy` | `dokumenq-deploy` | `/home/dokumenq-deploy/.ssh/authorized_keys` | `vps-deploy dokumenq` deploy/rollback + four verbs for `dokumenq.service` + diagnostics |
 
 Exact commands:
 
@@ -89,7 +91,14 @@ sudo -n /usr/local/sbin/vps-deploy kajianq stop
 sudo -n /usr/local/sbin/vps-deploy kajianq restart
 sudo -n /usr/local/sbin/vps-deploy kajianq status
 sudo -n /usr/bin/systemctl start kajianq-cron.service
-# the shared doctor gate (read-only); the KajianQ, RumaQ and gunbatte deploys run it
+# dokumenq — bounded to dokumenq.service; the helper proves the loopback healthz
+sudo -n /usr/local/sbin/vps-deploy dokumenq
+sudo -n /usr/local/sbin/vps-deploy dokumenq --rollback
+sudo -n /usr/local/sbin/vps-deploy dokumenq start
+sudo -n /usr/local/sbin/vps-deploy dokumenq stop
+sudo -n /usr/local/sbin/vps-deploy dokumenq restart
+sudo -n /usr/local/sbin/vps-deploy dokumenq status
+# the shared doctor gate (read-only); the KajianQ, RumaQ, gunbatte and dokumenq deploys run it
 sudo -n /usr/sbin/nginx -t
 sudo -n /usr/bin/certbot certificates
 # unprivileged: upload the artifact and run the shared sweep
@@ -109,6 +118,7 @@ refused, an app with no units (homepage) refuses every verb, and `status` exits
 | `kajianq` | `kajianq-api.service` (Bun), reads `/srv/kajianq` read-only, Postgres role `kajianq` on loopback | `/etc/kajianq/api.env`, systemd-supplied | sudo, read another app's env or tree, bind a public interface |
 | `rumaq-scraper` | nightly oneshot, self-check, Scrape Now agent; owns `/srv/rumaq-scraper`, writes only `/var/lib/rumaq-scraper` | `/etc/rumaq/scraper.env` | sudo, write another app's files, touch `/etc` |
 | `www-data` | nginx workers; reads `/srv/homepage`, `/srv/gunbatte/website`, `/srv/kajianq/web`; writes only its own logs | — | shell, sudo, read a 0700 tree |
+| `dokumenq` | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`); owns `/srv/dokumenq` | `/etc/dokumenq/dokumenq.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
 
 ## Security boundary
 
