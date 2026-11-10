@@ -49,7 +49,8 @@ What the helper does, in order:
    `/srv/gunbatte.vps-staging`, `/srv/rumaq-scraper.vps-staging`,
    `/srv/dokumenq.app.vps-staging`), with
    `--no-same-owner --no-same-permissions`.
-3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across,
+3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across
+   (state keeps its owner: `target_owner` covers the artifact, never `preserve`),
    and rename the new tree into place (no release/current symlink; downtime accepted).
 4. **Restart** the units the contract lists, then wait for them to be active,
    and **publish** any `publish=<relative>:<absolute>` mapping (gunbatte's
@@ -62,8 +63,7 @@ What the helper does, in order:
    exits non-zero.
 
 `sudo -n /usr/local/sbin/vps-deploy <app> --rollback` restores
-`<target>.previous` and leaves the undone tree at `<target>.failed`;
-`journalctl -t vps-deploy` is the helper's log.
+`<target>.previous`, leaves `<target>.failed`, and logs to `journalctl -t vps-deploy`.
 
 ## Service verbs
 

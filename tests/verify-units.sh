@@ -8,22 +8,39 @@
 # the same reason the applier promotes them — some systemd versions print a
 # malformed directive and still exit 0.
 #
-# The defect list must stay in step with validate_systemd() in bin/apply.
+# The verdict itself is the applier's, not a second copy: bin/lib/systemd.sh
+# owns the defect patterns and the residual/tolerance rules (a command a later
+# install provides, an allowlisted host binary, a manifest's `deploy_exec`).
+# This gate parses the same committed manifests for those forward references, so
+# a unit cannot be CI-green here and refused by `bin/apply` on the box (issue
+# #30). The controls at the end keep the filter from degrading to "accept
+# everything" or "accept nothing".
 
 set -Eeuo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# One definition of the defect patterns, shared with the applier's validator.
+# The defect patterns, the tolerance model and the manifest parser, shared with
+# the applier.
 # shellcheck source=bin/lib.sh
 . "${REPO}/bin/lib.sh"
+
+git -C "${REPO}" rev-parse --verify -q HEAD >/dev/null ||
+    { printf 'verify-units: %s is not a git checkout with a commit\n' "${REPO}" >&2; exit 1; }
+parse_manifests "${REPO}" "$(git -C "${REPO}" rev-parse HEAD)" apply
+
 failed=0
 checked=0
 
-for unit in "${REPO}"/*/systemd/*; do
-    [ -f "${unit}" ] || continue
-    name="$(basename "${unit}")"
+# verify_one <source> <name> — judge one unit exactly as bin/apply does, in a
+# private seeded root. The caller owns the source file and the unit name; the
+# gunbatte template is rendered here because the applier installs the rendered
+# file, and an unrendered placeholder is not what the box would see. Prints the
+# verdict on failure and returns 1.
+verify_one() {
+    local source="$1" name="$2" root status=0 out residual
     root="$(mktemp -d "${TMPDIR:-/tmp}/vps-unit.XXXXXX")"
     mkdir -p "${root}/etc/systemd/system"
+    seed_systemd_root "${root}"
     # Gunbatte's unit is a template rendered from /etc/gunbatte/proxy.env. The
     # gate verifies the file the applier would install, so substitute the same
     # kinds of values here; anything left is a placeholder the applier would
@@ -34,19 +51,35 @@ for unit in "${REPO}"/*/systemd/*; do
                 -e 's|__GUNBATTE_DIR__|/home/kajianq-deploy/gunbatte|g' \
                 -e 's|__GUNBATTE_GAME_HOST__|play.gunbatte.example.org|g' \
                 -e 's|__GUNBATTE_PORT__|8321|g' \
-                "${unit}" >"${root}/etc/systemd/system/${name}"
+                "${source}" >"${root}/etc/systemd/system/${name}"
             ;;
         *)
-            cp -- "${unit}" "${root}/etc/systemd/system/${name}"
+            cp -- "${source}" "${root}/etc/systemd/system/${name}"
             ;;
     esac
-    out="$(systemd-analyze verify --root="${root}" "${name}" 2>&1 || true)"
-    rm -rf "${root}"
-    checked=$((checked + 1))
-    if printf '%s' "${out}" | grep -qiE "${SYSTEMD_DEFECT_RE}"; then
+    # The candidate is judged before its transaction is installed, exactly as
+    # bin/apply judges it: the manifest destinations resolve under this root
+    # and are tolerated, a skip is what the applier would skip too.
+    systemd_tolerance_root "${root}"
+    out="$(systemd-analyze verify --root="${root}" "${name}" 2>&1)" || status=$?
+    if systemd_output_is_defective "${out}"; then
         printf 'verify-units: %s: %s\n' "${name}" "${out}" >&2
-        failed=1
+        rm -rf "${root}"
+        return 1
     fi
+    residual="$(systemd_residual_defects "${out}")"
+    rm -rf "${root}"
+    if [ "${status}" -ne 0 ] && [ -n "${residual}" ]; then
+        printf 'verify-units: %s: systemd-analyze verify failed: %s\n' "${name}" "${residual}" >&2
+        return 1
+    fi
+    return 0
+}
+
+for unit in "${REPO}"/*/systemd/*; do
+    [ -f "${unit}" ] || continue
+    checked=$((checked + 1))
+    verify_one "${unit}" "$(basename "${unit}")" || failed=1
 done
 
 [ "${checked}" -gt 0 ] || {
@@ -166,6 +199,44 @@ for unit in "${nightly}" "${selfcheck}"; do
         checks=$((checks + 1))
     fi
 done
+
+# --- the tolerance filter is exercised, not assumed ------------------------
+# A residual filter that accepted everything would make the loop above pass on
+# any broken ExecStart; one that accepted nothing would reject the allowlisted
+# host binaries every unit legitimately names. Both controls run the same
+# functions the loop does. The negative control is the one from issue #30: a
+# command no row installs and no allowlist carries must be reported.
+control_root="$(mktemp -d "${TMPDIR:-/tmp}/vps-unit-control.XXXXXX")"
+mkdir -p "${control_root}/etc/systemd/system"
+seed_systemd_root "${control_root}"
+systemd_tolerance_root "${control_root}"
+printf '[Unit]\nDescription=verify-units positive control (allowlisted host binary)\n[Service]\nType=oneshot\nExecStart=/usr/bin/flock -n /tmp/vps-verify-units.lock /bin/true\n' \
+    >"${control_root}/etc/systemd/system/vps-verify-units-tolerated.service"
+printf '[Unit]\nDescription=verify-units negative control (installed by no row)\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/vps-verify-units-not-a-real-binary\n' \
+    >"${control_root}/etc/systemd/system/vps-verify-units-not-installed.service"
+
+tolerated_out="$(systemd-analyze verify --root="${control_root}" vps-verify-units-tolerated.service 2>&1 || true)"
+tolerated_residual="$(systemd_residual_defects "${tolerated_out}")"
+if [ -z "${tolerated_residual}" ]; then
+    checks=$((checks + 1))
+else
+    printf 'verify-units: an allowlisted host binary was not tolerated: %s\n' \
+        "${tolerated_residual}" >&2
+    failed=1
+fi
+
+not_installed_out="$(systemd-analyze verify --root="${control_root}" vps-verify-units-not-installed.service 2>&1 || true)"
+not_installed_residual="$(systemd_residual_defects "${not_installed_out}")"
+case "${not_installed_residual}" in
+    *"Command /usr/local/bin/vps-verify-units-not-a-real-binary is not executable"*)
+        checks=$((checks + 1))
+        ;;
+    *)
+        printf 'verify-units: a command outside every tolerance class was not reported\n' >&2
+        failed=1
+        ;;
+esac
+rm -rf "${control_root}"
 
 [ "${failed}" -eq 0 ] || exit 1
 printf 'verify-units: OK (%d files, %d assertions)\n' "${checked}" "${checks}"
