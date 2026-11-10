@@ -5,8 +5,9 @@
 #   A10 — the plan renderer (which runs pull-request code) is a job without a
 #         write token or secrets, and the posting job never checks out or runs
 #         PR code: it downloads the rendered file and posts it.
-#   B2  — the systemd defect regex has one definition, shared by the applier and
-#         tests/verify-units.sh.
+#   B2  — the systemd verdict (defect regex plus residual/tolerance rules) has
+#         one definition, shared by the applier and tests/verify-units.sh, so
+#         CI cannot be green on a unit the box would refuse.
 #   B1  — the deploy env template carries the migration preflight's DATABASE_URL
 #         block (the variable migration-check.sh requires).
 # These are repository-shape facts, so they are asserted from the files rather
@@ -45,12 +46,25 @@ assert_not_contains "${post_block}" "actions/checkout" "the posting job never ch
 assert_contains "${post_block}" "-F body=@comment.md" "the plan is posted as a file, not evaluated as shell"
 assert_not_contains "$(job_block plan-render)" "GITHUB_ENV" "the render job exports no environment into a later job"
 
-# --- B2: one systemd defect regex ------------------------------------------
+# --- B2: one systemd verdict for both gates --------------------------------
+# The regex and the residual/tolerance rules live in one module so the CI gate
+# cannot accept a unit the applier refuses (issue #30). A second copy of either
+# in the test file is the drift this guard exists to catch.
 # shellcheck disable=SC2126  # one logical count across several files
 defect_defs="$(grep -h '^SYSTEMD_DEFECT_RE=' "${REPO_UNDER_TEST}/bin/lib.sh" "${REPO_UNDER_TEST}"/bin/lib/*.sh | wc -l | tr -d ' ')"
 assert_eq "${defect_defs}" "1" "the systemd defect regex is defined once in the lib modules"
-assert_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" 'SYSTEMD_DEFECT_RE' \
-    "verify-units uses the shared regex"
+assert_file_exists "${REPO_UNDER_TEST}/bin/lib/systemd.sh"
+assert_contains "$(cat "${REPO_UNDER_TEST}/bin/lib/systemd.sh")" 'SYSTEMD_DEFECT_RE' \
+    "the shared module owns the defect regex"
+assert_contains "$(cat "${REPO_UNDER_TEST}/bin/lib/systemd.sh")" 'systemd_residual_defects' \
+    "the shared module owns the residual filter"
+assert_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" 'systemd_residual_defects' \
+    "verify-units uses the shared residual filter"
+assert_contains "$(cat "${REPO_UNDER_TEST}/bin/apply")" 'systemd_residual_defects' \
+    "the applier uses the same residual filter"
+# shellcheck disable=SC2016  # the needle is a literal parser fragment, not an expansion
+assert_not_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" 'cmd="${line#*Command }"' \
+    "verify-units does not carry a second tolerance parser"
 assert_not_contains "$(cat "${REPO_UNDER_TEST}/tests/verify-units.sh")" "failed to parse" \
     "verify-units does not carry a second copy of the pattern"
 

@@ -288,54 +288,8 @@ validate_nginx() {
     fi
 }
 
-# A unit's Exec* command can be tolerated as "not executable" only when the
-# path is one this transaction installs (the marker, the applier wrapper), a
-# host binary that lives outside the validator's isolated root (bun), or an
-# executable a project's manifest explicitly declares its own deploy ships
-# (`deploy_exec`). A typo in any Exec* line names none of those, so it is a real
-# failure.
-systemd_exec_tolerated() {
-    local cmd="$1" i exec
-    case " ${SYSTEMD_EXEC_ALLOWLIST} " in
-        *" ${cmd} "*) return 0 ;;
-    esac
-    for i in $(seq 0 $((ART_COUNT - 1))); do
-        [ "${ART_SKIP[i]}" -eq 0 ] || continue
-        [ "${ART_RESOLVED_DST[i]}" = "${TARGET_ROOT}${cmd}" ] && return 0
-    done
-    for exec in "${DEPLOY_EXECS[@]}"; do
-        [ "${cmd}" = "${exec}" ] && return 0
-        [ "${cmd}" = "${TARGET_ROOT}${exec}" ] && return 0
-    done
-    return 1
-}
-
-systemd_unit_tolerated() {
-    local unit="$1"
-    case " ${SYSTEMD_UNIT_ALLOWLIST} " in
-        *" ${unit} "*) return 0 ;;
-    esac
-    return 1
-}
-
-# seed_systemd_root <root> — stub the standard targets systemd assumes, so
-# verifying in an empty root judges this file rather than failing every unit
-# with "Unit sysinit.target not found". The stubs are inert descriptions; a real
-# dependency (postgresql.service) stays the allowlist's business.
-seed_systemd_root() {
-    local root="$1" unit
-    for unit in sysinit.target basic.target multi-user.target network.target \
-        network-online.target remote-fs.target local-fs.target local-fs-pre.target \
-        swap.target shutdown.target umount.target sockets.target timers.target \
-        paths.target slices.target cryptsetup.target integritysetup.target \
-        veritysetup.target getty.target rescue.target emergency.target; do
-        printf '[Unit]\nDescription=verification stub for an isolated root\n' \
-            >"${root}/etc/systemd/system/${unit}"
-    done
-}
-
 validate_systemd() {
-    local staged="$1" label="$2" name="$3" root output status=0 residual="" line cmd unit
+    local staged="$1" label="$2" name="$3" root output status=0 residual
     command -v systemd-analyze >/dev/null 2>&1 ||
         die "${label}: systemd-analyze is not installed, so the unit cannot be validated"
     # Verify against a private root holding only this unit. A plain verify loads
@@ -351,30 +305,16 @@ validate_systemd() {
     # systemd-analyze reports a malformed directive as a warning and exits 0 in
     # some versions, so parse errors are promoted to failures here rather than
     # trusting the exit code.
-    if printf '%s' "${output}" | grep -qiE "${SYSTEMD_DEFECT_RE}"; then
+    if systemd_output_is_defective "${output}"; then
         die "$(redact_values "${label}: systemd-analyze reported a defect: ${output}")"
     fi
     # A candidate is validated BEFORE its transaction is installed, so the
-    # dependency and executable it names may legitimately not exist yet. Those
-    # two classes are tolerated only for a known unit dependency and for a
-    # command this transaction installs (or a host binary in the allowlist);
-    # anything else that made the tool exit nonzero is a real error.
-    while IFS= read -r line; do
-        [ -n "${line}" ] || continue
-        case "${line}" in
-            *"Command "*" is not executable"*)
-                cmd="${line#*Command }"
-                cmd="${cmd%% is not executable*}"
-                systemd_exec_tolerated "${cmd}" && continue
-                ;;
-            *"Unit "*" not found"*)
-                unit="${line#*Unit }"
-                unit="${unit%% not found*}"
-                systemd_unit_tolerated "${unit}" && continue
-                ;;
-        esac
-        residual="${residual}${line}"$'\n'
-    done <<<"${output}"
+    # dependency and executable it names may legitimately not exist yet. The
+    # shared filter (bin/lib/systemd.sh) tolerates exactly those two forward
+    # reference classes; anything left that made the tool exit nonzero is a
+    # real error. tests/verify-units.sh applies the same filter to the same
+    # files, so CI cannot be green on a unit this gate would refuse.
+    residual="$(systemd_residual_defects "${output}")"
     if [ "${status}" -ne 0 ] && [ -n "${residual}" ]; then
         die "$(redact_values "${label}: systemd-analyze verify failed: ${residual}")"
     fi
