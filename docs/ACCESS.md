@@ -118,6 +118,7 @@ refused, an app with no units (homepage) refuses every verb, and `status` exits
 | `kajianq` | `kajianq-api.service` (Bun), reads `/srv/kajianq` read-only, Postgres role `kajianq` on loopback | `/etc/kajianq/api.env`, systemd-supplied | sudo, read another app's env or tree, bind a public interface |
 | `rumaq-scraper` | nightly oneshot, self-check, Scrape Now agent; owns `/srv/rumaq-scraper`, writes only `/var/lib/rumaq-scraper` | `/etc/rumaq/scraper.env` | sudo, write another app's files, touch `/etc` |
 | `www-data` | nginx workers; reads `/srv/homepage`, `/srv/gunbatte/website`, `/srv/kajianq/web`; writes only its own logs | — | shell, sudo, read a 0700 tree |
+| `dokumenq` | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`); owns `/srv/dokumenq` | `/etc/dokumenq/dokumenq.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
 
 ## Security boundary
 

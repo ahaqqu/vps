@@ -46,7 +46,8 @@ What the helper does, in order:
    total must fit `max_unpacked_bytes` plus staging headroom.
 2. **Unpack** into a fresh root-created `mktemp -d` inside the root-owned staging
    base (`/srv/vps-staging`, `/srv/kajianq.vps-staging`,
-   `/srv/gunbatte.vps-staging`, `/srv/rumaq-scraper.vps-staging`), with
+   `/srv/gunbatte.vps-staging`, `/srv/rumaq-scraper.vps-staging`,
+   `/srv/dokumenq.app.vps-staging`), with
    `--no-same-owner --no-same-permissions`.
 3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across,
    and rename the new tree into place (no release/current symlink; downtime accepted).

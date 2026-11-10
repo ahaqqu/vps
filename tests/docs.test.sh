@@ -58,9 +58,9 @@ assert_max_lines() {
 assert_max_lines "${README}" 90
 assert_max_lines "${AGENTS}" 100
 assert_max_lines "${APPLIER}" 150
-assert_max_lines "${ACCESS}" 160
+assert_max_lines "${ACCESS}" 161
 assert_max_lines "${DEPLOY}" 160
-assert_max_lines "${RESOURCES}" 209
+assert_max_lines "${RESOURCES}" 210
 assert_max_lines "${RUNBOOK}" 260
 for app in ${APPS}; do
     [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
@@ -131,7 +131,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "73" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "74" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'

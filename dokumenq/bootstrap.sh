@@ -163,9 +163,15 @@ ensure_cert() {
                     || die "standalone issuance failed"
                 ;;
             *)
-                log "Self-signed alternative (issue for real after the merge):"
+                log "Self-signed alternative (unblocks the merge; replace after install):"
+                log "  sudo install -d -m 755 /etc/letsencrypt/live/${DOMAIN}"
                 log "  sudo openssl req -x509 -nodes -newkey rsa:2048 -days 1 \\"
                 log "    -keyout ${TLS_KEY} -out ${TLS_CERT} -subj '/CN=${DOMAIN}'"
+                log "  AFTER the PR installs and the service is up, swap in the real cert:"
+                log "    sudo rm ${TLS_CERT} ${TLS_KEY}"
+                log "    sudo certbot certonly --webroot -w /var/www/html -d ${DOMAIN}"
+                log "  (a kept self-signed pair makes the kept-existing branch skip real"
+                log "   issuance — removing it is what re-enables certbot)"
                 die "no ACME path available; follow the printed fallback"
                 ;;
         esac
@@ -220,16 +226,16 @@ cmd_verify() {
         log "service not active — starting it"
         systemctl start dokumenq.service
     fi
-    local i
-    for i in $(seq 1 30); do
-        systemctl is-active --quiet dokumenq.service && break
+    # Type=simple reports active immediately, so probe the HEALTH ENDPOINT
+    # with retries instead of systemd state (D29-2-B).
+    local up=0
+    for _ in $(seq 1 30); do
+        if curl -fsS "${HEALTHZ}" >/dev/null 2>&1; then up=1; break; fi
         sleep 0.5
     done
-    systemctl is-active --quiet dokumenq.service || die "dokumenq.service did not become active (journalctl -u dokumenq -n 50)"
-    log "ok: service active"
-
-    curl -fsS "${HEALTHZ}" >/dev/null || die "loopback health check failed: curl ${HEALTHZ}"
-    log "ok: ${HEALTHZ} answers"
+    [ "${up}" -eq 1 ] ||
+        die "loopback health never answered ${HEALTHZ} after 15s (journalctl -u dokumenq -n 50)"
+    log "ok: service active, ${HEALTHZ} answers"
     if [ -x /srv/vps-ops/doctor.sh ]; then
         /srv/vps-ops/doctor.sh | grep -i dokumenq || log "note: doctor.sh printed nothing dokumenq-specific yet"
     fi
@@ -250,13 +256,13 @@ cmd_register_app() {
         printf '%s' "${body}" | python3 -m json.tool >/dev/null || die "body is not valid JSON: ${body}"
     fi
     [ -s "${SECRETS_DIR}/admin.token" ] || die "admin token missing — run $0 pre-merge first"
-    local hdr
-    hdr="$(mktemp)"
-    trap 'rm -f "${hdr}"' EXIT
-    printf 'Authorization: Bearer %s\n' "$(cat "${SECRETS_DIR}/admin.token")" >"${hdr}"
-    printf '%s\n' "POST ${body}"
-    curl -fsS -X POST 'http://127.0.0.1:8081/v1/internal/admin/apps' \
-        -H @"${hdr}" -H 'Content-Type: application/json' -d "${body}"
+    printf 'POST %s\n' "${body}"
+    # The bearer header is piped straight into curl via -H @- (curl >= 7.55):
+    # the token never touches a file, an argv, or a /tmp inode, and no trap
+    # cleanup can leak it.
+    printf 'Authorization: Bearer %s\n' "$(cat "${SECRETS_DIR}/admin.token")" \
+        | curl -fsS -X POST 'http://127.0.0.1:8081/v1/internal/admin/apps' \
+            -H @- -H 'Content-Type: application/json' -d "${body}"
     printf '\n'
     log "the response's app secret is shown ONCE and only here:"
     log "  put it straight into the consuming app's secret store (a Cloudflare"

@@ -37,5 +37,7 @@ writes; `/srv/dokumenq.app` is the swapped binary tree.
 Migrating to a new box is the same sequence: point DNS at the new box, then
 BEFORE `pre-merge` rsync `/srv/dokumenq/` and `/etc/dokumenq/` across from
 the machine you are leaving (its unit stopped) — the script keeps existing
-files and adds only what is missing. The step-by-step owner sequence lives
+files and adds only what is missing. Ownership is uid-based: on a box whose
+`dokumenq` uid differs, `chown -R dokumenq:dokumenq /srv/dokumenq` after the
+rsync (the state root must stay owned by the service user). The step-by-step owner sequence lives
 in RumaQ's `docs/MANUAL_ACTIONS.md` (DQ-A…F).
