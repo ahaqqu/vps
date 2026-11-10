@@ -82,7 +82,7 @@ transaction, including the artifacts that passed.
   when unnamed), and keeps its own five temp paths under a scratch prefix, so
   validation never touches `/var/lib/nginx`.
 - `systemd-analyze verify` on the units with parse warnings promoted to failures
-  (an `Exec*` typo naming a command the transaction does not install fails).
+  (an `Exec*` typo naming no installed, allowlisted or `deploy_exec` command fails).
 - `logrotate --debug` on the stanza. A `su` directive is checked for shape and
   for both accounts existing, then rewritten to `su root root` only in the copy
   `--debug` reads (the unit has `NoNewPrivileges=yes`, so logrotate cannot
@@ -139,7 +139,7 @@ pre-states, never values; validator output passes through `redact_values`.
 | --- | --- |
 | `shellcheck` | every shell script parses and passes lint |
 | `applier tests` | `bash tests/run.sh`: guard, render, validation, transaction, rollback, recovery, secret, plan, retire, deploy-helper and docs invariants on fixture trees; then `sudo bash tests/vps-deploy-root.test.sh` for the root-owned rollback path |
-| `config validation` | `tests/verify-units.sh`, `tests/config-container.sh` (real `visudo`/`logrotate` in a Debian 12 container with failing negative controls), `tests/nginx-container.sh` (`nginx -t` on each rendered site), `bin/check-secrets` |
+| `config validation` | `tests/verify-units.sh` (every shipped unit through the applier's own defect and residual/tolerance rules, plus a non-tolerated-command control), `tests/config-container.sh` (real `visudo`/`logrotate` in a Debian 12 container with failing negative controls), `tests/nginx-container.sh` (`nginx -t` on each rendered site), `bin/check-secrets` |
 | `plan` | `bin/plan --repo head --base base` posts the rendered diff and artifact/directory add/remove summary on the pull request; posting is cosmetic, the render is the gate |
 
 ## State and status
