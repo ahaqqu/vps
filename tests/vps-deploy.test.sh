@@ -120,7 +120,7 @@ STUB
 
 write_config() {
     local upload_user="${1:-$(id -un)}" max_bytes="${2:-1048576}" kind="${3:-service}" max_unpacked_bytes="${4:-1048576}"
-    local units="${5-demo.service}"
+    local units="${5-demo.service}" preserve="${6-ladder.db replays}"
     cat >"${ETC}/demo.conf" <<EOF
 app=demo
 kind=${kind}
@@ -132,7 +132,7 @@ upload_user=${upload_user}
 units=${units}
 health_url=http://127.0.0.1:9/health
 health_retries=1
-preserve=ladder.db replays
+preserve=${preserve}
 publish=website:${PUBLISH}
 target_owner=$(id -un)
 target_group=$(id -gn)
@@ -163,6 +163,11 @@ run_helper() {
         export VPS_DEPLOY_ETC_DIR="${ETC}"
         export VPS_DEPLOY_LOCK_DIR="${LOCK}"
         export FAKE_DIR FAKE_STATE FAKE_LOG
+        # VPS_TREE_CHOWN is the ownership recorder: the fixture cannot chown, so
+        # the helper substitutes this command and a case asserts what it asked
+        # for instead of what the filesystem says
+        # (tests/vps-deploy-root.test.sh asserts the real owner as root).
+        [ -z "${VPS_TREE_CHOWN:-}" ] || export VPS_TREE_CHOWN VPS_TREE_CHOWN_LOG
         # shellcheck source=vps/bin/vps-deploy
         . "${HELPER}"
         APP="${app}"
@@ -671,5 +676,81 @@ assert_state "v8" "the rollback restored the previous tree"
 assert_file_exists "${TARGET}.failed/index.html" "the rollback kept the undone tree"
 assert_contains "$(cat "${FAKE_LOG}")" "systemctl restart demo.service" \
     "the rollback restarted the declared unit"
+
+# --- 23. ownership never reaches a preserved path ------------------------
+# A rollback restores the previous tree with the preserved state already inside
+# it, so a plain chown -R there would hand that state to target_owner. It is
+# runtime data, not the artifact: RumaQ's browsers/ must stay rumaq-deploy's
+# because that identity installs the Chromium revision a bumped
+# playwright-core expects (the heal documented in ahaqqu/RumaQ-pipeline
+# scripts/deploy/browser-revision.sh), and gunbatte's ladder.db must keep the
+# owner that writes it. The fixture cannot chown, so VPS_TREE_CHOWN records
+# every call and the case asserts on what the helper asked for. The recorder
+# only ever sees the tree root under a recursive chown — that is the sweep that
+# takes state — so a contract with a preserved path must hand over the tree path
+# by path, and `-R` must never appear.
+chown_log="${SANDBOX}/tree-chown.log"
+cat >"${SANDBOX}/record-tree-chown" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"${VPS_TREE_CHOWN_LOG:?}"
+STUB
+chmod +x "${SANDBOX}/record-tree-chown"
+
+# the state the cases preserve has to exist for the swap to carry it across
+printf 'best score\n' >"${TARGET}/ladder.db"
+mkdir -p "${TARGET}/replays"
+printf 'replay\n' >"${TARGET}/replays/r1"
+
+# 23a. a swap hands the artifact to target_owner and leaves state alone
+build_artifact v9
+: >"${chown_log}"
+VPS_TREE_CHOWN="${SANDBOX}/record-tree-chown" VPS_TREE_CHOWN_LOG="${chown_log}" run_helper demo
+assert_status 0 "a deploy with preserved state succeeds"
+assert_contains "$(cat "${chown_log}")" "${STAGING}" \
+    "a swap hands the staged artifact tree to the contract owner"
+assert_contains "$(cat "${chown_log}")" "index.html" \
+    "a swap walks the staged tree and hands each installed path to the contract owner"
+assert_not_contains "$(cat "${chown_log}")" "-R" \
+    "a contract with a preserved path is never applied with a recursive chown"
+assert_not_contains "$(cat "${chown_log}")" "ladder.db" "a swap never chowns the preserved file"
+assert_not_contains "$(cat "${chown_log}")" "replays" "a swap never chowns the preserved directory"
+
+# 23b. the same on the rollback path, where the state is already back inside
+# the restored tree and a chown -R would have taken it
+build_artifact v10
+touch "${FAKE_DIR}/curl-fail"
+: >"${chown_log}"
+VPS_TREE_CHOWN="${SANDBOX}/record-tree-chown" VPS_TREE_CHOWN_LOG="${chown_log}" run_helper demo
+assert_ne "${LAST_STATUS}" "0" "the ownership case fails the deploy on purpose"
+assert_contains "${LAST_OUTPUT}" "rolling the swap back" "the helper rolled back"
+assert_contains "$(cat "${chown_log}")" "${TARGET}" \
+    "a rollback still hands the restored artifact tree to the contract owner"
+assert_contains "$(cat "${chown_log}")" "index.html" \
+    "a rollback walks the restored tree and hands each artifact path to the contract owner"
+assert_not_contains "$(cat "${chown_log}")" "-R" \
+    "a rollback never sweeps the restored tree recursively"
+assert_not_contains "$(cat "${chown_log}")" "ladder.db" "a rollback never chowns the preserved file"
+assert_not_contains "$(cat "${chown_log}")" "replays" "a rollback never chowns the preserved directory"
+rm -f "${FAKE_DIR}/curl-fail"
+
+# 23c. a preserved name is literal even when it looks like a glob: -path
+# matches with fnmatch, so `glob*state` must exclude that one directory and not
+# every sibling it would match as a pattern
+rm -f "${TARGET}/ladder.db"
+rm -rf "${TARGET}/replays"
+mkdir -p "${TARGET}/glob*state" "${TARGET}/globXstate"
+printf 'kept\n' >"${TARGET}/glob*state/keep"
+printf 'not-preserved\n' >"${TARGET}/globXstate/gone"
+write_config "$(id -un)" 1048576 service 1048576 demo.service 'glob*state'
+build_artifact v11
+touch "${FAKE_DIR}/curl-fail"
+: >"${chown_log}"
+VPS_TREE_CHOWN="${SANDBOX}/record-tree-chown" VPS_TREE_CHOWN_LOG="${chown_log}" run_helper demo
+assert_ne "${LAST_STATUS}" "0" "the glob-shaped name case fails the deploy on purpose"
+assert_not_contains "$(cat "${chown_log}")" "glob*state" \
+    "a preserved name with a glob character is matched literally"
+assert_contains "$(cat "${chown_log}")" "globXstate" \
+    "the name the pattern would have matched is still handed to the contract owner"
+rm -f "${FAKE_DIR}/curl-fail"
 
 finish
