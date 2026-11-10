@@ -1,0 +1,45 @@
+# dokumenq/sudoers/dokumenq-deploy — the dokumenq deploy identity's entire
+# root grant, installed by the applier at /etc/sudoers.d/dokumenq-deploy
+# (root:root 0440) after `visudo -cf` accepts it.
+#
+# The identity is `dokumenq-deploy`, created by bin/bootstrap for the
+# DokumenQ repository only (docs/ACCESS.md maps the repository key to it). It
+# is NOT the account the service runs as: dokumenq.service runs as the
+# unprivileged `dokumenq` user, and the state root /srv/dokumenq is owned by
+# that user. The deploy identity never owns either, so it cannot write the
+# deployed bytes or the state directly even unprivileged; its privileged
+# operations are `vps-deploy dokumenq` (deploy and rollback) and the four
+# bounded service verbs for the units the contract declares.
+#
+# The service verbs (start, stop, restart, status) act only on the `.service`
+# units in /etc/vps/deploy/dokumenq.conf — today `dokumenq.service`. They are
+# not a systemctl grant: the unit name comes from the root-installed
+# contract, a `.timer` is refused, and the helper still refuses
+# daemon-reload, unit-file edits and every other app's units.
+#
+# Ingress and host configuration remain PR-only through the vps repository
+# and the root applier; this grant cannot edit a site, a unit, a timer or
+# /etc. The operator env file and the LoadCredential secrets are root-only
+# operator inputs this identity cannot read (dokumenq/bootstrap.sh, run by
+# the owner).
+#
+# The read-only diagnostics are for the shared doctor gate every deploy ends
+# with (`nginx -t` validates, `certbot certificates` lists; neither writes).
+#
+# Exact commands, absolute paths, no wildcards: a wildcard argument in
+# sudoers is the classic privilege-escalation footgun. What this grant does
+# NOT give the identity: a root shell, daemon-reload, unit-file edits, any
+# other app's helper invocation, control of a timer or an undeclared unit,
+# ingress/config changes (those are PR-only), any write under /etc, or a read
+# of /etc/dokumenq/dokumenq.env or /etc/dokumenq/secrets/.
+
+Defaults:dokumenq-deploy !requiretty
+
+dokumenq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy dokumenq, \
+                                   /usr/local/sbin/vps-deploy dokumenq --rollback, \
+                                   /usr/local/sbin/vps-deploy dokumenq start, \
+                                   /usr/local/sbin/vps-deploy dokumenq stop, \
+                                   /usr/local/sbin/vps-deploy dokumenq restart, \
+                                   /usr/local/sbin/vps-deploy dokumenq status, \
+                                   /usr/sbin/nginx -t, \
+                                   /usr/bin/certbot certificates

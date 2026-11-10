@@ -168,7 +168,7 @@ VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 # DokumenQ (DokumenQ DESIGN.md §7.2): the single self-contained state root,
 # the future deploy-contract staging tree, and the root-only env/secrets dir.
-VPS_DIR_NAMESPACE_dokumenq="/srv/dokumenq /srv/dokumenq.vps-staging /etc/dokumenq"
+VPS_DIR_NAMESPACE_dokumenq="/srv/dokumenq /srv/dokumenq.app /srv/dokumenq.app.vps-staging /etc/dokumenq"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_vps="/etc/vps/deploy /srv/vps-incoming /srv/vps-staging"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below

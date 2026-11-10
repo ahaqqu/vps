@@ -58,11 +58,15 @@ assert_max_lines() {
 assert_max_lines "${README}" 90
 assert_max_lines "${AGENTS}" 100
 assert_max_lines "${APPLIER}" 150
-assert_max_lines "${ACCESS}" 150
-assert_max_lines "${DEPLOY}" 150
-assert_max_lines "${RESOURCES}" 204
+assert_max_lines "${ACCESS}" 160
+assert_max_lines "${DEPLOY}" 160
+assert_max_lines "${RESOURCES}" 209
 assert_max_lines "${RUNBOOK}" 260
-for app in ${APPS}; do assert_max_lines "${ROOT}/${app}/README.md" 35; done
+for app in ${APPS}; do
+    [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
+    assert_max_lines "${ROOT}/${app}/README.md" 35
+done
+assert_max_lines "${ROOT}/dokumenq/README.md" 45
 for dir in vps ops host; do assert_max_lines "${ROOT}/${dir}/README.md" 25; done
 
 # --- no historical narration --------------------------------------------
@@ -127,7 +131,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "70" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "73" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -141,14 +145,14 @@ while IFS= read -r row; do
     [ -n "${app}" ] || continue
     app_rows=$((app_rows + 1))
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq) ok ;;
         *) bad "application '${app}' has no project Owner" ;;
     esac
     assert_contains "${app}" "https://github.com/ahaqqu/" "application '${app}' links its repository"
     config="$(trim "${config}" | tr -d '`')"
     [ -e "${ROOT}/${config}" ] || bad "application '${app}' config path '${config}' is missing"
 done < <(section "${RESOURCES}" '## Applications' | grep '^|' | awk 'NR>2')
-assert_eq "${app_rows}" "4" "the Applications table lists every app"
+assert_eq "${app_rows}" "5" "the Applications table lists every app"
 
 # --- DNS table: header, count, owners, doctor agreement ------------------
 DNS_HDR='| Name | Type | Target | Proxy | Serves | Owner |'
@@ -217,11 +221,11 @@ while IFS='|' read -r name _group home _shell app _upload; do
     assert_contains "$(cat "${ACCESS}")" "${home}/.ssh/authorized_keys" \
         "ACCESS names ${name}'s authorized_keys path"
 done <"${IDENTITIES}"
-assert_eq "${identity_rows}" "4" "four deploy identities are declared"
-assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "4" \
+assert_eq "${identity_rows}" "5" "five deploy identities are declared"
+assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "5" \
     "no app shares a deploy identity"
 
-for app in homepage gunbatte rumaq; do
+for app in homepage gunbatte rumaq dokumenq; do
     identity="${APP_IDENTITY[${app}]}"
     assert_file_exists "${ROOT}/${app}/deploy.conf"
     assert_file_exists "${ROOT}/${app}/manifest"
@@ -259,7 +263,7 @@ while IFS='|' read -r _project kind _src dst _rest; do
     sudoers_destinations=$((sudoers_destinations + 1))
     assert_contains "$(cat "${ACCESS}")" "${dst}" "ACCESS documents the sudoers destination ${dst}"
 done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
-assert_eq "${sudoers_destinations}" "4" "four sudoers fragments are installed"
+assert_eq "${sudoers_destinations}" "5" "five sudoers fragments are installed"
 
 # KajianQ's deploy: the shared contract is installed and the helper is granted,
 # so the helper owns the swap and the API restart.

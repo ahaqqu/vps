@@ -24,6 +24,7 @@ and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
 | [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
+| [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
@@ -67,6 +68,9 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/vps-staging` | staging base | fresh `mktemp -d` tree per deploy | vps | `vps/manifest` | Root-only 0700; same filesystem as the `/srv` targets |
 | `/srv/gunbatte.vps-staging` | staging base | fresh root-owned tree beside `/home/kajianq-deploy/gunbatte` | gunbatte | `gunbatte/manifest` | Root-only 0700; outside every deploy identity's home |
 | `/srv/kajianq.vps-staging` | staging base | fresh root-owned tree beside `/srv/kajianq` | kajianq | `kajianq/manifest` | Root-only 0700; same filesystem as the target; declared by the manifest |
+| `/srv/dokumenq` | state root | DokumenQ data, manifest DB, snapshots, config | dokumenq | `dokumenq/manifest` | `dokumenq:dokumenq` 0700; the unit's only writable path; a migration rsyncs it with the unit stopped |
+| `/srv/dokumenq.app` | deployed tree | the swapped `dokumenq` binary | dokumenq | `dokumenq/manifest` | `root:root` 755; only `vps-deploy` writes it; the state root is outside the swap |
+| `/srv/dokumenq.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/dokumenq.app` | dokumenq | `dokumenq/manifest` | Root-only 0700; same filesystem as the target |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
 | `/etc/dokumenq` | config dir | `dokumenq.env`, `secrets/` | dokumenq | `dokumenq/manifest` | Root-only 0750; secrets subdir 0700 (LoadCredential sources) |

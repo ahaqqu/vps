@@ -18,7 +18,11 @@ Type=simple
 User=dokumenq
 Group=dokumenq
 EnvironmentFile=/etc/dokumenq/dokumenq.env
-ExecStart=/usr/local/bin/dokumenq
+# The binary arrives via the deploy contract (deploy.conf): vps-deploy swaps
+# the root-owned /srv/dokumenq.app tree and restarts this unit. The service
+# user only executes the binary — it cannot write the app tree (root-owned
+# 755) and its state lives under /srv/dokumenq (ReadWritePaths below).
+ExecStart=/srv/dokumenq.app/dokumenq
 
 # Graceful drain on SIGTERM (§7.1); restarts page instead of spin.
 Restart=on-failure
