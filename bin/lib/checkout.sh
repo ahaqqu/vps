@@ -50,9 +50,13 @@ require_checkout_ownership() {
 # Refuses a checkout that is not the protected branch, is dirty, or carries a
 # commit the remote protected branch does not have. A checkout that is merely
 # behind is fast-forwarded; one that diverged is refused, never merged. Sets
-# CHECKOUT_COMMIT on success.
+# CHECKOUT_COMMIT on success and CHECKOUT_FF=1 when it fast-forwarded — the
+# caller must treat every file of the tree it sourced before this call as
+# stale (bin/apply re-execs; see the note there).
 verify_checkout() {
     local repo="$1" fixture="$2" key="${3:-}" branch dirty local_sha remote_sha
+    # shellcheck disable=SC2034  # read by bin/apply through the global
+    CHECKOUT_FF=0
     git -C "${repo}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
         die "${repo} is not a git checkout"
     require_checkout_ownership "${repo}" "${fixture}"
@@ -76,6 +80,8 @@ verify_checkout() {
             log "fast-forwarding ${local_sha:0:12} -> ${remote_sha:0:12}"
             git -C "${repo}" merge --ff-only --quiet "origin/${VPS_PROTECTED_BRANCH}" ||
                 die "refusing: fast-forward to origin/${VPS_PROTECTED_BRANCH} failed"
+            # shellcheck disable=SC2034  # read by bin/apply through the global
+            CHECKOUT_FF=1
         else
             die "refusing: the checkout has commits that are not on origin/${VPS_PROTECTED_BRANCH} (unpushed or unmerged)"
         fi

@@ -206,7 +206,9 @@ cmd_verify() {
         fi
     }
 
-    if [ -f "${ENV_FILE}" ] && ! grep -q 'CHANGE_ME' "${ENV_FILE}"; then
+    # The anchored form: the template's own comment mentions CHANGE_ME, so a
+    # bare grep false-fails on a correctly provisioned file (box, 2026-11-11).
+    if [ -f "${ENV_FILE}" ] && ! grep -q '^DOKUMENQ_[A-Z_]*=CHANGE_ME' "${ENV_FILE}"; then
         log "ok: env file present and edited"
     else
         printf '[bootstrap] FAIL: %s missing or still carries CHANGE_ME\n' "${ENV_FILE}" >&2; failed=1

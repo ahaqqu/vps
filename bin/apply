@@ -60,6 +60,10 @@
 
 set -Eeuo pipefail
 
+# The argument loop below shifts the positionals away; the post-fast-forward
+# re-exec needs the original invocation verbatim.
+ORIGINAL_ARGS=("$@")
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TARGET_ROOT="/"
@@ -1529,6 +1533,23 @@ fi
 if [ "${MODE}" = "install" ] || [ "${MODE}" = "dry-run" ]; then
     verify_checkout "${REPO}" "${FIXTURE}" "${SSH_KEY}"
     COMMIT="${CHECKOUT_COMMIT}"
+    # This process sourced bin/lib.sh (namespace map, validators, every other
+    # rule) at startup — from the tree as it was BEFORE the fetch above. A
+    # fast-forward just rewrote that tree, so the rules are one revision stale
+    # while parse_manifests reads the commit's manifests. A commit that changes
+    # both a manifest and the lib it depends on (a new namespace for new dir
+    # rows, a new validator) would fail its first pass and only converge on the
+    # next timer tick (box incident 2026-11-11: vps-apply refused the dokumenq
+    # contract for exactly one pass). Re-exec once so every rule comes from the
+    # tree being applied; the tree is current now, so the re-exec fast-forwards
+    # nothing.
+    if [ "${CHECKOUT_FF:-0}" -eq 1 ]; then
+        if [ -n "${VPS_APPLY_AFTER_FF:-}" ]; then
+            die "fast-forwarded a second time in one pass; run again — the first re-exec must have seen a moving origin"
+        fi
+        export VPS_APPLY_AFTER_FF=1
+        exec "${BASH_SOURCE[0]}" "${ORIGINAL_ARGS[@]}"
+    fi
 else
     git -C "${REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
         die "${REPO} is not a git checkout; --check and --rollback read the commit, not the tree"
