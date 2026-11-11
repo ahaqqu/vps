@@ -317,4 +317,79 @@ if [ "${status}" != "500" ] || ! grep -q 'Internal Server Error' "${WORK}/readon
     exit 1
 fi
 
+# --- the dokumenq client-IP contract (DokumenQ issue #10) ----------------------
+#
+# The DokumenQ service keys its §5.7 per-IP rate limit and §5.5 audit rows on
+# the client address carried in X-Forwarded-For — trusted ONLY because this
+# vhost OVERWRITES the header with $remote_addr and the app's trust list is
+# loopback-only. This case starts the real site with a capture upstream on
+# the app port and proves the propagation shape end to end: a client-supplied
+# (spoofed) header must NEVER survive the proxy, and the app side must see
+# exactly one peer address — overwrite, not append, not passthrough. The two
+# silent regressions (the directive removed, or flipped to
+# $proxy_add_x_forwarded_for) both fail the assertion: with them, the header
+# reaching the app is attacker-shaped, and per-client keying collapses back
+# into whatever the request claimed.
+
+# The unprivileged run cannot write /var/log/nginx; same treatment as the
+# kajianq case above.
+sed 's|/var/log/nginx/dokumenq|/tmp/dokumenq|g' "${WORK}/site-dokumenq.conf" \
+    >"${WORK}/site-dokumenq-run.conf"
+chmod 644 "${WORK}/site-dokumenq-run.conf"
+
+# The capture upstream lives beside the rendered site in the same http-level
+# include (one network namespace) on the app's real listener shape, echoing
+# the forwarded header it received ($http_x_forwarded_for is the RAW header
+# the upstream server block saw — empty when absent).
+cat >"${WORK}/site-dokumenq-upstream.conf" <<'CONF'
+include /w/site-dokumenq-run.conf;
+server {
+    listen 127.0.0.1:8080;
+    location / { default_type text/plain; return 200 "xff=[$http_x_forwarded_for]"; }
+}
+CONF
+nginx_validator_conf /tmp/validate-dq /w/site-dokumenq-upstream.conf >"${WORK}/nginx-dq.conf"
+
+NAME_DQ="dokumenq-xff-$$"
+docker rm -f "${NAME_DQ}" >/dev/null 2>&1 || true
+docker run -d --name "${NAME_DQ}" --user 33:33 \
+    -v "${WORK}:/w:ro" \
+    -p 127.0.0.1::443 "${IMAGE}" \
+    /bin/sh -c 'mkdir -p /tmp/validate-dq && exec /usr/sbin/nginx -c /w/nginx-dq.conf -p /tmp/validate-dq -g "daemon off;"' >/dev/null ||
+    fail "the dokumenq site container did not start"
+
+dq_url="$(printf 'https://127.0.0.1:%s' "$(docker port "${NAME_DQ}" 443/tcp | head -1 | sed 's/.*://')")"
+for _ in $(seq 1 50); do
+    if curl -k -sS -o /dev/null --max-time 1 "${dq_url}/v1/healthz" 2>/dev/null; then
+        break
+    fi
+    sleep 0.2
+done
+curl -k -sS -o /dev/null --max-time 1 "${dq_url}/v1/healthz" 2>/dev/null ||
+    { printf 'nginx-container: the dokumenq site container did not come up\n' >&2; docker logs "${NAME_DQ}" >&2 || true; exit 1; }
+
+# $1: curl args; echoes the upstream's xff=[...] body for any proxied path.
+dq_xff() {
+    curl -k -sS --max-time 5 "$@" "${dq_url}/v1/documents"
+}
+
+single_ip='^xff=\[[0-9]{1,3}(\.[0-9]{1,3}){3}\]$'
+spoofed="$(dq_xff -H 'X-Forwarded-For: 6.6.6.6')"
+plain="$(dq_xff)"
+
+docker rm -f "${NAME_DQ}" >/dev/null 2>&1 || true
+
+# Overwrite with the peer: exactly one dotted quad, nothing else.
+if ! printf '%s' "${spoofed}" | grep -qE "${single_ip}"; then
+    fail "a spoofed request did not reach the app as exactly one peer address (got: ${spoofed})"
+fi
+if printf '%s' "${spoofed}" | grep -q '6.6.6.6'; then
+    fail "a client-supplied X-Forwarded-For survived the proxy — per-client keying is attacker-shapeable (got: ${spoofed})"
+fi
+# Without a client header the directive must still fire (removal regression:
+# the upstream would echo an empty header).
+if ! printf '%s' "${plain}" | grep -qE "${single_ip}"; then
+    fail "without a client header the proxy did not set XFF to the peer — proxy_set_header drift (got: ${plain})"
+fi
+
 printf 'nginx-container: OK\n'
