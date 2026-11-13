@@ -3,7 +3,7 @@
 The inventory an incident starts from: the box, applications, every declared
 resource with its owner and config path, DNS, shared runtimes and root-only env
 files. The owner is the directory carrying the artifact (`kajianq`, `homepage`,
-`gunbatte`, `rumaq`) or `host`/`vps`/`ops`; the config path is the file here that
+`gunbatte`, `rumaq`, `dokumenq`, `autq`, `autq-staging`) or `host`/`vps`/`ops`; the config path is the file here that
 declares it, and an owner change updates the manifest in the same pull request.
 [ACCESS](ACCESS.md) has grants, [DEPLOY](DEPLOY.md) the contract, [APPLIER](APPLIER.md)
 the grammar.
@@ -13,8 +13,9 @@ the grammar.
 `v2202609422570524352` — `62.83.35.220`, IPv6
 `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (3.9 GiB usable; disk is scarce),
 Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
-`ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`
-and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
+`ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`,
+`kajianq-deploy`, `dokumenq-deploy`, `autq-deploy` and `autq-staging-deploy`.
+Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
 
 ## Applications
 
@@ -25,6 +26,8 @@ and `kajianq-deploy`. Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
 | [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
+| [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only | autq | `autq/manifest` |
+| [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client (D8) | autq-staging | `autq-staging/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
@@ -71,9 +74,17 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/dokumenq` | state root | DokumenQ data, manifest DB, snapshots, config | dokumenq | `dokumenq/manifest` | `dokumenq:dokumenq` 0700; the unit's only writable path; a migration rsyncs it with the unit stopped |
 | `/srv/dokumenq.app` | deployed tree | the swapped `dokumenq` binary | dokumenq | `dokumenq/manifest` | `root:root` 755; only `vps-deploy` writes it; the state root is outside the swap |
 | `/srv/dokumenq.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/dokumenq.app` | dokumenq | `dokumenq/manifest` | Root-only 0700; same filesystem as the target |
+| `/srv/autq.app` | deployed tree | the swapped `autq` binary (production) | autq | `autq/manifest` | `root:root` 755; only `vps-deploy` writes it; state lives outside the swap |
+| `/srv/autq.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/autq.app` | autq | `autq/manifest` | Root-only 0700; same filesystem as the target |
+| `/srv/autq-staging.app` | deployed tree | the swapped `autq` binary (staging instance) | autq | `autq/manifest` | `root:root` 755; deploys land here first; the smoke gates promote the same tree |
+| `/srv/autq-staging.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/autq-staging.app` | autq | `autq/manifest` | Root-only 0700; declared by the `autq` project (a hyphenated project name cannot carry dir rows) |
+| `/var/lib/autq` | state root | SQLite WAL identity database + session store (production) | autq | `autq/manifest` | `autq:autq` 0700; the unit's only writable path; outside the swap |
+| `/var/lib/autq-staging` | state root | SQLite WAL identity database + session store (staging) | autq | `autq/manifest` | `autq:autq` 0700; disjoint from production by design (D8) |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
 | `/etc/dokumenq` | config dir | `dokumenq.env`, `secrets/` | dokumenq | `dokumenq/manifest` | Root-only 0750; secrets subdir 0700 (LoadCredential sources) |
+| `/etc/autq` | config dir | `autq.env`, `secrets/` (production) | autq | `autq/manifest` | Root-only 0750; secrets subdir 0700 (signing keys dir, HMAC key, admin token, Google secret) |
+| `/etc/autq-staging` | config dir | `autq-staging.env`, `secrets/` (staging) | autq | `autq/manifest` | Root-only 0750; disjoint secrets from production (D8); dirs declared by the `autq` project |
 | `/etc/rumaq` | config dir | `scraper.env` | rumaq | `rumaq/manifest` | Root-only 0750; the single env file is 0600 |
 | `/etc/kajianq` | config dir | `api.env`, `proxy.env`, `backup.env`, `deploy.env`, `restic.pass` | kajianq | `kajianq/manifest` | Root-only 0700 |
 | `/etc/vps` | applier config | `deploy.key`, `known_hosts`, `deploy/` | vps | `runbook/BOOTSTRAP.md` | Root-only; deploy configs are 0600 |
@@ -88,10 +99,14 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/rumaq/scraper.env` | env file | scraper keys + ingest URL + publish switch | rumaq | `rumaq/env/scraper.env.example` | Root-only 0600; the single service env; only the owner writes it |
 | `/etc/dokumenq/dokumenq.env` | env file | DokumenQ non-secret service config | dokumenq | `dokumenq/env/dokumenq.env.example` | Root-only 0600; created by the owner before the first apply |
+| `/etc/autq/autq.env` | env file | AutQ non-secret service config (production) | autq | `autq/env/autq.env.example` | Root-only 0600; secrets are LoadCredential sources, never here |
+| `/etc/autq-staging/autq-staging.env` | env file | AutQ non-secret service config (staging) | autq | `autq-staging/env/autq-staging.env.example` | Root-only 0600; staging Google client id, never production's |
 | `/etc/sudoers.d/kajianq-deploy` | sudoers grant | `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + the post-swap cron start + two read-only diagnostics | kajianq | `kajianq/sudoers/kajianq-deploy` | No raw `systemctl` restart; the helper owns the swap and the restart |
 | `/etc/sudoers.d/homepage-deploy` | sudoers grant | `vps-deploy homepage` deploy/rollback + four service verbs (all refuse) + diagnostics | homepage | `homepage/sudoers/homepage-deploy` | The site tree only; no unit, so every service verb refuses |
 | `/etc/sudoers.d/gunbatte-deploy` | sudoers grant | `vps-deploy gunbatte` deploy/rollback + four bounded service verbs + diagnostics | gunbatte | `gunbatte/sudoers/gunbatte-deploy` | No raw systemctl/rsync; no timer |
 | `/etc/sudoers.d/dokumenq-deploy` | sudoers grant | `vps-deploy dokumenq` deploy/rollback + four bounded verbs for `dokumenq.service` + diagnostics | dokumenq | `dokumenq/sudoers/dokumenq-deploy` | No raw systemctl/rsync; no timer; the operator env/secrets are unreadable to the identity |
+| `/etc/sudoers.d/autq-deploy` | sudoers grant | `vps-deploy autq` deploy/rollback + four bounded verbs for `autq.service` + diagnostics | autq | `autq/sudoers/autq-deploy` | No raw systemctl/rsync; no timer; never touches the staging instance |
+| `/etc/sudoers.d/autq-staging-deploy` | sudoers grant | `vps-deploy autq-staging` deploy/rollback + four bounded verbs for `autq-staging.service` + diagnostics | autq | `autq-staging/sudoers/autq-staging-deploy` | The first hop of every AutQ release; the smoke gates own promotion |
 | `/etc/sudoers.d/rumaq-deploy` | sudoers grant | `vps-deploy rumaq` deploy/rollback + four bounded service verbs + diagnostics | rumaq | `rumaq/sudoers/rumaq-deploy` | No raw systemctl/rsync; the live timer is refused |
 | `/home/homepage-deploy/.ssh/authorized_keys` | deploy key | homepage repository key | homepage | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
 | `/home/gunbatte-deploy/.ssh/authorized_keys` | deploy key | gunbatte repository key | gunbatte | `vps/identities` | Created by `bin/bootstrap`; 0600, owned by the identity |
@@ -127,6 +142,8 @@ is SQLite; RumaQ has no database.
 | `/etc/kajianq/api.env` | `kajianq-api.service`, `kajianq-cron.service` | provider keys, database URL, admin credential |
 | `/etc/kajianq/backup.env` | `kajianq-backup.service` | restic repository and password file, database URL |
 | `/etc/dokumenq/dokumenq.env` | `dokumenq.service` | listener addresses, caps, rate limits (§7.3; secrets are LoadCredential files, never here) |
+| `/etc/autq/autq.env` | `autq.service` | listener, public URL (the OIDC issuer), SQLite URL, Google client id (secrets are LoadCredential files, never here) |
+| `/etc/autq-staging/autq-staging.env` | `autq-staging.service` | same shape as production; staging issuer and staging-only Google client id |
 | `/etc/homepage/proxy.env` | applier render (`homepage` site, deploy config) | homepage domain |
 | `/etc/gunbatte/proxy.env` | applier render (unit, site, deploy config) | game/site hostnames, port, app and web-root paths |
 | `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter key, ingest URL and secret, `RUMAQ_PUBLISH` |
@@ -149,6 +166,8 @@ The zone is hand-managed in the Cloudflare dashboard — no IaC owns it. This ta
 | `gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte site | gunbatte |
 | `play.gunbatte.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | gunbatte game (WebSocket) | gunbatte |
 | `dokumenq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | DokumenQ file service | dokumenq |
+| `autq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (production) | autq |
+| `autq-staging.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (staging) | autq-staging |
 | `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API | rumaq |
 | `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
 

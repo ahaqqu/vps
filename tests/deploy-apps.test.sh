@@ -95,7 +95,7 @@ assert_contains "$(cat "${ROOT}/etc/sudoers.d/gunbatte-deploy")" \
 # The installed grant carries the four new bounded service verbs for its own
 # app, exactly once each, and no wildcard. A malformed/duplicated line would
 # still pass visudo, so the rendered bytes are counted here.
-for app in homepage gunbatte rumaq kajianq; do
+for app in homepage gunbatte rumaq kajianq autq autq-staging; do
     grant="${ROOT}/etc/sudoers.d/${app}-deploy"
     for verb in start stop restart status; do
         assert_contains "$(cat "${grant}")" "/usr/local/sbin/vps-deploy ${app} ${verb}" \
@@ -410,7 +410,7 @@ assert_install_root_clean
 reset_fixture
 run_apply
 assert_status 0 "baseline applies for the shared-grammar check"
-for app in homepage gunbatte rumaq kajianq; do
+for app in homepage gunbatte rumaq kajianq autq autq-staging; do
     LAST_STATUS=0
     (
         export VPS_DEPLOY_FIXTURE=1
@@ -532,7 +532,7 @@ esac
 # before it unpacks; the dir row is what creates the base, and the helper
 # refuses one that is not root-owned and private. homepage shares the vps base;
 # gunbatte's contract renders its staging path from the example env.
-for app in homepage gunbatte rumaq kajianq; do
+for app in homepage gunbatte rumaq kajianq autq autq-staging; do
     staging="$(awk -F= '$1 == "staging_dir" {print $2; exit}' "${REPO_UNDER_TEST}/${app}/deploy.conf")"
     if [ -z "${staging}" ]; then
         bad "${app}/deploy.conf has no staging_dir"
@@ -548,6 +548,9 @@ for app in homepage gunbatte rumaq kajianq; do
     esac
     owner="${app}"
     [ "${staging}" = "/srv/vps-staging" ] && owner="vps"
+    # autq-staging declares no dir rows (a hyphenated project name cannot
+    # carry a namespace map); the autq manifest owns its staging base.
+    [ "${app}" = "autq-staging" ] && owner="autq"
     assert_contains "$(cat "${REPO_UNDER_TEST}/${owner}/manifest")" \
         "dir|${staging}|root|root|700" \
         "${app}'s staging base ${staging} is a root:root 700 dir row in ${owner}/manifest"

@@ -29,13 +29,14 @@ merged pull request is the deploy: after the one-time bootstrap there is no
 | gunbatte | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `gunbatte/` | game service and marketing site |
 | RumaQ | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `rumaq/` | nightly price scrape and Scrape Now agent |
 | DokumenQ | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | `dokumenq/` | file service (signed URLs) behind nginx |
+| AutQ | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | `autq/`, `autq-staging/` | central OIDC IdP: production and staging instances |
 | shared | — | `host/`, `ops/`, `vps/` | nginx log rotation, doctor, applier and deploy helper |
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `kajianq/`, `homepage/`, `gunbatte/`, `rumaq/` | one project's host files and its `manifest` (the whole contract) |
+| `kajianq/`, `homepage/`, `gunbatte/`, `rumaq/`, `autq/` | one project's host files and its `manifest` (the whole contract) |
 | `host/` | files more than one project depends on |
 | `ops/` | the shared `doctor.sh`, installed at `/srv/vps-ops/doctor.sh` |
 | `vps/` | the applier wrapper/unit/timer, `vps-deploy`, the deploy identities, and the contract's shared directories |

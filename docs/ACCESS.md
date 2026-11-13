@@ -20,6 +20,8 @@ configuration stay PR-only through this repository and the root applier.
 | `rumaq-deploy` | deploy identity | `bin/bootstrap` + RumaQ's key | key only, no password | `/etc/sudoers.d/rumaq-deploy`: `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` + diagnostics |
 | `kajianq-deploy` | KajianQ deploy identity; gunbatte's service user | `bin/bootstrap` + KajianQ's key | key only, no password | `/etc/sudoers.d/kajianq-deploy`: `vps-deploy kajianq` deploy and `--rollback` + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service` + diagnostics |
 | `dokumenq-deploy` | deploy identity | `bin/bootstrap` + DokumenQ's key | key only, no password | `/etc/sudoers.d/dokumenq-deploy`: `vps-deploy dokumenq` + four verbs for `dokumenq.service` + diagnostics |
+| `autq-deploy` | deploy identity | `bin/bootstrap` + AutQ's key | key only, no password | `/etc/sudoers.d/autq-deploy`: `vps-deploy autq` + four verbs for `autq.service` + diagnostics |
+| `autq-staging-deploy` | deploy identity | `bin/bootstrap` + AutQ's staging key | key only, no password | `/etc/sudoers.d/autq-staging-deploy`: `vps-deploy autq-staging` + four verbs for `autq-staging.service` + diagnostics |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
 (2775). Any member can replace another app's upload file, but the helper refuses
@@ -58,6 +60,8 @@ service verbs and the two read-only doctor diagnostics (`nginx -t`, `certbot cer
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` deploy/rollback + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the helper owns the API restart) |
 | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/dokumenq-deploy` | `dokumenq-deploy` | `/home/dokumenq-deploy/.ssh/authorized_keys` | `vps-deploy dokumenq` deploy/rollback + four verbs for `dokumenq.service` + diagnostics |
+| [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/autq-deploy` | `autq-deploy` | `/home/autq-deploy/.ssh/authorized_keys` | `vps-deploy autq` deploy/rollback + four verbs for `autq.service` + diagnostics (production only) |
+| [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/autq-staging-deploy` | `autq-staging-deploy` | `/home/autq-staging-deploy/.ssh/authorized_keys` | `vps-deploy autq-staging` deploy/rollback + four verbs for `autq-staging.service` + diagnostics (the staging first hop) |
 
 Exact commands:
 
@@ -98,7 +102,21 @@ sudo -n /usr/local/sbin/vps-deploy dokumenq start
 sudo -n /usr/local/sbin/vps-deploy dokumenq stop
 sudo -n /usr/local/sbin/vps-deploy dokumenq restart
 sudo -n /usr/local/sbin/vps-deploy dokumenq status
-# the shared doctor gate (read-only); the KajianQ, RumaQ, gunbatte and dokumenq deploys run it
+# autq — bounded to autq.service; never touches the staging instance
+sudo -n /usr/local/sbin/vps-deploy autq
+sudo -n /usr/local/sbin/vps-deploy autq --rollback
+sudo -n /usr/local/sbin/vps-deploy autq start
+sudo -n /usr/local/sbin/vps-deploy autq stop
+sudo -n /usr/local/sbin/vps-deploy autq restart
+sudo -n /usr/local/sbin/vps-deploy autq status
+# autq-staging — the first hop of every AutQ release; its own identity
+sudo -n /usr/local/sbin/vps-deploy autq-staging
+sudo -n /usr/local/sbin/vps-deploy autq-staging --rollback
+sudo -n /usr/local/sbin/vps-deploy autq-staging start
+sudo -n /usr/local/sbin/vps-deploy autq-staging stop
+sudo -n /usr/local/sbin/vps-deploy autq-staging restart
+sudo -n /usr/local/sbin/vps-deploy autq-staging status
+# the shared doctor gate (read-only); the KajianQ, RumaQ, gunbatte, dokumenq and autq deploys run it
 sudo -n /usr/sbin/nginx -t
 sudo -n /usr/bin/certbot certificates
 # unprivileged: upload the artifact and run the shared sweep
@@ -119,6 +137,7 @@ refused, an app with no units (homepage) refuses every verb, and `status` exits
 | `rumaq-scraper` | nightly oneshot, self-check, Scrape Now agent; owns `/srv/rumaq-scraper`, writes only `/var/lib/rumaq-scraper` | `/etc/rumaq/scraper.env` | sudo, write another app's files, touch `/etc` |
 | `www-data` | nginx workers; reads `/srv/homepage`, `/srv/gunbatte/website`, `/srv/kajianq/web`; writes only its own logs | — | shell, sudo, read a 0700 tree |
 | `dokumenq` | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`); owns `/srv/dokumenq` | `/etc/dokumenq/dokumenq.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
+| `autq` | `autq.service` + `autq-staging.service` (Rust binary from `/srv/autq.app`, `/srv/autq-staging.app`); owns `/var/lib/autq`, `/var/lib/autq-staging` | `/etc/autq/autq.env`, `/etc/autq-staging/autq-staging.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
 
 ## Security boundary
 

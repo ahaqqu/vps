@@ -85,7 +85,7 @@ if [ -n "$failed" ]; then
 else
     log "systemd: no failed units"
 fi
-for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer; do
+for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         state="$(systemctl is-active "$unit" 2>/dev/null || true)"
         if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
@@ -93,7 +93,7 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
         else
             bad "$unit: state '$state'"
         fi
-    elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ]; then
+    elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ] || [ "$unit" = "autq.service" ] || [ "$unit" = "autq-staging.service" ]; then
         bad "$unit: not installed (docs/RESOURCES.md says it should be)"
     else
         note "$unit: not installed (kajianq's timers — re-run vps-apply if the box should have them)"
@@ -160,7 +160,7 @@ if [ -z "${box_ip4:-}" ]; then
     # deploy identity's PATH (same reason NGINX_BIN is resolved up top).
     box_ip4="$({ /usr/sbin/ip -4 -o addr show scope global 2>/dev/null || /sbin/ip -4 -o addr show scope global 2>/dev/null; } | awk '{print $4}' | cut -d/ -f1 | head -n1)"
 fi
-dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com dokumenq.ahaqqu.com}"
+dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com dokumenq.ahaqqu.com autq.ahaqqu.com autq-staging.ahaqqu.com}"
 dns_resolved="${DOCTOR_DNS_RESOLVED:-ahaqqu.com www.ahaqqu.com rumaq.ahaqqu.com tepuq.ahaqqu.com}"
 dns_probe="${DOCTOR_DNS_PROBE:-one.one.one.one}"
 resolve_v4() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
@@ -216,6 +216,8 @@ check_port() { # $1 port, $2 what
 check_port 8321 "gunbatte game server"
 check_port 8787 "kajianq API"
 check_port 5432 "postgres (kajianq)"
+check_port 8090 "autq (production)"
+check_port 8091 "autq-staging"
 # Response-level check behind the port: kajianq's own health endpoint
 # (docs/RESOURCES.md). Only meaningful when the port answered above.
 if echo "$listeners" | grep -q ":8787\$"; then
@@ -223,6 +225,20 @@ if echo "$listeners" | grep -q ":8787\$"; then
         log "kajianq API: /v1/health answers ok"
     else
         bad "kajianq API: 8787 is listening but /v1/health fails"
+    fi
+fi
+if echo "$listeners" | grep -q ":8090\$"; then
+    if curl -fsS -m 5 http://127.0.0.1:8090/healthz >/dev/null 2>&1; then
+        log "autq: /healthz answers ok"
+    else
+        bad "autq: 8090 is listening but /healthz fails"
+    fi
+fi
+if echo "$listeners" | grep -q ":8091\$"; then
+    if curl -fsS -m 5 http://127.0.0.1:8091/healthz >/dev/null 2>&1; then
+        log "autq-staging: /healthz answers ok"
+    else
+        bad "autq-staging: 8091 is listening but /healthz fails"
     fi
 fi
 

@@ -33,6 +33,7 @@ jobs:
             ops/doctor.sh \
             gunbatte/nginx/reconcile-limits.sh \
             dokumenq/bootstrap.sh \
+            autq/bootstrap.sh \
             tests/*.sh \
             kajianq/backup/kajianq-backup-pending.sh
 

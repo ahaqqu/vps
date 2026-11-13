@@ -170,6 +170,12 @@ VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/
 # the future deploy-contract staging tree, and the root-only env/secrets dir.
 VPS_DIR_NAMESPACE_dokumenq="/srv/dokumenq /srv/dokumenq.app /srv/dokumenq.app.vps-staging /etc/dokumenq"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
+# AutQ: one map covers BOTH instances (production port 8090, staging 8091).
+# The staging project is `autq-staging` — a hyphen cannot appear in a bash
+# variable name, so it has no map of its own and declares no dir rows; the
+# shared roots below are declared by `autq` (see autq/manifest's header).
+VPS_DIR_NAMESPACE_autq="/srv/autq.app /srv/autq.app.vps-staging /srv/autq-staging.app /srv/autq-staging.app.vps-staging /etc/autq /etc/autq-staging /var/lib/autq /var/lib/autq-staging"
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_vps="/etc/vps/deploy /srv/vps-incoming /srv/vps-staging"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_ops="/srv/vps-ops"
@@ -202,6 +208,8 @@ valid_dir_namespace() {
 VPS_RETIRE_NAMESPACE_rumaq="/usr/local/sbin/rumaq-scraper-ingest-url /etc/rumaq-scraper/render.env"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_RETIRE_NAMESPACE_kajianq=""
+# shellcheck disable=SC2034  # read through the indirect ${!var} below
+VPS_RETIRE_NAMESPACE_autq=""
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_RETIRE_NAMESPACE_homepage=""
 # shellcheck disable=SC2034  # read through the indirect ${!var} below

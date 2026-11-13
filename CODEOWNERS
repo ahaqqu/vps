@@ -31,6 +31,12 @@
 # contract yet — binary shipping is a follow-up PR).
 /dokumenq/ @ahaqqu
 
+# AutQ's host configuration, production and staging instances: the identity
+# plane every other app trusts, so its units, vhosts and grants are the
+# highest-consequence surface here.
+/autq/ @ahaqqu
+/autq-staging/ @ahaqqu
+
 # Shared host files: only the host owner reviews these, because they are the
 # namespaces a project manifest may write into without carrying its name.
 /host/ @ahaqqu

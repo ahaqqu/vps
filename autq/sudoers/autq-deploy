@@ -1,0 +1,45 @@
+# autq/sudoers/autq-deploy — the autq deploy identity's entire root grant,
+# installed by the applier at /etc/sudoers.d/autq-deploy (root:root 0440)
+# after `visudo -cf` accepts it.
+#
+# The identity is `autq-deploy`, created by bin/bootstrap for the AutQ
+# repository only (docs/ACCESS.md maps the repository key to it). It is NOT
+# the account the service runs as: autq.service runs as the unprivileged
+# `autq` user, and the state root /var/lib/autq is owned by that user. The
+# deploy identity never owns either, so it cannot write the deployed bytes
+# or the state directly even unprivileged; its privileged operations are
+# `vps-deploy autq` (deploy and rollback) and the four bounded service verbs
+# for the unit the contract declares.
+#
+# The service verbs (start, stop, restart, status) act only on the `.service`
+# units in /etc/vps/deploy/autq.conf — today `autq.service`. They are not a
+# systemctl grant: the unit name comes from the root-installed contract, a
+# `.timer` is refused, and the helper still refuses daemon-reload, unit-file
+# edits and every other app's units. The staging instance has its own project
+# (autq-staging) and its own identity; this grant never touches it.
+#
+# Ingress and host configuration remain PR-only through the vps repository
+# and the root applier; this grant cannot edit a site, a unit, a timer or
+# /etc. The operator env file and the LoadCredential secrets are root-only
+# operator inputs this identity cannot read (autq/bootstrap.sh, run by the
+# owner).
+#
+# The read-only diagnostics are for the shared doctor gate every deploy ends
+# with (`nginx -t` validates, `certbot certificates` lists; neither writes).
+#
+# Exact commands, absolute paths, no wildcards. What this grant does NOT give
+# the identity: a root shell, daemon-reload, unit-file edits, any other app's
+# helper invocation (including autq-staging), control of a timer or an
+# undeclared unit, ingress/config changes, any write under /etc, or a read of
+# /etc/autq/autq.env or /etc/autq/secrets/.
+
+Defaults:autq-deploy !requiretty
+
+autq-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy autq, \
+                                 /usr/local/sbin/vps-deploy autq --rollback, \
+                                 /usr/local/sbin/vps-deploy autq start, \
+                                 /usr/local/sbin/vps-deploy autq stop, \
+                                 /usr/local/sbin/vps-deploy autq restart, \
+                                 /usr/local/sbin/vps-deploy autq status, \
+                                 /usr/sbin/nginx -t, \
+                                 /usr/bin/certbot certificates
