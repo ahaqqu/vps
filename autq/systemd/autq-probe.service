@@ -1,0 +1,43 @@
+# autq/systemd/autq-probe.service — the hourly synthetic probe of
+# PRODUCTION (§5, Rev 2 monitoring addition): detects an identity outage
+# BETWEEN deploys, which a deploy-time smoke cannot. The body is
+# /usr/local/sbin/autq-probe (autq/probe/autq-probe.sh) — cookie-free HTTP
+# checks (discovery, JWKS, authorize bounce), no secrets, no state. A
+# failing probe is the alert surface: the unit goes failed (ops/doctor.sh
+# flags failed units) and the journal carries the reason.
+#
+# DynamicUser: the job owns nothing — it reads nothing but its own code and
+# writes nothing. It runs as a throwaway user with the standard hardening
+# floor; the network is its only capability.
+
+[Unit]
+Description=AutQ hourly synthetic probe of production identity (no login)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+ExecStart=/usr/local/sbin/autq-probe
+
+# --- Hardening floor (autq.service shape) ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+StandardOutput=journal
+StandardError=journal

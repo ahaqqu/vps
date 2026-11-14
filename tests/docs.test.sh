@@ -139,7 +139,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "86" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "90" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -197,7 +197,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "11" "the env table lists every root-only file"
+assert_eq "${env_rows}" "12" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"

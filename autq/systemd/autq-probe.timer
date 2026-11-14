@@ -1,0 +1,14 @@
+# autq/systemd/autq-probe.timer — hourly schedule for autq-probe.service.
+# Persistent=false on purpose: a missed hour (box powered off) is caught by
+# the next tick, and catch-up storms at boot add noise without adding
+# information — the probe's value is its cadence, not its history.
+
+[Unit]
+Description=Hourly AutQ production synthetic probe schedule
+
+[Timer]
+OnCalendar=hourly
+Persistent=false
+
+[Install]
+WantedBy=timers.target

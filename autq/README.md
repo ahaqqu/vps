@@ -16,6 +16,8 @@ installed truth.
 | `nginx/autq.conf` | `/etc/nginx/sites-available/autq.conf` + `sites-enabled/` link (render: TLS paths from the env) |
 | `deploy.conf` | `/etc/vps/deploy/autq.conf` (single binary swapped into `/srv/autq.app`, loopback `/healthz` proof) |
 | `sudoers/autq-deploy` | `/etc/sudoers.d/autq-deploy` — the deploy identity's whole grant |
+| `systemd/autq-backup.*` + `backup/autq-backup.sh` | nightly restic of BOTH instances' SQLite (03:40) → `/usr/local/sbin/autq-backup`; keys never backed up (D19); `/etc/autq/backup.env` is owner-pasted (template `env/backup.env.example`) |
+| `systemd/autq-probe.*` + `probe/autq-probe.sh` | hourly no-login probe of production → `/usr/local/sbin/autq-probe`; alert = failed unit |
 | `bootstrap.sh` | not installed — the owner runs it on the box (below), for both instances |
 
 `/etc/autq/autq.env` (root 0600, gated every pass; `env/` holds the

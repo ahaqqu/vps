@@ -1,0 +1,56 @@
+# autq/systemd/autq-backup.service — the nightly encrypted backup of both
+# AutQ instances' SQLite identity state (§5, §4.12, D19). Installed by the
+# vps applier; scheduled by autq-backup.timer. The body is
+# /usr/local/sbin/autq-backup (autq/backup/autq-backup.sh).
+#
+# Runs as root because it must read the app-owned state roots
+# (/var/lib/autq{,-staging} are autq:autq 0700) and the root-only restic
+# password file. Unlike the serving units, CapabilityBoundingSet is NOT
+# emptied: root's DAC override is exactly what reading another user's 0700
+# state root requires, and the job's only other authority is the network
+# leg to the restic repository. Everything else follows the hardening floor.
+#
+# The EnvironmentFile is optional (`-`) on purpose: systemd loads it before
+# anything runs, and a missing REQUIRED file fails the unit without
+# spawning — the backup record would never be written for exactly the
+# failure it exists to report. Optional, the run starts and the script
+# itself refuses + records the unconfigured failure (kajianq-backup.service's
+# reasoning). The file carries only restic/R2 credentials — never AutQ
+# secrets (D19: keys are not backed up and never enter this job).
+
+[Unit]
+Description=AutQ nightly encrypted backup (production + staging SQLite state)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/autq/backup.env
+ExecStart=/usr/local/sbin/autq-backup
+
+# --- Hardening floor (autq.service shape) ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# The only writable path outside PrivateTmp: the status record the doctor
+# reads. The state roots stay read-only to this job — it snapshots, it does
+# not touch live identity state.
+ReadWritePaths=/var/lib/autq-ops
+
+# A prune against a cold R2 bucket must not be killed mid-flight; a hung
+# run still dies (and leaves a pending record) after an hour.
+TimeoutStartSec=1h
+StandardOutput=journal
+StandardError=journal

@@ -85,7 +85,7 @@ if [ -n "$failed" ]; then
 else
     log "systemd: no failed units"
 fi
-for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service; do
+for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         state="$(systemctl is-active "$unit" 2>/dev/null || true)"
         if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
@@ -123,6 +123,41 @@ if systemctl cat rumaq-scraper.timer >/dev/null 2>&1; then
     esac
 else
     bad "rumaq-scraper.timer: not installed — the live nightly scrape is missing"
+fi
+
+# --- autq backup record -----------------------------------------------------------
+# autq-backup.service writes an atomic status record to
+# /var/lib/autq-ops/backup.status (0644 in a root-owned dir) on every run —
+# pending before the risky work, ok/failed after. This is the §5 hard gate's
+# evidence: a backup that has never run is a hope, not a backup. An `ok`
+# record older than 48h means the nightly cadence has silently stopped; a
+# missing record means it never started.
+autq_status=/var/lib/autq-ops/backup.status
+if [ -r "$autq_status" ]; then
+    autq_backup_status="$(sed -n 's/^status=//p' "$autq_status" | head -1)"
+    autq_backup_updated="$(sed -n 's/^updated_at=//p' "$autq_status" | head -1)"
+    autq_backup_reason="$(sed -n 's/^reason=//p' "$autq_status" | head -1)"
+    autq_backup_age_h=$(( ($(date +%s) - ${autq_backup_updated:-0}) / 3600 ))
+    case "$autq_backup_status" in
+        ok)
+            if [ "$autq_backup_age_h" -le 48 ]; then
+                log "autq-backup: last run ok (${autq_backup_age_h}h ago)"
+            else
+                bad "autq-backup: last ok run is ${autq_backup_age_h}h old — the nightly cadence has stopped"
+            fi
+            ;;
+        pending)
+            bad "autq-backup: a run started ${autq_backup_age_h}h ago and never finished (unit failed or hung)"
+            ;;
+        failed)
+            bad "autq-backup: last run FAILED — ${autq_backup_reason:-no reason recorded}"
+            ;;
+        *)
+            note "autq-backup: unexpected status '${autq_backup_status:-unknown}' in ${autq_status}"
+            ;;
+    esac
+else
+    bad "autq-backup: no status record — the backup has never run (paste /etc/autq/backup.env per autq/env/backup.env.example, then start autq-backup.service)"
 fi
 
 # --- certificates ----------------------------------------------------------------

@@ -74,6 +74,27 @@ artifact|config|deploy.conf|/etc/vps/deploy/autq.conf|root|root|600|deploy
 # --- the deploy identity's grant ---------------------------------------------
 artifact|sudoers|sudoers/autq-deploy|/etc/sudoers.d/autq-deploy|root|root|440|sudoers
 
+# --- backups and the synthetic probe -----------------------------------------
+# Nightly encrypted restic of BOTH instances' SQLite state (§5, §4.12, D19:
+# keys are never in the backup — the script's header carries the reasoning).
+# The backup env file is operator-owned and NOT declared with env|: like
+# kajianq's backup.env it holds only restic/R2 credentials the owner pastes
+# once, and declaring it would refuse every apply pass until the paste. The
+# unit's optional EnvironmentFile + the script's refusal + the status record
+# in /var/lib/autq-ops make an unconfigured backup visible, not silent.
+artifact|config|systemd/autq-backup.service|/etc/systemd/system/autq-backup.service|root|root|644|systemd
+artifact|config|systemd/autq-backup.timer|/etc/systemd/system/autq-backup.timer|root|root|644|systemd
+artifact|config|backup/autq-backup.sh|/usr/local/sbin/autq-backup|root|root|755|shell
+# The hourly no-login probe of production (§5 Rev 2): an identity outage
+# between deploys must be visible without a deploy. Failing = the unit goes
+# failed + journal (doctor flags failed units); no files, DynamicUser.
+artifact|config|systemd/autq-probe.service|/etc/systemd/system/autq-probe.service|root|root|644|systemd
+artifact|config|systemd/autq-probe.timer|/etc/systemd/system/autq-probe.timer|root|root|644|systemd
+artifact|config|probe/autq-probe.sh|/usr/local/sbin/autq-probe|root|root|755|shell
+# Root-owned record dir for the jobs' status files (0644 records, no
+# secrets) — the doctor reads the backup record unprivileged.
+dir|/var/lib/autq-ops|root|root|755
+
 # --- directories -------------------------------------------------------------
 # Both instances' filesystem roots are declared by this project (see the
 # header): /srv/autq.app is the swapped production binary tree (root:root
@@ -97,3 +118,12 @@ dir|/var/lib/autq-staging|autq|autq|700
 
 # Enabled on install; boot is explicit (header note above).
 enable|autq.service
+# Both timers arm on install: the probe needs no credentials; the backup's
+# first fire (03:40, or an immediate manual start) either succeeds or —
+# while the owner has not pasted the R2 env — records the honest
+# unconfigured failure the doctor reports. An unconfigured backup must look
+# failed, not silent.
+enable_now|autq-backup.timer
+enable_now|autq-probe.timer
+reset_failed|autq-backup.service
+reset_failed|autq-probe.service

@@ -1,0 +1,14 @@
+# autq/systemd/autq-backup.timer — the nightly schedule for
+# autq-backup.service (03:40, clear of kajianq's 03:15 backup window).
+# Persistent=true makes a powered-off night's backup run at the next boot —
+# the §4.12 RPO (≤ 24 h) is only as real as the schedule is.
+
+[Unit]
+Description=Nightly AutQ encrypted backup schedule
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
