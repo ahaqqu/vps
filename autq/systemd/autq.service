@@ -31,7 +31,7 @@ WorkingDirectory=/srv/autq.app
 
 # Restarts are the availability lever ("reliable not redundant", AutQ §4.5):
 # the unit self-heals, rollback is `vps-deploy autq --rollback`.
-Restart=on-failure
+Restart=on-failure # self-heal per DEPLOY.md
 RestartSec=5
 StartLimitBurst=5
 
