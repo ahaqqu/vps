@@ -303,6 +303,8 @@ make_root() {
         "${ROOT}/etc/homepage" \
         "${ROOT}/etc/gunbatte" \
         "${ROOT}/etc/rumaq" \
+        "${ROOT}/etc/autq" \
+        "${ROOT}/etc/autq-staging" \
         "${ROOT}/etc/vps/deploy" \
         "${ROOT}/srv/homepage" \
         "${ROOT}/srv/gunbatte/website" \
@@ -310,10 +312,16 @@ make_root() {
         "${ROOT}/srv/vps-incoming" \
         "${ROOT}/srv/vps-staging" \
         "${ROOT}/srv/gunbatte.vps-staging" \
+        "${ROOT}/srv/autq.app" \
+        "${ROOT}/srv/autq.app.vps-staging" \
+        "${ROOT}/srv/autq-staging.app" \
+        "${ROOT}/srv/autq-staging.app.vps-staging" \
         "${ROOT}/srv/vps-ops" \
         "${ROOT}/home/kajianq-deploy/gunbatte" \
         "${ROOT}/var/lib/kajianq" \
         "${ROOT}/var/lib/rumaq-scraper" \
+        "${ROOT}/var/lib/autq" \
+        "${ROOT}/var/lib/autq-staging" \
         "${ROOT}/certs"
     # The applier re-parses the installed sudoers tree after a grant change;
     # the fixture needs the root file visudo -cf reads (its stubbed tool only
@@ -363,6 +371,22 @@ RUMAQ_INGEST_SECRET=fixture
 RUMAQ_PUBLISH=true
 EOF
     chmod 600 "${ROOT}/etc/rumaq/scraper.env"
+
+    cat >"${ROOT}/etc/autq/autq.env" <<EOF
+AUTQ_PUBLIC_URL=https://autq.fixture.example.org
+AUTQ_TLS_CERT=${ROOT}/certs/fullchain.pem
+AUTQ_TLS_KEY=${ROOT}/certs/privkey.pem
+AUTQ_GOOGLE_CLIENT_ID=fixture-google-client-id
+EOF
+    chmod 600 "${ROOT}/etc/autq/autq.env"
+
+    cat >"${ROOT}/etc/autq-staging/autq-staging.env" <<EOF
+AUTQ_PUBLIC_URL=https://autq-staging.fixture.example.org
+AUTQ_STAGING_TLS_CERT=${ROOT}/certs/fullchain.pem
+AUTQ_STAGING_TLS_KEY=${ROOT}/certs/privkey.pem
+AUTQ_GOOGLE_CLIENT_ID=fixture-staging-client-id
+EOF
+    chmod 600 "${ROOT}/etc/autq-staging/autq-staging.env"
 }
 
 # make_repo — a working copy of this repository with a local bare origin, on
@@ -376,7 +400,8 @@ make_repo() {
     mkdir -p "${REPO}"
     cp -a "${REPO_UNDER_TEST}/bin" "${REPO_UNDER_TEST}/kajianq" \
         "${REPO_UNDER_TEST}/homepage" "${REPO_UNDER_TEST}/gunbatte" \
-        "${REPO_UNDER_TEST}/rumaq" "${REPO_UNDER_TEST}/ops" \
+        "${REPO_UNDER_TEST}/rumaq" "${REPO_UNDER_TEST}/autq" \
+        "${REPO_UNDER_TEST}/autq-staging" "${REPO_UNDER_TEST}/ops" \
         "${REPO_UNDER_TEST}/host" "${REPO_UNDER_TEST}/vps" "${REPO}/"
     git -C "${REPO}" init -q -b main
     git -C "${REPO}" add -A

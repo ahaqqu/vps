@@ -22,6 +22,9 @@ are named in the contract's `preserve` list (gunbatte `ladder.db replays`, rumaq
 artifact is a single self-contained Rust binary — the tarball contains just the
 `dokumenq` executable (`tar -czf dokumenq.tar.gz -C target/release dokumenq`),
 its state lives outside the swap entirely, and the contract declares no
+`preserve`. AutQ ships the same single-Rust-binary shape (`autq.tar.gz` /
+`autq-staging.tar.gz`), built inside `rust:1-bookworm` so the binary links
+against the box's Debian 12 glibc, with state outside the swap and no
 `preserve`. Upload only to
 `/srv/vps-incoming/<app>.tar.gz` (group `vps-upload`, 2775) as the app's own
 identity, never into the target tree: the helper swaps the whole tree, and a
@@ -47,7 +50,8 @@ What the helper does, in order:
 2. **Unpack** into a fresh root-created `mktemp -d` inside the root-owned staging
    base (`/srv/vps-staging`, `/srv/kajianq.vps-staging`,
    `/srv/gunbatte.vps-staging`, `/srv/rumaq-scraper.vps-staging`,
-   `/srv/dokumenq.app.vps-staging`), with
+   `/srv/dokumenq.app.vps-staging`, `/srv/autq.app.vps-staging`,
+   `/srv/autq-staging.app.vps-staging`), with
    `--no-same-owner --no-same-permissions`.
 3. **Swap** the target to `<target>.previous`, carry the `preserve` paths across
    (state keeps its owner: `target_owner` covers the artifact, never `preserve`),
@@ -88,6 +92,16 @@ sudo -n /usr/local/sbin/vps-deploy dokumenq start
 sudo -n /usr/local/sbin/vps-deploy dokumenq stop
 sudo -n /usr/local/sbin/vps-deploy dokumenq restart
 sudo -n /usr/local/sbin/vps-deploy dokumenq status
+# autq — bounded to autq.service; staging deploys (autq-staging) gate the promote
+sudo -n /usr/local/sbin/vps-deploy autq start
+sudo -n /usr/local/sbin/vps-deploy autq stop
+sudo -n /usr/local/sbin/vps-deploy autq restart
+sudo -n /usr/local/sbin/vps-deploy autq status
+# autq-staging — the first hop of every AutQ release; its own identity and unit
+sudo -n /usr/local/sbin/vps-deploy autq-staging start
+sudo -n /usr/local/sbin/vps-deploy autq-staging stop
+sudo -n /usr/local/sbin/vps-deploy autq-staging restart
+sudo -n /usr/local/sbin/vps-deploy autq-staging status
 ```
 
 Each verb reads `/etc/vps/deploy/<app>.conf` and acts only on the `.service`
@@ -107,20 +121,20 @@ PR-only; the verbs do not widen that boundary.
 
 ## Per-app values
 
-| | homepage | gunbatte | rumaq | kajianq | dokumenq |
-| --- | --- | --- | --- | --- | --- |
-| Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) |
-| Kind | static | service | service (oneshot health) | service | service |
-| Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` | `kajianq-deploy` | `dokumenq-deploy` |
-| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` | `dokumenq` |
-| Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` | `kajianq/deploy.conf` → `/etc/vps/deploy/kajianq.conf` | `dokumenq/deploy.conf` → `/etc/vps/deploy/dokumenq.conf` |
-| Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` | `/srv/vps-incoming/kajianq.tar.gz` | `/srv/vps-incoming/dokumenq.tar.gz` |
-| Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` | `/srv/kajianq` | `/srv/dokumenq.app` |
-| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) | `kajianq-api.service` | `dokumenq.service` |
-| Health | URL + `Host` header | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` | `https://kajianq.ahaqqu.com/v1/health`, 30 retries | `http://127.0.0.1:8080/v1/healthz`, 20 retries |
-| Preserved | — | `ladder.db replays` | `browsers` | — | — (state lives in `/srv/dokumenq`, outside the swap) |
-| Target owner / mode | `root:root` 755 (only `vps-deploy` writes it) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) |
-| Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB | 512 MiB / 1 GiB | 64 MiB / 256 MiB |
+| | homepage | gunbatte | rumaq | kajianq | dokumenq | autq | autq-staging |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) |
+| Kind | static | service | service (oneshot health) | service | service | service | service |
+| Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` | `kajianq-deploy` | `dokumenq-deploy` | `autq-deploy` | `autq-staging-deploy` |
+| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` | `dokumenq` | `autq` | `autq` |
+| Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` | `kajianq/deploy.conf` → `/etc/vps/deploy/kajianq.conf` | `dokumenq/deploy.conf` → `/etc/vps/deploy/dokumenq.conf` | `autq/deploy.conf` → `/etc/vps/deploy/autq.conf` | `autq-staging/deploy.conf` → `/etc/vps/deploy/autq-staging.conf` |
+| Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` | `/srv/vps-incoming/kajianq.tar.gz` | `/srv/vps-incoming/dokumenq.tar.gz` | `/srv/vps-incoming/autq.tar.gz` | `/srv/vps-incoming/autq-staging.tar.gz` |
+| Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` | `/srv/kajianq` | `/srv/dokumenq.app` | `/srv/autq.app` | `/srv/autq-staging.app` |
+| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) | `kajianq-api.service` | `dokumenq.service` | `autq.service` | `autq-staging.service` |
+| Health | URL + `Host` header | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` | `https://kajianq.ahaqqu.com/v1/health`, 30 retries | `http://127.0.0.1:8080/v1/healthz`, 20 retries | `http://127.0.0.1:8090/healthz`, 20 retries | `http://127.0.0.1:8091/healthz`, 20 retries |
+| Preserved | — | `ladder.db replays` | `browsers` | — | — (state lives in `/srv/dokumenq`, outside the swap) | — (state lives in `/var/lib/autq`, outside the swap) | — (state lives in `/var/lib/autq-staging`, outside the swap) |
+| Target owner / mode | `root:root` 755 (only `vps-deploy` writes it) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) |
+| Compressed / unpacked cap | 64 MiB / 256 MiB | 256 MiB / 1 GiB | 512 MiB / 1 GiB | 512 MiB / 1 GiB | 64 MiB / 256 MiB | 64 MiB / 256 MiB | 64 MiB / 256 MiB |
 
 Resource limits live in the systemd unit, not the contract; `preserve` is the
 only state carried across a swap. The config is installed by the app's manifest

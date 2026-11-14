@@ -1,0 +1,55 @@
+# autq-staging/manifest — the host artifacts the root applier installs for
+# the AutQ identity provider (STAGING instance). One directive per line; see
+# docs/APPLIER.md for the format.
+#
+# AutQ runs as TWO systemd instances on one binary design — production (the
+# autq project, port 8090) and staging (this project, port 8091). The
+# instances never share key material, the SQLite database, the admin token
+# or the Google client (AutQ D8): a staging compromise must not be able to
+# forge production tokens. Staging exists to absorb every risky operation
+# first — deploys land here via `vps-deploy autq-staging`, the smoke gates
+# (AutQ docs/STAGING.md) run against this instance, and only a green gate
+# promotes the same tree to production.
+#
+# This project declares NO dir rows and NO env of its own beyond the one
+# below: the shared filesystem roots (/etc/autq*, /var/lib/autq*,
+# /srv/autq*) are declared by the `autq` project — the applier's namespace
+# map is a bash variable, so a project name with a hyphen cannot carry its
+# own map. Every destination basename here carries this project's name.
+#
+# The real env file is root-only and never committed:
+#   /etc/autq-staging/autq-staging.env    non-secret staging config (0600)
+#   /etc/autq-staging/secrets/*           staging-only keys, HMAC key, admin
+#                                         token, staging Google client secret
+# `env/` holds the template; the owner creates both on the box before this
+# PR merges (autq/bootstrap.sh staging pre-merge). The applier never
+# installs them: operator-owned bytes.
+#
+# Enabled but NOT started at merge (`enable`, not `enable_now`): at merge
+# time the binary and the secrets do not exist yet.
+
+project|autq-staging
+env|/etc/autq-staging/autq-staging.env
+env_example|env/autq-staging.env.example
+requires|AUTQ_PUBLIC_URL AUTQ_STAGING_TLS_CERT AUTQ_STAGING_TLS_KEY AUTQ_GOOGLE_CLIENT_ID
+
+# The binary arrives via the deploy contract: vps-deploy swaps the
+# root-owned /srv/autq-staging.app tree and the service only executes it
+# (precedent: dokumenq's deploy_exec row).
+deploy_exec|/srv/autq-staging.app/autq
+
+# --- unit --------------------------------------------------------------------
+artifact|config|systemd/autq-staging.service|/etc/systemd/system/autq-staging.service|root|root|644|systemd
+
+# --- the site ----------------------------------------------------------------
+artifact|render|nginx/autq-staging.conf|/etc/nginx/sites-available/autq-staging.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/autq-staging.conf|/etc/nginx/sites-enabled/autq-staging.conf|root|root|-|none
+
+# --- deploy contract ---------------------------------------------------------
+artifact|config|deploy.conf|/etc/vps/deploy/autq-staging.conf|root|root|600|deploy
+
+# --- the deploy identity's grant ---------------------------------------------
+artifact|sudoers|sudoers/autq-staging-deploy|/etc/sudoers.d/autq-staging-deploy|root|root|440|sudoers
+
+# Enabled on install; boot is explicit (header note above).
+enable|autq-staging.service

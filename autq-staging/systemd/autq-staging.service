@@ -1,0 +1,71 @@
+# autq-staging/systemd/autq-staging.service — the AutQ identity provider
+# unit (STAGING instance), installed by the applier at
+# /etc/systemd/system/autq-staging.service.
+#
+# Identical hardening to autq.service, distinct everything else: its own
+# env file, its own credentials under /etc/autq-staging/secrets/, its own
+# SQLite state root, its own Google client, its own admin token — staging
+# and production NEVER share key material, the oidc_keys table, the
+# database, the admin token or the Google client (AutQ D8). The service
+# user is the same unprivileged `autq` account; ownership separation comes
+# from the disjoint directories, not from separate uids.
+
+[Unit]
+Description=AutQ identity provider — ahaqqu.com fleet SSO (staging)
+Documentation=https://github.com/ahaqqu/AutQ
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=autq
+Group=autq
+EnvironmentFile=/etc/autq-staging/autq-staging.env
+ExecStart=/srv/autq-staging.app/autq serve --env-file /etc/autq-staging/autq-staging.env
+WorkingDirectory=/srv/autq-staging.app
+
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=5
+
+# --- Hardening floor (dokumenq §7.1 shape + AutQ §5 list) ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+# State root — the ONLY writable path.
+ReadWritePaths=/var/lib/autq-staging
+
+MemoryMax=256M
+TasksMax=64
+
+# Staging-only credentials (D8): the source files live under
+# /etc/autq-staging/secrets/, mirrored one-for-one with production's.
+LoadCredential=signing-keys:/etc/autq-staging/secrets/keys
+LoadCredential=audit-hmac-key:/etc/autq-staging/secrets/audit-hmac.key
+LoadCredential=admin-token:/etc/autq-staging/secrets/admin-token
+LoadCredential=google-client-secret:/etc/autq-staging/secrets/google-client-secret
+
+# Secret PATHS belong HERE, not in the EnvironmentFile (systemd performs
+# no variable expansion there; %d is expanded in Environment= directives).
+Environment=AUTQ_KEYS_DIR=%d/signing-keys
+Environment=AUTQ_AUDIT_HMAC_KEY_FILE=%d/audit-hmac-key
+Environment=AUTQ_ADMIN_TOKEN_FILE=%d/admin-token
+Environment=AUTQ_GOOGLE_CLIENT_SECRET_FILE=%d/google-client-secret
+
+[Install]
+WantedBy=multi-user.target

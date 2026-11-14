@@ -1,0 +1,37 @@
+# autq-staging/sudoers/autq-staging-deploy — the autq-staging deploy
+# identity's entire root grant, installed by the applier at
+# /etc/sudoers.d/autq-staging-deploy (root:root 0440) after `visudo -cf`
+# accepts it.
+#
+# The identity is `autq-staging-deploy`, created by bin/bootstrap for the
+# AutQ repository only (docs/ACCESS.md maps the repository key to it). It is
+# NOT the account the service runs as: autq-staging.service runs as the
+# unprivileged `autq` user. Its privileged operations are `vps-deploy
+# autq-staging` (deploy and rollback) and the four bounded service verbs
+# for the unit the contract declares — staging deploys land here FIRST and
+# only a green smoke gate promotes the same tree via the autq contract.
+#
+# The service verbs act only on the `.service` units in
+# /etc/vps/deploy/autq-staging.conf — today `autq-staging.service`. They are
+# not a systemctl grant: a `.timer` is refused and the helper still refuses
+# daemon-reload, unit-file edits and every other app's units. This grant
+# never touches production: the autq contract and autq.service belong to the
+# autq-deploy identity, and the operator env/secrets of either instance are
+# unreadable here.
+#
+# Exact commands, absolute paths, no wildcards. What this grant does NOT
+# give the identity: a root shell, daemon-reload, unit-file edits, any other
+# app's helper invocation (including autq), control of a timer or an
+# undeclared unit, ingress/config changes, any write under /etc, or a read
+# of /etc/autq-staging/autq-staging.env or /etc/autq-staging/secrets/.
+
+Defaults:autq-staging-deploy !requiretty
+
+autq-staging-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy autq-staging, \
+                                        /usr/local/sbin/vps-deploy autq-staging --rollback, \
+                                        /usr/local/sbin/vps-deploy autq-staging start, \
+                                        /usr/local/sbin/vps-deploy autq-staging stop, \
+                                        /usr/local/sbin/vps-deploy autq-staging restart, \
+                                        /usr/local/sbin/vps-deploy autq-staging status, \
+                                        /usr/sbin/nginx -t, \
+                                        /usr/bin/certbot certificates

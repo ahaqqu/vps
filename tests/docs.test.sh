@@ -23,7 +23,7 @@ DEPLOY="${DOCS}/DEPLOY.md"
 RESOURCES="${DOCS}/RESOURCES.md"
 RUNBOOK="${ROOT}/runbook/BOOTSTRAP.md"
 OWNERS="${ROOT}/CODEOWNERS"
-APPS="homepage gunbatte rumaq kajianq dokumenq"
+APPS="homepage gunbatte rumaq kajianq dokumenq autq autq-staging"
 
 trim() {
     local s="$1"
@@ -58,18 +58,23 @@ assert_max_lines() {
 assert_max_lines "${README}" 90
 assert_max_lines "${AGENTS}" 100
 assert_max_lines "${APPLIER}" 150
-assert_max_lines "${ACCESS}" 170
+# ACCESS carries two AutQ deploy identities and their grants.
+assert_max_lines "${ACCESS}" 190
 # DEPLOY.md carries a stage per step plus a value per app, so its budget tracks
 # the number of components being deployed rather than the number of documents;
 # each new app in the table costs a column and a paragraph.
 assert_max_lines "${DEPLOY}" 200
-assert_max_lines "${RESOURCES}" 220
+# RESOURCES carries two AutQ instances (production + staging rows), so its
+# budget tracks the doubled inventory like DEPLOY's tracks app columns.
+assert_max_lines "${RESOURCES}" 240
 assert_max_lines "${RUNBOOK}" 260
 for app in ${APPS}; do
     [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
+    [ "${app}" = autq ] && continue       # budgeted below: carries both instances' bring-up
     assert_max_lines "${ROOT}/${app}/README.md" 35
 done
 assert_max_lines "${ROOT}/dokumenq/README.md" 45
+assert_max_lines "${ROOT}/autq/README.md" 50
 for dir in vps ops host; do assert_max_lines "${ROOT}/${dir}/README.md" 25; done
 
 # --- no historical narration --------------------------------------------
@@ -126,7 +131,7 @@ while IFS= read -r row; do
     [ -n "${resource}" ] || continue
     resource_rows=$((resource_rows + 1))
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq | dokumenq | host | vps | ops) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq | autq | autq-staging | host | vps | ops) ok ;;
         *) bad "resource '${resource}' has no valid Owner" ;;
     esac
     config="$(trim "${config}" | tr -d '`')"
@@ -134,7 +139,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "74" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "86" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -148,14 +153,14 @@ while IFS= read -r row; do
     [ -n "${app}" ] || continue
     app_rows=$((app_rows + 1))
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq | dokumenq) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq | autq | autq-staging) ok ;;
         *) bad "application '${app}' has no project Owner" ;;
     esac
     assert_contains "${app}" "https://github.com/ahaqqu/" "application '${app}' links its repository"
     config="$(trim "${config}" | tr -d '`')"
     [ -e "${ROOT}/${config}" ] || bad "application '${app}' config path '${config}' is missing"
 done < <(section "${RESOURCES}" '## Applications' | grep '^|' | awk 'NR>2')
-assert_eq "${app_rows}" "5" "the Applications table lists every app"
+assert_eq "${app_rows}" "7" "the Applications table lists every app"
 
 # --- DNS table: header, count, owners, doctor agreement ------------------
 DNS_HDR='| Name | Type | Target | Proxy | Serves | Owner |'
@@ -170,11 +175,11 @@ while IFS= read -r row; do
     dns_rows=$((dns_rows + 1))
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${name}" "the doctor resolves ${name}"
     case "$(trim "${owner}")" in
-        kajianq | homepage | gunbatte | rumaq | dokumenq | host) ok ;;
+        kajianq | homepage | gunbatte | rumaq | dokumenq | autq | autq-staging | host) ok ;;
         *) bad "DNS record '${name}' has no valid Owner" ;;
     esac
 done < <(section "${RESOURCES}" '## DNS' | grep '^|' | awk 'NR>2')
-assert_eq "${dns_rows}" "8" "the DNS table keeps every zone record"
+assert_eq "${dns_rows}" "10" "the DNS table keeps every zone record"
 for var in DOCTOR_DNS_DIRECT DOCTOR_DNS_RESOLVED; do
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${var}" "the doctor defines ${var}"
 done
@@ -192,7 +197,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "9" "the env table lists every root-only file"
+assert_eq "${env_rows}" "11" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"
@@ -207,7 +212,7 @@ for unit in "${ROOT}"/rumaq/systemd/*.service; do
 done
 
 # --- every project directory has a CODEOWNERS route ----------------------
-for dir in kajianq homepage gunbatte rumaq dokumenq host ops bin vps docs tests runbook .github; do
+for dir in kajianq homepage gunbatte rumaq dokumenq autq autq-staging host ops bin vps docs tests runbook .github; do
     assert_contains "$(cat "${OWNERS}")" "/${dir}/ @" "CODEOWNERS routes /${dir}/"
 done
 
@@ -224,11 +229,11 @@ while IFS='|' read -r name _group home _shell app _upload; do
     assert_contains "$(cat "${ACCESS}")" "${home}/.ssh/authorized_keys" \
         "ACCESS names ${name}'s authorized_keys path"
 done <"${IDENTITIES}"
-assert_eq "${identity_rows}" "5" "five deploy identities are declared"
-assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "5" \
+assert_eq "${identity_rows}" "7" "seven deploy identities are declared"
+assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "7" \
     "no app shares a deploy identity"
 
-for app in homepage gunbatte rumaq dokumenq; do
+for app in homepage gunbatte rumaq dokumenq autq autq-staging; do
     identity="${APP_IDENTITY[${app}]}"
     assert_file_exists "${ROOT}/${app}/deploy.conf"
     assert_file_exists "${ROOT}/${app}/manifest"
@@ -266,7 +271,7 @@ while IFS='|' read -r _project kind _src dst _rest; do
     sudoers_destinations=$((sudoers_destinations + 1))
     assert_contains "$(cat "${ACCESS}")" "${dst}" "ACCESS documents the sudoers destination ${dst}"
 done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
-assert_eq "${sudoers_destinations}" "5" "five sudoers fragments are installed"
+assert_eq "${sudoers_destinations}" "7" "seven sudoers fragments are installed"
 
 # KajianQ's deploy: the shared contract is installed and the helper is granted,
 # so the helper owns the swap and the API restart.
