@@ -26,7 +26,7 @@ Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); h
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
 | [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
-| [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only | autq | `autq/manifest` |
+| [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only · nightly backup 03:40 · hourly production probe | autq | `autq/manifest` |
 | [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client (D8) | autq-staging | `autq-staging/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
@@ -41,6 +41,8 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `kajianq-api.service` | systemd service | `127.0.0.1:8787`, Bun as `kajianq` | kajianq | `kajianq/systemd/kajianq-api.service` | The API; the site proxies `/v1/*`, `/docs` |
 | `kajianq-cron.service` / `.timer` | systemd oneshot + timer | 03:17 daily | kajianq | `kajianq/systemd/kajianq-cron.timer` | Enabled by the applier at bootstrap |
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
+| `autq-backup.service` / `.timer` | systemd oneshot + timer | 03:40 daily | autq | `autq/systemd/autq-backup.timer` | Encrypted restic of both instances' SQLite to R2; keys never backed up (D19); status record `/var/lib/autq-ops/backup.status` |
+| `autq-probe.service` / `.timer` | systemd oneshot + timer | hourly | autq | `autq/systemd/autq-probe.timer` | No-login probe of production (discovery, JWKS, authorize bounce); alert = failed unit + journal |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir; `MemoryMax=1G CPUQuota=150%` |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent; nightly peak ≈ 576 MB < `MemoryHigh=900M` < `MemoryMax=1.2G` < 3.9 GiB box RAM with no swap (issue #25) |
 | `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state |
@@ -80,6 +82,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/autq-staging.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/autq-staging.app` | autq | `autq/manifest` | Root-only 0700; declared by the `autq` project (a hyphenated project name cannot carry dir rows) |
 | `/var/lib/autq` | state root | SQLite WAL identity database + session store (production) | autq | `autq/manifest` | `autq:autq` 0700; the unit's only writable path; outside the swap |
 | `/var/lib/autq-staging` | state root | SQLite WAL identity database + session store (staging) | autq | `autq/manifest` | `autq:autq` 0700; disjoint from production by design (D8) |
+| `/var/lib/autq-ops` | ops record dir | backup status records | autq | `autq/manifest` | `root:root` 0755; records 0644; no secrets — the doctor reads the record unprivileged |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |
 | `/etc/dokumenq` | config dir | `dokumenq.env`, `secrets/` | dokumenq | `dokumenq/manifest` | Root-only 0750; secrets subdir 0700 (LoadCredential sources) |
@@ -94,6 +97,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/etc/kajianq/proxy.env` | env file | render values for the KajianQ site | kajianq | `kajianq/env/proxy.env.example` | Root-only 0600; template only in git |
 | `/etc/kajianq/api.env` | env file | API secrets + DB URL | kajianq | `kajianq/env/api.env.example` | Root-only 0600; template only in git |
 | `/etc/kajianq/backup.env` | env file | restic repository + credentials | kajianq | `kajianq/env/backup.env.example` | Root-only 0600; template only in git |
+| `/etc/autq/backup.env` | env file | restic repository + R2 S3 credentials | autq | `autq/env/backup.env.example` | Root-only 0600; template only in git; owner-pasted; no AutQ secrets (D19) |
 | `/etc/kajianq/deploy.env` | env file | deploy preflight values (deploying machine) | kajianq | `kajianq/env/deploy.env.example` | Root-only 0600; template only in git |
 | `/etc/homepage/proxy.env` | env file | homepage domain | homepage | `homepage/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
 | `/etc/gunbatte/proxy.env` | env file | gunbatte hosts/port/dirs | gunbatte | `gunbatte/env/proxy.env.example` | Root-only 0600; created by the owner at bootstrap |
@@ -141,6 +145,7 @@ is SQLite; RumaQ has no database.
 | `/etc/kajianq/proxy.env` | applier render (`kajianq` site) | domain, TLS cert/key paths, API upstream |
 | `/etc/kajianq/api.env` | `kajianq-api.service`, `kajianq-cron.service` | provider keys, database URL, admin credential |
 | `/etc/kajianq/backup.env` | `kajianq-backup.service` | restic repository and password file, database URL |
+| `/etc/autq/backup.env` | `autq-backup.service` | restic repository, R2 S3 credentials, restic password file path (never AutQ secrets) |
 | `/etc/dokumenq/dokumenq.env` | `dokumenq.service` | listener addresses, caps, rate limits (§7.3; secrets are LoadCredential files, never here) |
 | `/etc/autq/autq.env` | `autq.service` | listener, public URL (the OIDC issuer), SQLite URL, Google client id (secrets are LoadCredential files, never here) |
 | `/etc/autq-staging/autq-staging.env` | `autq-staging.service` | same shape as production; staging issuer and staging-only Google client id |

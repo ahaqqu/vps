@@ -35,7 +35,8 @@ jobs:
             dokumenq/bootstrap.sh \
             autq/bootstrap.sh \
             tests/*.sh \
-            kajianq/backup/kajianq-backup-pending.sh
+            kajianq/backup/kajianq-backup-pending.sh \
+            autq/backup/autq-backup.sh autq/probe/autq-probe.sh
 
   applier-tests:
     name: applier tests
