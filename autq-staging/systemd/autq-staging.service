@@ -21,7 +21,9 @@ Type=simple
 User=autq
 Group=autq
 EnvironmentFile=/etc/autq-staging/autq-staging.env
-ExecStart=/srv/autq-staging.app/autq serve --env-file /etc/autq-staging/autq-staging.env
+# Config reaches the process ONLY through EnvironmentFile= (systemd, running
+# as root, reads the 0600 file): the unprivileged process never opens it.
+ExecStart=/srv/autq-staging.app/autq serve
 WorkingDirectory=/srv/autq-staging.app
 
 Restart=on-failure
