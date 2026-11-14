@@ -21,7 +21,9 @@ Type=simple
 User=autq
 Group=autq
 EnvironmentFile=/etc/autq-staging/autq-staging.env
-ExecStart=/srv/autq-staging.app/autq serve --env-file /etc/autq-staging/autq-staging.env
+# Config reaches the process ONLY through EnvironmentFile= (systemd, running
+# as root, reads the 0600 file): the unprivileged process never opens it.
+ExecStart=/srv/autq-staging.app/autq serve
 WorkingDirectory=/srv/autq-staging.app
 
 Restart=on-failure
@@ -62,7 +64,10 @@ LoadCredential=google-client-secret:/etc/autq-staging/secrets/google-client-secr
 
 # Secret PATHS belong HERE, not in the EnvironmentFile (systemd performs
 # no variable expansion there; %d is expanded in Environment= directives).
-Environment=AUTQ_KEYS_DIR=%d/signing-keys
+# AUTQ_KEYS_DIR is the credentials ROOT: systemd flattens directory
+# credential sources into `<name>_<file>` entries (the keyring scan is
+# `*.pem` over that one directory — see autq.service for the full note).
+Environment=AUTQ_KEYS_DIR=%d
 Environment=AUTQ_AUDIT_HMAC_KEY_FILE=%d/audit-hmac-key
 Environment=AUTQ_ADMIN_TOKEN_FILE=%d/admin-token
 Environment=AUTQ_GOOGLE_CLIENT_SECRET_FILE=%d/google-client-secret
