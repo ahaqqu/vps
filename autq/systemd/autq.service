@@ -74,9 +74,14 @@ LoadCredential=google-client-secret:/etc/autq/secrets/google-client-secret
 # "$CREDENTIALS_DIRECTORY/…" render would hand the service an unexpanded
 # string and fail startup. `%d` is the unit specifier for the credentials
 # directory and IS expanded in Environment= directives. AUTQ_KEYS_DIR
-# (keyring mode: newest pem signs, older pems stay in JWKS overlap) rather
-# than AUTQ_SIGNING_KEY_FILE — the two are mutually exclusive by config.
-Environment=AUTQ_KEYS_DIR=%d/signing-keys
+# points at the credentials ROOT, not a signing-keys/ subdir: systemd
+# FLATTENS directory credential sources into `<name>_<file>` entries
+# (keys/signing-current.pem lands as signing-keys_signing-current.pem),
+# and the app's keyring scan is `*.pem` over that one directory (newest
+# pem signs, older pems stay in JWKS overlap; non-pem credentials are
+# ignored). AUTQ_KEYS_DIR and AUTQ_SIGNING_KEY_FILE are mutually
+# exclusive by config.
+Environment=AUTQ_KEYS_DIR=%d
 Environment=AUTQ_AUDIT_HMAC_KEY_FILE=%d/audit-hmac-key
 Environment=AUTQ_ADMIN_TOKEN_FILE=%d/admin-token
 Environment=AUTQ_GOOGLE_CLIENT_SECRET_FILE=%d/google-client-secret
