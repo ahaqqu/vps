@@ -56,6 +56,11 @@ UMask=0077
 # State root — the ONLY writable path.
 ReadWritePaths=/var/lib/autq-staging
 
+# Production's state root is namespace-hidden, not just DAC-denied
+# (D8; AutQ audit 2026-11-15). The leading '-' keeps the unit startable
+# on a host where the path does not exist.
+InaccessiblePaths=-/var/lib/autq
+
 MemoryMax=256M
 TasksMax=64
 

@@ -37,6 +37,25 @@
 # vhost) → bin/bootstrap (the deploy identity) → ship the binary via the
 # deploy contract → verify → register-app. autq/README.md carries the
 # sequence; the staging gates live in AutQ's docs/STAGING.md.
+#
+# MIGRATION ORDER — dedicated staging service user (AutQ audit 2026-11-15,
+# systemd:staging-and-prod-units-share-user-autq). The vps PR that flips
+# autq-staging.service to User=autq-staging must land in this exact order:
+#   1. sudo autq/bootstrap.sh staging pre-merge   # from a clean checkout of
+#      that PR's branch, BEFORE the merge. It creates the autq-staging user:
+#      the first post-merge applier pass converges dir|/var/lib/autq-staging
+#      with a chown that FAILS the whole single-writer transaction until the
+#      user exists. Everything already provisioned is kept, and an existing
+#      state root keeps its current owner — the still-running unit must not
+#      lose its state mid-bring-up.
+#   2. Merge the vps PR. The applier installs the new unit, converges the
+#      top-level dir row, and daemon-reloads (it never restarts).
+#   3. sudo autq/bootstrap.sh staging verify      # completes the flip:
+#      chown -R the state root (the applier owns only the top directory),
+#      restart when the running uid differs from the declared User=, then
+#      the usual /healthz proof. Before the merge this step is a no-op —
+#      the installed unit still declares the old user.
+# Production needs no migration: its user and state root already agree.
 
 set -euo pipefail
 umask 077
@@ -142,7 +161,14 @@ ensure_user_and_dirs() {
     else
         log "kept existing user ${SERVICE_USER}"
     fi
-    install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 700 "${STATE_ROOT}"
+    if [ -d "${STATE_ROOT}" ]; then
+        # install -d would converge an EXISTING directory's owner/mode too,
+        # cutting the still-running unit off its state mid-bring-up. Leave
+        # it; `verify` converges it after the vps PR merged.
+        log "kept existing state root ${STATE_ROOT} ($(stat -c '%U:%G' "${STATE_ROOT}"))"
+    else
+        install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 700 "${STATE_ROOT}"
+    fi
     install -d -o root -g root -m 750 "$(dirname "${ENV_FILE}")"
     install -d -o root -g root -m 700 "${SECRETS_DIR}"
     install -d -o root -g root -m 700 "${SECRETS_DIR}/keys"
@@ -260,6 +286,34 @@ cmd_verify() {
     check "unit enabled (applier's enable row)" systemctl is-enabled "${UNIT}"
     check "vhost enabled" test -e "${VHOST}"
     [ "${failed}" -eq 0 ] || die "prerequisites missing — fix the FAIL lines above, then re-run $0 ${INSTANCE} verify"
+
+    # --- uid convergence (AutQ audit 2026-11-15) --------------------------
+    # The applier chowns only the TOP of the state root and daemon-reloads
+    # without restarting, so a User= flip is completed HERE: converge the
+    # tree recursively and restart a process whose running uid differs from
+    # the unit's declared User=. A no-op in every other order: before the
+    # vps PR merges the installed unit still declares the old user (nothing
+    # is touched), and after the migration declared and running agree.
+    local declared="" running="" pid=""
+    declared="$(systemctl show -p User --value "${UNIT}" 2>/dev/null || true)"
+    if systemctl is-active --quiet "${UNIT}"; then
+        pid="$(systemctl show -p MainPID --value "${UNIT}" 2>/dev/null || true)"
+        if [ -n "${pid}" ] && [ "${pid}" != "0" ]; then
+            running="$(ps -o user= -p "${pid}" 2>/dev/null | tr -d '[:space:]' || true)"
+        fi
+    fi
+    if [ "${declared}" != "${SERVICE_USER}" ]; then
+        log "note: installed ${UNIT} declares User=${declared:-unset}; merge the vps PR first — state root left untouched"
+    elif [ "${running}" != "${SERVICE_USER}" ]; then
+        if [ -d "${STATE_ROOT}" ]; then
+            chown -R "${SERVICE_USER}":"${SERVICE_USER}" "${STATE_ROOT}"
+            log "converged ${STATE_ROOT} recursively to ${SERVICE_USER}:${SERVICE_USER}"
+        fi
+        if [ -n "${running}" ]; then
+            log "${UNIT} runs as '${running}', the unit declares ${SERVICE_USER} — restarting under the declared user"
+            systemctl restart "${UNIT}"
+        fi
+    fi
 
     if ! systemctl is-active --quiet "${UNIT}"; then
         log "service not active — starting it"

@@ -160,6 +160,29 @@ else
     bad "autq-backup: no status record — the backup has never run (paste /etc/autq/backup.env per autq/env/backup.env.example, then start autq-backup.service)"
 fi
 
+# --- autq instance isolation (audit 2026-11-15) -----------------------------------
+# systemd:staging-and-prod-units-share-user-autq: both units once declared
+# User=autq, so a staging compromise could read production's identity store.
+# Installed truth, not repo truth: the INSTALLED units must declare distinct
+# users and the two state roots distinct owners. Read-only and unprivileged;
+# silent while either instance is not installed yet.
+if systemctl cat autq.service >/dev/null 2>&1 && systemctl cat autq-staging.service >/dev/null 2>&1; then
+    autq_prod_user="$(systemctl show -p User --value autq.service 2>/dev/null || true)"
+    autq_staging_user="$(systemctl show -p User --value autq-staging.service 2>/dev/null || true)"
+    if [ -n "$autq_prod_user" ] && [ -n "$autq_staging_user" ] && [ "$autq_prod_user" != "$autq_staging_user" ]; then
+        log "autq isolation: units run as $autq_prod_user / $autq_staging_user (distinct)"
+    else
+        bad "autq isolation: unit users '${autq_prod_user:-?}' and '${autq_staging_user:-?}' are not distinct — systemd:staging-and-prod-units-share-user-autq"
+    fi
+    autq_prod_owner="$(stat -c '%U:%G' /var/lib/autq 2>/dev/null || true)"
+    autq_staging_owner="$(stat -c '%U:%G' /var/lib/autq-staging 2>/dev/null || true)"
+    if [ -n "$autq_prod_owner" ] && [ -n "$autq_staging_owner" ] && [ "$autq_prod_owner" != "$autq_staging_owner" ]; then
+        log "autq isolation: state roots owned $autq_prod_owner / $autq_staging_owner (distinct)"
+    else
+        bad "autq isolation: state-root owners '${autq_prod_owner:-?}' and '${autq_staging_owner:-?}' are not distinct — systemd:staging-and-prod-units-share-user-autq"
+    fi
+fi
+
 # --- certificates ----------------------------------------------------------------
 certs="$(sudo -n certbot certificates 2>/dev/null || certbot certificates 2>/dev/null || true)"
 if [ -n "$certs" ]; then

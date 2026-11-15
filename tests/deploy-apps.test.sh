@@ -556,4 +556,23 @@ for app in homepage gunbatte rumaq kajianq autq autq-staging; do
         "${app}'s staging base ${staging} is a root:root 700 dir row in ${owner}/manifest"
 done
 
+# --- 23. the two AutQ instances share no service user and no state-root owner
+# AutQ audit 2026-11-15 (systemd:staging-and-prod-units-share-user-autq): both
+# units declared User=autq, so a staging compromise could read production's
+# identity store. The regression clause pins the split at the source level: a
+# future manifest or unit edit that converges the two back onto one uid or one
+# owner fails here before it can ship.
+prod_user="$(sed -n 's/^User=//p' "${REPO_UNDER_TEST}/autq/systemd/autq.service")"
+staging_user="$(sed -n 's/^User=//p' "${REPO_UNDER_TEST}/autq-staging/systemd/autq-staging.service")"
+assert_eq "${prod_user}" "autq" "the production unit runs as autq"
+assert_eq "${staging_user}" "autq-staging" "the staging unit runs as autq-staging"
+assert_ne "${prod_user}" "${staging_user}" \
+    "the AutQ unit User= declarations are distinct (audit 2026-11-15)"
+assert_contains "$(cat "${REPO_UNDER_TEST}/autq/manifest")" \
+    "dir|/var/lib/autq|autq|autq|700" \
+    "the production state-root row is owned by autq"
+assert_contains "$(cat "${REPO_UNDER_TEST}/autq/manifest")" \
+    "dir|/var/lib/autq-staging|autq-staging|autq-staging|700" \
+    "the staging state-root row is owned by autq-staging"
+
 finish

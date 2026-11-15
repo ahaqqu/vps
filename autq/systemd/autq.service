@@ -60,6 +60,11 @@ UMask=0077
 # State root — the ONLY writable path (SQLite WAL db + session store).
 ReadWritePaths=/var/lib/autq
 
+# The sibling instance's state root is namespace-hidden, not just
+# DAC-denied (D8; AutQ audit 2026-11-15). The leading '-' keeps the unit
+# startable on a host where the path does not exist.
+InaccessiblePaths=-/var/lib/autq-staging
+
 # Identity plane is a small service: 256M ceiling, modest fd headroom.
 MemoryMax=256M
 TasksMax=64
