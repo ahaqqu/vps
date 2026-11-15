@@ -16,6 +16,12 @@
 [Unit]
 Description=AutQ identity provider — ahaqqu.com fleet SSO (staging)
 Documentation=https://github.com/ahaqqu/AutQ
+# time-sync ordering: the app's clock anchors ABORT on a pre-epoch clock
+# (AutQ audit NV-4 hardening), so the unit must not boot into the window
+# where timesync has not yet corrected a stale RTC — ordering under
+# time-sync.target closes that window instead of trading abort for drift.
+After=time-sync.target
+Wants=time-sync.target
 After=network-online.target
 Wants=network-online.target
 
