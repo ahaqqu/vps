@@ -6,8 +6,9 @@
 # + secrets in first).
 #
 # WHAT IT CREATES — and what it deliberately does NOT:
-#   - the unprivileged `autq` service user and the instance's state root
-#     (/var/lib/autq or /var/lib/autq-staging)
+#   - the instance's unprivileged service user (`autq` for production,
+#     `autq-staging` for staging — never shared, AutQ audit 2026-11-15) and
+#     its state root (/var/lib/autq or /var/lib/autq-staging)
 #   - /etc/autq(/-staging) (env) and its secrets/ (LoadCredential sources):
 #     the RSA signing key (PKCS#8, same shape `autq keygen` writes), the
 #     audit HMAC key, the admin token
@@ -21,8 +22,9 @@
 # leave it. The Google client secret cannot be generated: paste it into
 # SECRETS_DIR/google-client-secret by hand (0600, root-owned).
 #
-# Production and staging never share key material, database, admin token or
-# Google client (AutQ D8): run this script once per instance.
+# Production and staging never share key material, database, admin token,
+# Google client or service account (AutQ D8): run this script once per
+# instance.
 #
 # Usage (root, on the box):
 #   autq/bootstrap.sh prod pre-merge       # user, dirs, secrets, env, cert
@@ -54,6 +56,7 @@ case "${INSTANCE}" in
         UNIT="autq.service"
         ENV_FILE="/etc/autq/autq.env"
         SECRETS_DIR="/etc/autq/secrets"
+        SERVICE_USER="autq"
         STATE_ROOT="/var/lib/autq"
         BINARY="/srv/autq.app/autq"
         VHOST="/etc/nginx/sites-enabled/autq.conf"
@@ -65,6 +68,7 @@ case "${INSTANCE}" in
         UNIT="autq-staging.service"
         ENV_FILE="/etc/autq-staging/autq-staging.env"
         SECRETS_DIR="/etc/autq-staging/secrets"
+        SERVICE_USER="autq-staging"
         STATE_ROOT="/var/lib/autq-staging"
         BINARY="/srv/autq-staging.app/autq"
         VHOST="/etc/nginx/sites-enabled/autq-staging.conf"
@@ -132,18 +136,18 @@ check_env_no_template() {
 }
 
 ensure_user_and_dirs() {
-    if ! id -u autq >/dev/null 2>&1; then
-        useradd --system --home-dir /var/lib/autq --shell /usr/sbin/nologin autq
-        log "created system user autq"
+    if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
+        useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin "${SERVICE_USER}"
+        log "created system user ${SERVICE_USER}"
     else
-        log "kept existing user autq"
+        log "kept existing user ${SERVICE_USER}"
     fi
-    install -d -o autq -g autq -m 700 "${STATE_ROOT}"
+    install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 700 "${STATE_ROOT}"
     install -d -o root -g root -m 750 "$(dirname "${ENV_FILE}")"
     install -d -o root -g root -m 700 "${SECRETS_DIR}"
     install -d -o root -g root -m 700 "${SECRETS_DIR}/keys"
     install -d -o root -g root -m 700 "${SECRETS_DIR}/retired"
-    log "state root ${STATE_ROOT} (autq 0700), env dir (0750), secrets (0700)"
+    log "state root ${STATE_ROOT} (${SERVICE_USER} 0700), env dir (0750), secrets (0700)"
 }
 
 ensure_secrets() {

@@ -6,7 +6,8 @@
 # The identity is `autq-staging-deploy`, created by bin/bootstrap for the
 # AutQ repository only (docs/ACCESS.md maps the repository key to it). It is
 # NOT the account the service runs as: autq-staging.service runs as the
-# unprivileged `autq` user. Its privileged operations are `vps-deploy
+# unprivileged `autq-staging` user, separate from production's `autq`
+# account (AutQ audit 2026-11-15). Its privileged operations are `vps-deploy
 # autq-staging` (deploy and rollback) and the four bounded service verbs
 # for the unit the contract declares — staging deploys land here FIRST and
 # only a green smoke gate promotes the same tree via the autq contract.

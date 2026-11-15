@@ -11,7 +11,7 @@ token or Google client with production (AutQ D8).
 
 | Path | Installed as |
 | --- | --- |
-| `systemd/autq-staging.service` | `/etc/systemd/system/autq-staging.service` (same hardened floor; its own credentials, state, port 8091) |
+| `systemd/autq-staging.service` | `/etc/systemd/system/autq-staging.service` (same hardened floor; its own user, credentials, state, port 8091) |
 | `nginx/autq-staging.conf` | `/etc/nginx/sites-available/autq-staging.conf` + `sites-enabled/` link (render: TLS paths from the env) |
 | `deploy.conf` | `/etc/vps/deploy/autq-staging.conf` (binary swapped into `/srv/autq-staging.app`, loopback `/healthz` proof) |
 | `sudoers/autq-staging-deploy` | `/etc/sudoers.d/autq-staging-deploy` — the staging deploy identity's whole grant |

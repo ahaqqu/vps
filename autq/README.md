@@ -26,7 +26,7 @@ root 0600 each via `LoadCredential=`) and the SQLite state root
 `/var/lib/autq` are operator inputs `bootstrap.sh` creates; `/srv/autq.app`
 is the swapped binary tree. Staging mirrors all of it (`autq-staging`,
 `/srv/autq-staging.app`, port 8091) — the instances share no keys, database,
-admin token or Google client (AutQ D8).
+admin token, Google client or service account (AutQ D8).
 
 ## Bring-up
 

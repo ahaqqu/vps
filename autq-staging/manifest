@@ -4,9 +4,10 @@
 #
 # AutQ runs as TWO systemd instances on one binary design — production (the
 # autq project, port 8090) and staging (this project, port 8091). The
-# instances never share key material, the SQLite database, the admin token
-# or the Google client (AutQ D8): a staging compromise must not be able to
-# forge production tokens. Staging exists to absorb every risky operation
+# instances never share key material, the SQLite database, the admin token,
+# the Google client or the service account (AutQ D8): a staging compromise
+# must not be able to forge production tokens or read production's identity
+# store. Staging exists to absorb every risky operation
 # first — deploys land here via `vps-deploy autq-staging`, the smoke gates
 # (AutQ docs/STAGING.md) run against this instance, and only a green gate
 # promotes the same tree to production.

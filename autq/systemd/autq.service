@@ -49,6 +49,9 @@ RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictSUIDSGID=yes
+# Hides every other process (including staging's) via /proc — the identity
+# plane stays blind to its sibling instance (AutQ audit 2026-11-15).
+ProtectProc=invisible
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM

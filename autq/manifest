@@ -10,7 +10,8 @@
 # AutQ runs as TWO systemd instances on one binary design — production
 # (this project, port 8090) and staging (the autq-staging project, port
 # 8091, its own unit/vhost/contract/identity). The instances never share
-# keys, database, admin token or Google client; the shared filesystem roots
+# keys, database, admin token, Google client or service account; the shared
+# filesystem roots
 # (/etc/autq*, /var/lib/autq*, /srv/autq*) are declared HERE: the applier's
 # namespace map is a bash variable, so a project name with a hyphen cannot
 # declare dir rows of its own. autq-staging installs only its artifacts and
@@ -104,7 +105,9 @@ dir|/var/lib/autq-ops|root|root|755
 # dropping privileges, and the secrets subdirectories must be root-only for
 # LoadCredential to mean anything. /var/lib/autq and /var/lib/autq-staging
 # are the SQLite state roots — the ONLY paths the units can write
-# (ProtectSystem=strict + ReadWritePaths).
+# (ProtectSystem=strict + ReadWritePaths). Each is owned by its instance's
+# dedicated service user (autq / autq-staging): a staging compromise must
+# not be able to read production's identity store (AutQ audit 2026-11-15).
 dir|/srv/autq.app|root|root|755
 dir|/srv/autq.app.vps-staging|root|root|700
 dir|/etc/autq|root|root|750
@@ -114,7 +117,7 @@ dir|/srv/autq-staging.app|root|root|755
 dir|/srv/autq-staging.app.vps-staging|root|root|700
 dir|/etc/autq-staging|root|root|750
 dir|/etc/autq-staging/secrets|root|root|700
-dir|/var/lib/autq-staging|autq|autq|700
+dir|/var/lib/autq-staging|autq-staging|autq-staging|700
 
 # Enabled on install; boot is explicit (header note above).
 enable|autq.service

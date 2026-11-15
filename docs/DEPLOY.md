@@ -126,7 +126,7 @@ PR-only; the verbs do not widen that boundary.
 | Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) |
 | Kind | static | service | service (oneshot health) | service | service | service | service |
 | Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` | `kajianq-deploy` | `dokumenq-deploy` | `autq-deploy` | `autq-staging-deploy` |
-| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` | `dokumenq` | `autq` | `autq` |
+| Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` | `dokumenq` | `autq` | `autq-staging` |
 | Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` | `kajianq/deploy.conf` → `/etc/vps/deploy/kajianq.conf` | `dokumenq/deploy.conf` → `/etc/vps/deploy/dokumenq.conf` | `autq/deploy.conf` → `/etc/vps/deploy/autq.conf` | `autq-staging/deploy.conf` → `/etc/vps/deploy/autq-staging.conf` |
 | Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` | `/srv/vps-incoming/kajianq.tar.gz` | `/srv/vps-incoming/dokumenq.tar.gz` | `/srv/vps-incoming/autq.tar.gz` | `/srv/vps-incoming/autq-staging.tar.gz` |
 | Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` | `/srv/kajianq` | `/srv/dokumenq.app` | `/srv/autq.app` | `/srv/autq-staging.app` |
