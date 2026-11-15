@@ -21,7 +21,8 @@
 seed_systemd_root() {
     local root="$1" unit
     for unit in sysinit.target basic.target multi-user.target network.target \
-        network-online.target remote-fs.target local-fs.target local-fs-pre.target \
+        network-online.target time-sync.target remote-fs.target local-fs.target \
+        local-fs-pre.target \
         swap.target shutdown.target umount.target sockets.target timers.target \
         paths.target slices.target cryptsetup.target integritysetup.target \
         veritysetup.target getty.target rescue.target emergency.target; do
