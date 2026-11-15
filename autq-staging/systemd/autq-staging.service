@@ -6,9 +6,12 @@
 # env file, its own credentials under /etc/autq-staging/secrets/, its own
 # SQLite state root, its own Google client, its own admin token — staging
 # and production NEVER share key material, the oidc_keys table, the
-# database, the admin token or the Google client (AutQ D8). The service
-# user is the same unprivileged `autq` account; ownership separation comes
-# from the disjoint directories, not from separate uids.
+# database, the admin token, the Google client or the service account
+# (AutQ D8). The service runs as the dedicated unprivileged `autq-staging`
+# system user: a staging compromise must not be able to read production's
+# identity store (AutQ audit 2026-11-15: systemd:staging-and-prod-units-
+# share-user-autq). ProtectProc=invisible additionally keeps the unit from
+# observing any other process — including production's — via /proc.
 
 [Unit]
 Description=AutQ identity provider — ahaqqu.com fleet SSO (staging)
@@ -18,8 +21,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=autq
-Group=autq
+User=autq-staging
+Group=autq-staging
 EnvironmentFile=/etc/autq-staging/autq-staging.env
 # Config reaches the process ONLY through EnvironmentFile= (systemd, running
 # as root, reads the 0600 file): the unprivileged process never opens it.
@@ -44,6 +47,7 @@ RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictSUIDSGID=yes
+ProtectProc=invisible
 CapabilityBoundingSet=
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
@@ -51,6 +55,11 @@ UMask=0077
 
 # State root — the ONLY writable path.
 ReadWritePaths=/var/lib/autq-staging
+
+# Production's state root is namespace-hidden, not just DAC-denied
+# (D8; AutQ audit 2026-11-15). The leading '-' keeps the unit startable
+# on a host where the path does not exist.
+InaccessiblePaths=-/var/lib/autq
 
 MemoryMax=256M
 TasksMax=64

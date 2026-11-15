@@ -27,7 +27,7 @@ Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); h
 | [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
 | [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only · nightly backup 03:40 · hourly production probe | autq | `autq/manifest` |
-| [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client (D8) | autq-staging | `autq-staging/manifest` |
+| [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq-staging` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client/service account (D8) | autq-staging | `autq-staging/manifest` |
 
 Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
 
@@ -81,7 +81,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/srv/autq-staging.app` | deployed tree | the swapped `autq` binary (staging instance) | autq | `autq/manifest` | `root:root` 755; deploys land here first; the smoke gates promote the same tree |
 | `/srv/autq-staging.app.vps-staging` | staging base | fresh root-owned tree beside `/srv/autq-staging.app` | autq | `autq/manifest` | Root-only 0700; declared by the `autq` project (a hyphenated project name cannot carry dir rows) |
 | `/var/lib/autq` | state root | SQLite WAL identity database + session store (production) | autq | `autq/manifest` | `autq:autq` 0700; the unit's only writable path; outside the swap |
-| `/var/lib/autq-staging` | state root | SQLite WAL identity database + session store (staging) | autq | `autq/manifest` | `autq:autq` 0700; disjoint from production by design (D8) |
+| `/var/lib/autq-staging` | state root | SQLite WAL identity database + session store (staging) | autq | `autq/manifest` | `autq-staging:autq-staging` 0700; own uid, disjoint from production by design (D8) |
 | `/var/lib/autq-ops` | ops record dir | backup status records | autq | `autq/manifest` | `root:root` 0755; records 0644; no secrets — the doctor reads the record unprivileged |
 | `/etc/homepage` | config dir | `proxy.env` | homepage | `homepage/manifest` | Root-only 0750; env file 0600 |
 | `/etc/gunbatte` | config dir | `proxy.env` | gunbatte | `gunbatte/manifest` | Root-only 0750; env file 0600 |

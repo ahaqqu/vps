@@ -4,8 +4,9 @@
 # /usr/local/sbin/autq-backup (autq/backup/autq-backup.sh).
 #
 # Runs as root because it must read the app-owned state roots
-# (/var/lib/autq{,-staging} are autq:autq 0700) and the root-only restic
-# password file. Unlike the serving units, CapabilityBoundingSet is NOT
+# (/var/lib/autq is autq:autq 0700, /var/lib/autq-staging is
+# autq-staging:autq-staging 0700) and the root-only restic password file.
+# Unlike the serving units, CapabilityBoundingSet is NOT
 # emptied: root's DAC override is exactly what reading another user's 0700
 # state root requires, and the job's only other authority is the network
 # leg to the restic repository. Everything else follows the hardening floor.

@@ -6,8 +6,9 @@
 # + secrets in first).
 #
 # WHAT IT CREATES — and what it deliberately does NOT:
-#   - the unprivileged `autq` service user and the instance's state root
-#     (/var/lib/autq or /var/lib/autq-staging)
+#   - the instance's unprivileged service user (`autq` for production,
+#     `autq-staging` for staging — never shared, AutQ audit 2026-11-15) and
+#     its state root (/var/lib/autq or /var/lib/autq-staging)
 #   - /etc/autq(/-staging) (env) and its secrets/ (LoadCredential sources):
 #     the RSA signing key (PKCS#8, same shape `autq keygen` writes), the
 #     audit HMAC key, the admin token
@@ -21,8 +22,9 @@
 # leave it. The Google client secret cannot be generated: paste it into
 # SECRETS_DIR/google-client-secret by hand (0600, root-owned).
 #
-# Production and staging never share key material, database, admin token or
-# Google client (AutQ D8): run this script once per instance.
+# Production and staging never share key material, database, admin token,
+# Google client or service account (AutQ D8): run this script once per
+# instance.
 #
 # Usage (root, on the box):
 #   autq/bootstrap.sh prod pre-merge       # user, dirs, secrets, env, cert
@@ -35,6 +37,25 @@
 # vhost) → bin/bootstrap (the deploy identity) → ship the binary via the
 # deploy contract → verify → register-app. autq/README.md carries the
 # sequence; the staging gates live in AutQ's docs/STAGING.md.
+#
+# MIGRATION ORDER — dedicated staging service user (AutQ audit 2026-11-15,
+# systemd:staging-and-prod-units-share-user-autq). The vps PR that flips
+# autq-staging.service to User=autq-staging must land in this exact order:
+#   1. sudo autq/bootstrap.sh staging pre-merge   # from a clean checkout of
+#      that PR's branch, BEFORE the merge. It creates the autq-staging user:
+#      the first post-merge applier pass converges dir|/var/lib/autq-staging
+#      with a chown that FAILS the whole single-writer transaction until the
+#      user exists. Everything already provisioned is kept, and an existing
+#      state root keeps its current owner — the still-running unit must not
+#      lose its state mid-bring-up.
+#   2. Merge the vps PR. The applier installs the new unit, converges the
+#      top-level dir row, and daemon-reloads (it never restarts).
+#   3. sudo autq/bootstrap.sh staging verify      # completes the flip:
+#      chown -R the state root (the applier owns only the top directory),
+#      restart when the running uid differs from the declared User=, then
+#      the usual /healthz proof. Before the merge this step is a no-op —
+#      the installed unit still declares the old user.
+# Production needs no migration: its user and state root already agree.
 
 set -euo pipefail
 umask 077
@@ -54,6 +75,7 @@ case "${INSTANCE}" in
         UNIT="autq.service"
         ENV_FILE="/etc/autq/autq.env"
         SECRETS_DIR="/etc/autq/secrets"
+        SERVICE_USER="autq"
         STATE_ROOT="/var/lib/autq"
         BINARY="/srv/autq.app/autq"
         VHOST="/etc/nginx/sites-enabled/autq.conf"
@@ -65,6 +87,7 @@ case "${INSTANCE}" in
         UNIT="autq-staging.service"
         ENV_FILE="/etc/autq-staging/autq-staging.env"
         SECRETS_DIR="/etc/autq-staging/secrets"
+        SERVICE_USER="autq-staging"
         STATE_ROOT="/var/lib/autq-staging"
         BINARY="/srv/autq-staging.app/autq"
         VHOST="/etc/nginx/sites-enabled/autq-staging.conf"
@@ -132,18 +155,25 @@ check_env_no_template() {
 }
 
 ensure_user_and_dirs() {
-    if ! id -u autq >/dev/null 2>&1; then
-        useradd --system --home-dir /var/lib/autq --shell /usr/sbin/nologin autq
-        log "created system user autq"
+    if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
+        useradd --system --home-dir "${STATE_ROOT}" --shell /usr/sbin/nologin "${SERVICE_USER}"
+        log "created system user ${SERVICE_USER}"
     else
-        log "kept existing user autq"
+        log "kept existing user ${SERVICE_USER}"
     fi
-    install -d -o autq -g autq -m 700 "${STATE_ROOT}"
+    if [ -d "${STATE_ROOT}" ]; then
+        # install -d would converge an EXISTING directory's owner/mode too,
+        # cutting the still-running unit off its state mid-bring-up. Leave
+        # it; `verify` converges it after the vps PR merged.
+        log "kept existing state root ${STATE_ROOT} ($(stat -c '%U:%G' "${STATE_ROOT}"))"
+    else
+        install -d -o "${SERVICE_USER}" -g "${SERVICE_USER}" -m 700 "${STATE_ROOT}"
+    fi
     install -d -o root -g root -m 750 "$(dirname "${ENV_FILE}")"
     install -d -o root -g root -m 700 "${SECRETS_DIR}"
     install -d -o root -g root -m 700 "${SECRETS_DIR}/keys"
     install -d -o root -g root -m 700 "${SECRETS_DIR}/retired"
-    log "state root ${STATE_ROOT} (autq 0700), env dir (0750), secrets (0700)"
+    log "state root ${STATE_ROOT} (${SERVICE_USER} 0700), env dir (0750), secrets (0700)"
 }
 
 ensure_secrets() {
@@ -256,6 +286,34 @@ cmd_verify() {
     check "unit enabled (applier's enable row)" systemctl is-enabled "${UNIT}"
     check "vhost enabled" test -e "${VHOST}"
     [ "${failed}" -eq 0 ] || die "prerequisites missing — fix the FAIL lines above, then re-run $0 ${INSTANCE} verify"
+
+    # --- uid convergence (AutQ audit 2026-11-15) --------------------------
+    # The applier chowns only the TOP of the state root and daemon-reloads
+    # without restarting, so a User= flip is completed HERE: converge the
+    # tree recursively and restart a process whose running uid differs from
+    # the unit's declared User=. A no-op in every other order: before the
+    # vps PR merges the installed unit still declares the old user (nothing
+    # is touched), and after the migration declared and running agree.
+    local declared="" running="" pid=""
+    declared="$(systemctl show -p User --value "${UNIT}" 2>/dev/null || true)"
+    if systemctl is-active --quiet "${UNIT}"; then
+        pid="$(systemctl show -p MainPID --value "${UNIT}" 2>/dev/null || true)"
+        if [ -n "${pid}" ] && [ "${pid}" != "0" ]; then
+            running="$(ps -o user= -p "${pid}" 2>/dev/null | tr -d '[:space:]' || true)"
+        fi
+    fi
+    if [ "${declared}" != "${SERVICE_USER}" ]; then
+        log "note: installed ${UNIT} declares User=${declared:-unset}; merge the vps PR first — state root left untouched"
+    elif [ "${running}" != "${SERVICE_USER}" ]; then
+        if [ -d "${STATE_ROOT}" ]; then
+            chown -R "${SERVICE_USER}":"${SERVICE_USER}" "${STATE_ROOT}"
+            log "converged ${STATE_ROOT} recursively to ${SERVICE_USER}:${SERVICE_USER}"
+        fi
+        if [ -n "${running}" ]; then
+            log "${UNIT} runs as '${running}', the unit declares ${SERVICE_USER} — restarting under the declared user"
+            systemctl restart "${UNIT}"
+        fi
+    fi
 
     if ! systemctl is-active --quiet "${UNIT}"; then
         log "service not active — starting it"

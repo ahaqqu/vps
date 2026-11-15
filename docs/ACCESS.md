@@ -137,7 +137,8 @@ refused, an app with no units (homepage) refuses every verb, and `status` exits
 | `rumaq-scraper` | nightly oneshot, self-check, Scrape Now agent; owns `/srv/rumaq-scraper`, writes only `/var/lib/rumaq-scraper` | `/etc/rumaq/scraper.env` | sudo, write another app's files, touch `/etc` |
 | `www-data` | nginx workers; reads `/srv/homepage`, `/srv/gunbatte/website`, `/srv/kajianq/web`; writes only its own logs | — | shell, sudo, read a 0700 tree |
 | `dokumenq` | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`); owns `/srv/dokumenq` | `/etc/dokumenq/dokumenq.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
-| `autq` | `autq.service` + `autq-staging.service` (Rust binary from `/srv/autq.app`, `/srv/autq-staging.app`); owns `/var/lib/autq`, `/var/lib/autq-staging` | `/etc/autq/autq.env`, `/etc/autq-staging/autq-staging.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
+| `autq` | `autq.service` (Rust binary from `/srv/autq.app`); owns `/var/lib/autq` | `/etc/autq/autq.env`, systemd-supplied credentials | sudo, read another app's env or tree, bind a public interface (loopback listeners only) |
+| `autq-staging` | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`); owns `/var/lib/autq-staging` | `/etc/autq-staging/autq-staging.env`, systemd-supplied credentials | sudo, read another app's env or tree (production's identity store included), bind a public interface (loopback listeners only) |
 
 ## Security boundary
 
