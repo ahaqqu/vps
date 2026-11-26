@@ -13,8 +13,11 @@
 # stub PATH and fixture origin live under its own mktemp root, so no file's
 # verdict depends on another's. The dispatch header prints as a file starts (a
 # hung file is visible as the one with no output) and each file's captured
-# output is printed as one block when it finishes; the summary at the end lists
-# the verdicts in dispatch order. VPS_TEST_JOBS=1 restores the serial order.
+# output is printed as one block when it finishes; the summary at the end then
+# walks the hash-iteration order of the bookkeeping table, so the FAIL lines'
+# order is not the dispatch order — every line names its file and exit code,
+# and the final `N test file(s), M failed` verdict is order-independent.
+# VPS_TEST_JOBS=1 restores the serial order.
 
 set -uo pipefail
 
