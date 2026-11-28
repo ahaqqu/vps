@@ -279,6 +279,8 @@ generated into the clipboard, typed at a prompt that does not echo, and pasted.
     # postgres   (any other name: report it; it bypasses every privilege below)
     sudo -u postgres test -r /var/lib/vps/repo/rumaq/postgres/bootstrap.sql && echo readable
     # readable
+    systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
+    # disabled, disabled, static: the units pull request is applied
 
 Not UTF8, an extension missing, or a `rumaq` database on a first run: stop and
 report. Do not continue and do not drop anything.
@@ -312,7 +314,33 @@ store its value in the password manager before the clipboard changes. Run
 `\password` only in this interactive session — with input not from a terminal
 psql reads an empty password, clears it and still exits 0 (psql 17.6).
 
-**4. Prove it.**
+**4. Create the two service accounts.** No manifest verb creates a user and
+the applier does not: like `rumaq-scraper` (§ 4), each comes from one line.
+
+    id -u rumaq-app >/dev/null 2>&1 ||
+      sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin rumaq-app
+    id -u rumaq-migrate >/dev/null 2>&1 ||
+      sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin rumaq-migrate
+    getent passwd rumaq-app rumaq-migrate
+    # two lines, each ending in /usr/sbin/nologin
+
+**5. Create the three env files** from the committed templates, then paste the
+passwords from step 3. The units load these files and nothing else.
+
+    sudo install -d -o root -g root -m 0750 /etc/rumaq-app
+    for f in web-api worker migrate; do
+      sudo test -e "/etc/rumaq-app/$f.env" ||
+        sudo install -o root -g root -m 0600 "/var/lib/vps/repo/rumaq/env/$f.env.example" "/etc/rumaq-app/$f.env"
+    done
+    sudoedit /etc/rumaq-app/web-api.env    # replace CHANGE_ME with rumaq_app's password
+    sudoedit /etc/rumaq-app/migrate.env    # replace CHANGE_ME with rumaq_migrator's password
+    sudoedit /etc/rumaq-app/worker.env     # RUMAQ_LOG_LEVEL only: check it, change nothing
+    sudo grep -c CHANGE_ME /etc/rumaq-app/*.env
+    # 0 for each of the three files
+    sudo stat -c '%U:%G %a %n' /etc/rumaq-app /etc/rumaq-app/*.env
+    # root:root 750 for the directory; root:root 600 for each file
+
+**6. Prove it.**
 
     sudo -u postgres psql -X -d rumaq -c '\dx'
     # vector 0.8.0 and pg_trgm 1.6
@@ -328,6 +356,14 @@ psql reads an empty password, clears it and still exits 0 (psql 17.6).
     # f = the three v2 roles cannot reach KajianQ's database. A t here is
     # PostgreSQL's default PUBLIC CONNECT on a new database — no schema or
     # table privilege follows — and is reported, not silently accepted.
+    systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
+    # disabled, disabled, static   (static: nothing can ever enable it)
+    systemctl is-active rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
+    # inactive, inactive, inactive
+    sudo systemd-analyze verify rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
+    # no output naming these units; unrelated warnings may appear
+    ss -ltn | grep -c ':8095 '
+    # 0: nothing listens on the v2 port
     systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
     # disabled, disabled
     bash /srv/vps-ops/doctor.sh && echo doctor-ok

@@ -48,6 +48,12 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Paused by manifest: `disable_now` disables + stops it; unit and state remain installed |
 | `rumaq-scraper-agent.service` | systemd service | no listener; paused by manifest | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | `disable_now` disables + stops the poller so queued legacy commands cannot start; when separately reactivated it runs the pipeline child under the nightly's `MemoryHigh=900M` / `MemoryMax=1.2G`; `KillMode=process` spares that detached run across a restart (RumaQ-pipeline #76) |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check as the service user; keeps the looser `MemoryHigh=1536M` / `MemoryMax=2G` so the gate cannot fail below the run it proves |
+| `rumaq-web-api.service` | systemd service | `127.0.0.1:8095` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2; installed, disabled and stopped (`disable_now`) until the activation; requires `rumaq-migrate.service`; `MemoryHigh=512M` / `MemoryMax=768M` |
+| `rumaq-worker.service` | systemd service | no listener; as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-worker.service` | RumaQ v2; installed, disabled and stopped (`disable_now`) until the activation; requires `rumaq-migrate.service`; `MemoryHigh=512M` / `MemoryMax=768M` |
+| `rumaq-migrate.service` | systemd oneshot | `127.0.0.1:5432` as `rumaq-migrate` | rumaq | `rumaq/systemd/rumaq-migrate.service` | RumaQ v2 schema migration; never enabled (no `[Install]` section, `is-enabled` prints `static`); runs before every start of an app unit as their `Requires=`; `MemoryHigh=256M` / `MemoryMax=512M` |
+| Accounts `rumaq-app`, `rumaq-migrate` | system accounts | no login, no home | rumaq | `runbook/BOOTSTRAP.md` | Created by the owner at the one-time setup (runbook § 10); the three v2 units run as them |
+| Port 8095 | loopback socket | `rumaq-web-api.service` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2 listener; nothing listens on it until the activation; nginx is the only way in |
+| `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; created by the owner at the one-time setup; the three env files are 0600 |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
@@ -156,6 +162,9 @@ database and role, and RumaQ v2's `rumaq` database with three roles of its own
 | `/etc/homepage/proxy.env` | applier render (`homepage` site, deploy config) | homepage domain |
 | `/etc/gunbatte/proxy.env` | applier render (unit, site, deploy config) | game/site hostnames, port, app and web-root paths |
 | `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter key, ingest URL and secret, `RUMAQ_PUBLISH` |
+| `/etc/rumaq-app/web-api.env` | `rumaq-web-api.service` | application database URL (role `rumaq_app`), listener port, log level |
+| `/etc/rumaq-app/worker.env` | `rumaq-worker.service` | log level; no secret and no database URL |
+| `/etc/rumaq-app/migrate.env` | `rumaq-migrate.service` | the migrator database URL (role `rumaq_migrator`); read by this unit alone |
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 

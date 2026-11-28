@@ -1,0 +1,56 @@
+# rumaq/systemd/rumaq-web-api.service — the RumaQ v2 web API (RumaQ #763).
+# Installed by the applier, disabled and stopped: the manifest's disable_now
+# row is the declared pause until the deploy contract's activation.
+#
+# Every start runs rumaq-migrate.service first (Requires= plus After=): a
+# failed migration fails this start, so the API never serves on a schema that
+# does not match its code. That unit has its own OS user and env file; this
+# unit can read neither, so the schema-change credential is out of its reach.
+#
+# Configuration comes only from /etc/rumaq-app/web-api.env (root-owned 0600,
+# read by systemd before the drop to rumaq-app): the application database URL
+# and the port. Nothing secret is ever in this file or on a command line.
+#
+# Hardening follows kajianq-api.service, the other Bun service on this box
+# (same /usr/bin/bun): the API needs the loopback network and nothing to
+# write. The memory pair follows the rumaq-scraper units: MemoryHigh throttles
+# at 512M and MemoryMax=768M is the kill backstop (vps #54).
+
+[Unit]
+Description=RumaQ v2 web API
+After=network-online.target rumaq-migrate.service
+Wants=network-online.target
+Requires=rumaq-migrate.service
+
+[Service]
+Type=simple
+User=rumaq-app
+Group=rumaq-app
+WorkingDirectory=/srv/rumaq.app
+EnvironmentFile=/etc/rumaq-app/web-api.env
+ExecStart=/usr/bin/bun run /srv/rumaq.app/dist/web-api.js
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the API needs the network and nothing to write.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+MemoryHigh=512M
+MemoryMax=768M
+CPUQuota=100%
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -66,15 +66,19 @@ assert_max_lines "${ACCESS}" 190
 assert_max_lines "${DEPLOY}" 200
 # RESOURCES carries two AutQ instances (production + staging rows), so its
 # budget tracks the doubled inventory like DEPLOY's tracks app columns.
-assert_max_lines "${RESOURCES}" 240
+# It also carries RumaQ v2's rows (units, accounts, env files).
+assert_max_lines "${RESOURCES}" 250
 # 353: step 4's cross-database CONNECT proof and its conditional (the #58 reviews, C1).
-assert_max_lines "${RUNBOOK}" 353
+# V2's § 10 steps 4-6 add 36 more lines: 389 (vps #54).
+assert_max_lines "${RUNBOOK}" 389
 for app in ${APPS}; do
     [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
     [ "${app}" = autq ] && continue       # budgeted below: carries both instances' bring-up
+    [ "${app}" = rumaq ] && continue      # budgeted below: carries the v2 units
     assert_max_lines "${ROOT}/${app}/README.md" 35
 done
 assert_max_lines "${ROOT}/dokumenq/README.md" 45
+assert_max_lines "${ROOT}/rumaq/README.md" 36
 assert_max_lines "${ROOT}/autq/README.md" 50
 for dir in vps ops host; do assert_max_lines "${ROOT}/${dir}/README.md" 25; done
 
@@ -140,7 +144,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "93" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "99" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -198,7 +202,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "12" "the env table lists every root-only file"
+assert_eq "${env_rows}" "15" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"
@@ -207,9 +211,9 @@ assert_contains "$(cat "${ROOT}/rumaq/manifest")" "env|/etc/rumaq/scraper.env" \
     "rumaq declares the single operator-owned env file"
 assert_contains "$(cat "${ROOT}/rumaq/manifest")" "requires|RUMAQ_INGEST_URL" \
     "rumaq requires the operator-owned ingest URL"
-for unit in "${ROOT}"/rumaq/systemd/*.service; do
-    assert_contains "$(cat "${unit}")" "EnvironmentFile=/etc/rumaq/scraper.env" \
-        "$(basename "${unit}") reads the single env file"
+for unit in rumaq-scraper rumaq-scraper-agent rumaq-scraper-selfcheck; do
+    assert_contains "$(cat "${ROOT}/rumaq/systemd/${unit}.service")" "EnvironmentFile=/etc/rumaq/scraper.env" \
+        "${unit}.service reads the scraper env file"
 done
 
 # --- every project directory has a CODEOWNERS route ----------------------
@@ -413,16 +417,30 @@ for pin in \
     'retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561'; do
     assert_contains "$(cat "${RUMAQ_MANIFEST}")" "${pin}" "rumaq/manifest keeps the pin ${pin%%|*}"
 done
-# The v2 safety pause (RumaQ #761) is the property the legacy units must keep:
-# both entrypoints stay disabled and stopped until a reviewed change lifts it.
-# Whole lines, so a commented-out copy cannot satisfy the pin.
-for row in 'disable_now|rumaq-scraper-agent.service' 'disable_now|rumaq-scraper.timer'; do
+# The v2 safety pause (RumaQ #761) is the property the legacy units must keep,
+# and RumaQ v2's units stay installed and paused the same way (vps #54):
+# nothing runs until a reviewed change lifts it. Whole lines, so a
+# commented-out copy cannot satisfy the pin.
+for row in \
+    'disable_now|rumaq-scraper-agent.service' \
+    'disable_now|rumaq-scraper.timer' \
+    'artifact|config|systemd/rumaq-web-api.service|/etc/systemd/system/rumaq-web-api.service|root|root|644|systemd' \
+    'artifact|config|systemd/rumaq-worker.service|/etc/systemd/system/rumaq-worker.service|root|root|644|systemd' \
+    'artifact|config|systemd/rumaq-migrate.service|/etc/systemd/system/rumaq-migrate.service|root|root|644|systemd' \
+    'disable_now|rumaq-web-api.service' \
+    'disable_now|rumaq-worker.service'; do
     if grep -qxF -- "${row}" "${RUMAQ_MANIFEST}"; then
         ok
     else
-        bad "rumaq/manifest lost a v2 safety pause row: [${row}]"
+        bad "rumaq/manifest lost a row: [${row}]"
     fi
 done
+# Only the two app units carry a service row, and it is disable_now: the
+# migrate unit is never enabled, and nothing starts before the activation.
+assert_eq "$(grep -cE '^(enable|enable_now|disable_now|reset_failed)\|rumaq-(web-api|worker|migrate)\.service$' "${RUMAQ_MANIFEST}")" "2" \
+    "only the two v2 app units carry a service row"
+assert_not_contains "$(cat "${RUMAQ_MANIFEST}")" 'env|/etc/rumaq-app' \
+    "no v2 env row exists before the activation"
 assert_no_file "${ROOT}/rumaq/env/render.env.example"
 assert_no_file "${ROOT}/rumaq/bin/rumaq-scraper-ingest-url"
 # shellcheck disable=SC2016  # literal markdown table cells
