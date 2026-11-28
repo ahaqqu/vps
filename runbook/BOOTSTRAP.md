@@ -361,7 +361,7 @@ passwords from step 3. The units load these files and nothing else.
     systemctl is-active rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
     # inactive, inactive, inactive
     sudo systemd-analyze verify rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # no output
+    # no output naming these units; unrelated warnings may appear
     ss -ltn | grep -c ':8095 '
     # 0: nothing listens on the v2 port
     systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service

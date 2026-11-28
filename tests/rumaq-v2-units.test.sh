@@ -9,7 +9,6 @@
 # positive control (an enable_now row does start a unit) keeps "nothing enables
 # it" a verdict about the rows and not about the stub.
 
-# shellcheck disable=SC2119  # run_apply deliberately takes no arguments
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
