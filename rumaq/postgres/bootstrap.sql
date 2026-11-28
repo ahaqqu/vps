@@ -6,9 +6,10 @@
 --     -f /var/lib/vps/repo/rumaq/postgres/bootstrap.sql
 --
 -- `vector` is not a trusted extension, so only a superuser can create it.
--- Every statement is idempotent: a second run changes nothing. What exists is
--- left alone (a role keeps its password); the privilege lines are re-asserted,
--- so a grant made by hand is removed again.
+-- Every statement is idempotent: a second run changes nothing. A database or
+-- schema privilege line is re-asserted, so a grant made by hand is removed
+-- again; a role's attributes and password are left alone; a membership is not
+-- touched.
 --
 -- No password is in this file and none is read here. The roles are created
 -- without one, and the owner sets each with psql's \password, which prompts
@@ -20,7 +21,8 @@
 -- The contract with RumaQ (ahaqqu/RumaQ #763; the names must match exactly):
 --   rumaq_migrator  runs the migrations: owns the `app` and `private` schemas
 --                   and may create anything inside them. Not a superuser, and
---                   no privilege on the database itself.
+--                   it owns neither the database nor any CREATE privilege on
+--                   it — which is why it cannot add, rename or drop a schema.
 --   rumaq_app       the application: no DDL anywhere, cannot bypass row
 --                   security, owns no table, cannot become another role.
 --   rumaq_readonly  reports and the restore drill: `app` only, never `private`.
@@ -84,8 +86,12 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA app;
 
 -- --- privileges -------------------------------------------------------------
 -- Only the three roles may connect: no other role on this cluster (KajianQ's
--- included) inherits CONNECT through PUBLIC.
+-- included) inherits CONNECT through PUBLIC. The per-role revoke is what makes
+-- the next line the whole database grant — a CONNECT, TEMPORARY or CREATE
+-- handed out by hand is taken back on every run, and the GRANT below re-adds
+-- exactly CONNECT and TEMPORARY.
 REVOKE ALL ON DATABASE rumaq FROM PUBLIC;
+REVOKE ALL ON DATABASE rumaq FROM rumaq_migrator, rumaq_app, rumaq_readonly;
 GRANT CONNECT, TEMPORARY ON DATABASE rumaq TO rumaq_migrator, rumaq_app, rumaq_readonly;
 
 -- Schema usage is the whole grant for the two non-owner roles. No CREATE, and

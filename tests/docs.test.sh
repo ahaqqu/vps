@@ -67,7 +67,8 @@ assert_max_lines "${DEPLOY}" 200
 # RESOURCES carries two AutQ instances (production + staging rows), so its
 # budget tracks the doubled inventory like DEPLOY's tracks app columns.
 assert_max_lines "${RESOURCES}" 240
-assert_max_lines "${RUNBOOK}" 349
+# 351: step 4's cross-database CONNECT proof (the #58 review, C1).
+assert_max_lines "${RUNBOOK}" 351
 for app in ${APPS}; do
     [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
     [ "${app}" = autq ] && continue       # budgeted below: carries both instances' bring-up

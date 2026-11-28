@@ -324,6 +324,8 @@ psql reads an empty password, clears it and still exits 0 (psql 17.6).
     psql -X -W -h 127.0.0.1 -U rumaq_app -d rumaq -c 'SELECT current_user'
     psql -X -W -h 127.0.0.1 -U rumaq_readonly -d rumaq -c 'SELECT current_user'
     # each prompts for a password without echoing it and prints its role name
+    sudo -u postgres psql -X -Atc "SELECT bool_or(has_database_privilege(r, 'kajianq', 'CONNECT')) FROM unnest(ARRAY['rumaq_migrator', 'rumaq_app', 'rumaq_readonly']) r"
+    # f: none of the three may reach the KajianQ database
     systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
     # disabled, disabled
     bash /srv/vps-ops/doctor.sh && echo doctor-ok

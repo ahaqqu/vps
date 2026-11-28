@@ -103,6 +103,8 @@ shape() {
         "SELECT NOT has_database_privilege('public', 'rumaq', 'CONNECT')"
     expect 't' 'the three roles can connect' \
         "SELECT bool_and(has_database_privilege(r, 'rumaq', 'CONNECT')) FROM unnest(ARRAY['rumaq_migrator', 'rumaq_app', 'rumaq_readonly']) r"
+    expect 'f' 'no role has CREATE on the database itself' \
+        "SELECT bool_or(has_database_privilege(r, 'rumaq', 'CREATE')) FROM unnest(ARRAY['rumaq_migrator', 'rumaq_app', 'rumaq_readonly']) r"
     expect 't' 'rumaq_app may use app and private' \
         "SELECT has_schema_privilege('rumaq_app', 'app', 'USAGE') AND has_schema_privilege('rumaq_app', 'private', 'USAGE')"
     expect 't' 'rumaq_app has no CREATE in app, private or public' \
@@ -172,6 +174,14 @@ after="$(snapshot)"
 q -d rumaq -c 'GRANT USAGE ON SCHEMA private TO rumaq_readonly' >/dev/null
 if (shape) >/dev/null 2>&1; then
     fail 'rumaq_readonly could read private and the assertions still passed'
+fi
+# ... and the file removes it again on its next run.
+q -f "$BOOTSTRAP" >/dev/null
+shape
+
+q -d rumaq -c 'GRANT CREATE ON DATABASE rumaq TO rumaq_app' >/dev/null
+if (shape) >/dev/null 2>&1; then
+    fail 'rumaq_app could create a schema in the database and the assertions still passed'
 fi
 # ... and the file removes it again on its next run.
 q -f "$BOOTSTRAP" >/dev/null
