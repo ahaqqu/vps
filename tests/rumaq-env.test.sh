@@ -38,11 +38,11 @@ unit_env_guard() {
     return 0
 }
 
-# manifest_env_guard <manifest> — the active env and directory rows are the
-# single path, and no artifact installs the retired helper.
 # v2_unit_env_guard <systemd-dir> — each v2 unit reads exactly one file, its
 # own under /etc/rumaq-app, and names neither the scraper's file nor the
-# retired directory (vps #54).
+# retired directory (vps #54). The guard is a plain predicate: every failure
+# returns 1, so the caller names the unit class, and the 5b mutation below
+# proves it rejects a unit pointed at the scraper's file.
 v2_unit_env_guard() {
     local dir="$1" unit
     for unit in rumaq-web-api rumaq-worker rumaq-migrate; do
