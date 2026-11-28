@@ -144,7 +144,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "99" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "102" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -234,8 +234,8 @@ while IFS='|' read -r name _group home _shell app _upload; do
     assert_contains "$(cat "${ACCESS}")" "${home}/.ssh/authorized_keys" \
         "ACCESS names ${name}'s authorized_keys path"
 done <"${IDENTITIES}"
-assert_eq "${identity_rows}" "7" "seven deploy identities are declared"
-assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "7" \
+assert_eq "${identity_rows}" "8" "eight deploy identities are declared"
+assert_eq "$(awk -F'|' '$1 !~ /^#/ && NF {print $1}' "${IDENTITIES}" | sort -u | wc -l)" "8" \
     "no app shares a deploy identity"
 
 for app in homepage gunbatte rumaq dokumenq autq autq-staging; do
@@ -276,7 +276,7 @@ while IFS='|' read -r _project kind _src dst _rest; do
     sudoers_destinations=$((sudoers_destinations + 1))
     assert_contains "$(cat "${ACCESS}")" "${dst}" "ACCESS documents the sudoers destination ${dst}"
 done < <(awk -F'|' '$1 == "artifact" && $2 == "sudoers"' "${ROOT}"/*/manifest)
-assert_eq "${sudoers_destinations}" "7" "seven sudoers fragments are installed"
+assert_eq "${sudoers_destinations}" "8" "eight sudoers fragments are installed"
 
 # KajianQ's deploy: the shared contract is installed and the helper is granted,
 # so the helper owns the swap and the API restart.

@@ -27,7 +27,7 @@ SYSTEMD_UNIT_ALLOWLIST="postgresql.service rumaq-migrate.service"
 # so is an executable a project manifest names in `deploy_exec`; a path in none
 # of those is a typo and fails validation.
 # shellcheck disable=SC2034
-SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun /usr/bin/flock"
+SYSTEMD_EXEC_ALLOWLIST="/usr/bin/bun /usr/bin/flock /usr/bin/curl"
 
 # require_root — the applier and the one-time bootstrap both write /etc and
 # talk to systemctl; a fixture root (--root) is the only exception.

@@ -22,6 +22,7 @@ configuration stay PR-only through this repository and the root applier.
 | `dokumenq-deploy` | deploy identity | `bin/bootstrap` + DokumenQ's key | key only, no password | `/etc/sudoers.d/dokumenq-deploy`: `vps-deploy dokumenq` + four verbs for `dokumenq.service` + diagnostics |
 | `autq-deploy` | deploy identity | `bin/bootstrap` + AutQ's key | key only, no password | `/etc/sudoers.d/autq-deploy`: `vps-deploy autq` + four verbs for `autq.service` + diagnostics |
 | `autq-staging-deploy` | deploy identity | `bin/bootstrap` + AutQ's staging key | key only, no password | `/etc/sudoers.d/autq-staging-deploy`: `vps-deploy autq-staging` + four verbs for `autq-staging.service` + diagnostics |
+| `rumaq-app-deploy` | deploy identity | `bin/bootstrap --identity` + RumaQ v2's key | key only, no password | `/etc/sudoers.d/rumaq-app-deploy`: `vps-deploy rumaq-app` + four verbs for the two v2 app units; no diagnostics |
 
 Deploy identities are members of `vps-upload`, which owns `/srv/vps-incoming`
 (2775). Any member can replace another app's upload file, but the helper refuses
@@ -52,12 +53,14 @@ to `ahaqqu/vps` (a GitHub deploy key, "Allow write access" unchecked).
 `*/sudoers/<identity>` fragment after `visudo -cf` accepts it. A grant names one
 account, one `vps-deploy <app>` (deploy and `--rollback`), the app's four bounded
 service verbs and the two read-only doctor diagnostics (`nginx -t`, `certbot certificates`).
+The v2 `rumaq-app-deploy` grant carries no diagnostics: the v2 deploy runs only the helper (no nginx site, no certbot lineage).
 
 | Repository | CI secret / local key | Account | `authorized_keys` | Grant |
 | --- | --- | --- | --- | --- |
 | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/homepage-deploy` | `homepage-deploy` | `/home/homepage-deploy/.ssh/authorized_keys` | `vps-deploy homepage` deploy/rollback + four verbs (all refuse: no units) + diagnostics |
 | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/gunbatte-deploy` | `gunbatte-deploy` | `/home/gunbatte-deploy/.ssh/authorized_keys` | `vps-deploy gunbatte` + four verbs for `gunbatte.service` + diagnostics |
 | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/rumaq-vps-deploy` | `rumaq-deploy` | `/home/rumaq-deploy/.ssh/authorized_keys` | `vps-deploy rumaq` + four verbs for `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) + diagnostics |
+| [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | `RUMAQ_APP_DEPLOY_KEY` / `~/.ssh/rumaq-app-deploy` | `rumaq-app-deploy` | `/home/rumaq-app-deploy/.ssh/authorized_keys` | `vps-deploy rumaq-app` deploy/rollback + four verbs for `rumaq-web-api.service` + `rumaq-worker.service`; no diagnostics |
 | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/kajianq-deploy` | `kajianq-deploy` | `/home/kajianq-deploy/.ssh/authorized_keys` | `vps-deploy kajianq` deploy/rollback + four verbs for `kajianq-api.service` + `systemctl start kajianq-cron.service`, `nginx -t`, `certbot certificates` (the helper owns the API restart) |
 | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/dokumenq-deploy` | `dokumenq-deploy` | `/home/dokumenq-deploy/.ssh/authorized_keys` | `vps-deploy dokumenq` deploy/rollback + four verbs for `dokumenq.service` + diagnostics |
 | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | `VPS_DEPLOY_SSH_KEY` / `~/.ssh/autq-deploy` | `autq-deploy` | `/home/autq-deploy/.ssh/authorized_keys` | `vps-deploy autq` deploy/rollback + four verbs for `autq.service` + diagnostics (production only) |
@@ -87,6 +90,13 @@ sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
 sudo -n /usr/local/sbin/vps-deploy rumaq status
+# rumaq-app — the v2 contract; no diagnostics follow it
+sudo -n /usr/local/sbin/vps-deploy rumaq-app
+sudo -n /usr/local/sbin/vps-deploy rumaq-app --rollback
+sudo -n /usr/local/sbin/vps-deploy rumaq-app start
+sudo -n /usr/local/sbin/vps-deploy rumaq-app stop
+sudo -n /usr/local/sbin/vps-deploy rumaq-app restart
+sudo -n /usr/local/sbin/vps-deploy rumaq-app status
 # kajianq — deploy/rollback + four verbs, then the post-swap cron proof
 sudo -n /usr/local/sbin/vps-deploy kajianq
 sudo -n /usr/local/sbin/vps-deploy kajianq --rollback
@@ -148,19 +158,18 @@ load-bearing control; validation and rollback bound accidents, not malice.
 
 Branch protection is a recorded decision, not an assumption: GitHub refuses
 protection/rulesets for this private repository on the current plan
-(`Upgrade to GitHub Pro`). The applier and `bin/bootstrap` probe it and refuse
-to arm the timer unless it answers `enforced` or the operator passes
-`--accept-unprotected` (recorded in `/var/lib/vps/protection`, repeated by
-`--status`). Three ways forward: make the repository public (free protection,
+(`Upgrade to GitHub Pro`). The applier and `bin/bootstrap` probe it and refuse to
+arm the timer unless it answers `enforced` or the operator passes
+`--accept-unprotected` (recorded in `/var/lib/vps/protection`, repeated by `--status`).
+Three ways forward: make the repository public (free protection,
 public configuration); pay for GitHub Pro or an org plan; or accept that merge
 rights equal root, with one writer and a rule never to push to `main`.
 `CODEOWNERS` routes each directory and the deploy key is read-only.
 
 **Residual risks, stated rather than hidden:**
 
-- gunbatte runs as `kajianq-deploy` (its state dir is in that identity's home),
-  so a compromised process gets that account's unprivileged access, its
-  `vps-deploy kajianq` grant, the cron start and diagnostics — no raw restart.
+- gunbatte runs as `kajianq-deploy` (its state dir is in that identity's home), so a compromised process
+  gets that account's unprivileged access, its `vps-deploy kajianq` grant, the cron start and diagnostics — no raw restart.
   The sandbox bounds it; a separate gunbatte account is the revisit trigger.
 - The homepage target is root-owned; only `vps-deploy` writes it ([DEPLOY](DEPLOY.md#current-boundaries)).
 - `/srv/rumaq-scraper` is owned by `rumaq-scraper`; only `browsers/` is `rumaq-deploy`-owned, and the helper still owns the swap.
@@ -171,8 +180,9 @@ rights equal root, with one writer and a rule never to push to `main`.
 - Install a host file not declared in a `*/manifest` at the verified commit.
 - Give a service account sudo, a login shell or a shared credential, or let one app read another app's env, state, database or deployed tree.
 - Write `/etc` through `vps-deploy` (its path denylist refuses it), or widen an
-  identity beyond its own `vps-deploy <app>`, four bounded verbs and the two
-  diagnostics; KajianQ's cron start is the only raw `systemctl` line in the
+  identity beyond its own `vps-deploy <app>`, four bounded verbs and the
+  diagnostics its fragment carries (the v2 `rumaq-app-deploy` grant has none);
+  KajianQ's cron start is the only raw `systemctl` line in the
   allow-list, and any other is a regression.
 - A deploy identity can never read `/etc/*/*.env`, `/etc/vps/deploy.key` or
   `/etc/vps/deploy/*.conf` (the helper reads the contract and no verb takes a

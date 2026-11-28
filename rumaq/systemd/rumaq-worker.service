@@ -26,9 +26,9 @@ Requires=rumaq-migrate.service
 Type=simple
 User=rumaq-app
 Group=rumaq-app
-WorkingDirectory=/srv/rumaq.app
+WorkingDirectory=/srv/rumaq-app
 EnvironmentFile=/etc/rumaq-app/worker.env
-ExecStart=/usr/bin/bun run /srv/rumaq.app/dist/worker.js
+ExecStart=/usr/bin/bun run /srv/rumaq-app/dist/worker.js
 Restart=on-failure
 RestartSec=5
 

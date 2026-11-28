@@ -22,9 +22,9 @@ After=postgresql.service
 Type=oneshot
 User=rumaq-migrate
 Group=rumaq-migrate
-WorkingDirectory=/srv/rumaq.app
+WorkingDirectory=/srv/rumaq-app
 EnvironmentFile=/etc/rumaq-app/migrate.env
-ExecStart=/usr/bin/bun run /srv/rumaq.app/dist/migrate.js
+ExecStart=/usr/bin/bun run /srv/rumaq-app/dist/migrate.js
 # A oneshot has no start timeout by default: a hung migration would park the
 # app start that waits for it. Bounded, like the nightly rumaq-scraper unit.
 TimeoutStartSec=5min

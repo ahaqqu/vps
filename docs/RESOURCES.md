@@ -5,8 +5,7 @@ resource with its owner and config path, DNS, shared runtimes and root-only env
 files. The owner is the directory carrying the artifact (`kajianq`, `homepage`,
 `gunbatte`, `rumaq`, `dokumenq`, `autq`, `autq-staging`) or `host`/`vps`/`ops`; the config path is the file here that
 declares it, and an owner change updates the manifest in the same pull request.
-[ACCESS](ACCESS.md) has grants, [DEPLOY](DEPLOY.md) the contract, [APPLIER](APPLIER.md)
-the grammar.
+[ACCESS](ACCESS.md) has grants, [DEPLOY](DEPLOY.md) the contract, [APPLIER](APPLIER.md) the grammar.
 
 ## The box
 
@@ -14,7 +13,8 @@ the grammar.
 `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (3.9 GiB usable; disk is scarce),
 Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
 `ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`,
-`kajianq-deploy`, `dokumenq-deploy`, `autq-deploy` and `autq-staging-deploy`.
+`kajianq-deploy`, `dokumenq-deploy`, `autq-deploy`, `autq-staging-deploy` and
+`rumaq-app-deploy`.
 Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
 
 ## Applications
@@ -51,8 +51,11 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `rumaq-web-api.service` | systemd service | `127.0.0.1:8095` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2; installed, disabled and stopped (`disable_now`) until the activation; requires `rumaq-migrate.service`; `MemoryHigh=512M` / `MemoryMax=768M` |
 | `rumaq-worker.service` | systemd service | no listener; as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-worker.service` | RumaQ v2; installed, disabled and stopped (`disable_now`) until the activation; requires `rumaq-migrate.service`; `MemoryHigh=512M` / `MemoryMax=768M` |
 | `rumaq-migrate.service` | systemd oneshot | `127.0.0.1:5432` as `rumaq-migrate` | rumaq | `rumaq/systemd/rumaq-migrate.service` | RumaQ v2 schema migration; never enabled (no `[Install]` section, `is-enabled` prints `static`); runs before every start of an app unit as their `Requires=`; `MemoryHigh=256M` / `MemoryMax=512M` |
+| `rumaq-app-selfcheck.service` | systemd oneshot | loopback `GET /readyz` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-app-selfcheck.service` | The v2 deploy's health gate (vps #56): curl fetches the body, `rumaq-app-readyz-check` compares it byte-for-byte; no `[Install]`, nothing enables it |
+| `rumaq-app-readyz-check` | checker script | `/usr/local/sbin/rumaq-app-readyz-check` | rumaq | `rumaq/readyz-check.sh` | `root:root` 755; computes the expected 200 body from `/srv/rumaq-app/migrations` and compares it to what the API served |
 | Accounts `rumaq-app`, `rumaq-migrate` | system accounts | no login, no home | rumaq | `runbook/BOOTSTRAP.md` | Created by the owner at the one-time setup (runbook § 10); the three v2 units run as them |
 | Port 8095 | loopback socket | `rumaq-web-api.service` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2 listener; nothing listens on it until the activation; nginx is the only way in |
+| `/srv/rumaq-app` | deployed tree | the swapped v2 app tree, `.previous`/`.failed` slots beside it | rumaq | `rumaq/deploy-app.conf` | Swapped by `vps-deploy rumaq-app`; the contract chowns the unpacked tree to `rumaq-app` 755; the dir row is `root:root` 755 and the staging base `/srv/rumaq-app.vps-staging` is `root:root` 700 (vps #56) |
 | `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; created by the owner at the one-time setup; the three env files are 0600 |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |

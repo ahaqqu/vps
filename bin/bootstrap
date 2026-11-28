@@ -24,7 +24,11 @@
 # first config failed does not get an automated retry loop over a broken
 # transaction, and a later PR edit to the timer is applied like any other file.
 #
+# `--identity <name>` ensures one deploy identity from vps/identities and exits;
+# the one-time steps are not re-run.
+#
 # Usage: bin/bootstrap [--root <fixture-dir>] [--accept-unprotected] [--dry-run]
+#        bin/bootstrap [--identity <name>]
 #
 # See runbook/BOOTSTRAP.md — it is written to be followed literally, once.
 
@@ -38,12 +42,13 @@ CANONICAL_KNOWN_HOSTS="/var/lib/vps/known_hosts"
 TARGET_ROOT="/"
 DRY_RUN=0
 ACCEPT_UNPROTECTED=0
+IDENTITY_ONLY=""
 
 # shellcheck source=bin/lib.sh
 . "${SCRIPT_DIR}/lib.sh"
 
 usage() {
-    sed -n '3,29p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,33p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -60,6 +65,10 @@ while [ $# -gt 0 ]; do
         --accept-unprotected)
             ACCEPT_UNPROTECTED=1
             shift
+            ;;
+        --identity)
+            IDENTITY_ONLY="${2:?--identity needs a name}"
+            shift 2
             ;;
         --help | -h)
             usage 0
@@ -109,6 +118,72 @@ vps-apply wrapper and the unit name that one path only. Clone there first:
         die "deploy key ${CANONICAL_KEY} is missing — create it and add it to the repository as a read-only deploy key (runbook step 1)"
     [ -f "${CANONICAL_KNOWN_HOSTS}" ] ||
         die "${CANONICAL_KNOWN_HOSTS} is missing — pin the forge's host key there first (runbook step 2)"
+fi
+
+# --- deploy identities -------------------------------------------------------
+# One login account per app repository, so a repository key can run only its
+# own app's helper. The manifest rows install the sudoers grants; the accounts
+# and their .ssh/authorized_keys are host state a file cannot express, and the
+# first apply needs the upload group before it creates /srv/vps-incoming. The
+# section sits before the checkout guard so `--identity` can run it alone.
+IDENTITY_FILE="${REPO}/vps/identities"
+UPLOAD_GROUP="vps-upload"
+
+ensure_deploy_identities() {
+    local only="${1:-}" matched=0
+    local name group home shell app upload
+    [ -f "${IDENTITY_FILE}" ] || die "${IDENTITY_FILE} is missing; the bootstrap cannot create the deploy identities"
+    if [ "${FIXTURE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
+        while IFS='|' read -r name group home shell app upload; do
+            case "${name}" in '' | '#'*) continue ;; esac
+            if [ -n "${only}" ] && [ "${name}" != "${only}" ]; then continue; fi
+            matched=1
+            log "would ensure deploy identity ${name} (app ${app}, home ${home}, upload group ${upload})"
+        done <"${IDENTITY_FILE}"
+    else
+        getent group "${UPLOAD_GROUP}" >/dev/null 2>&1 ||
+            groupadd --system "${UPLOAD_GROUP}" ||
+            die "cannot create the ${UPLOAD_GROUP} group"
+        while IFS='|' read -r name group home shell app upload; do
+            case "${name}" in
+                '' | '#'*) continue ;;
+            esac
+            if [ -n "${only}" ] && [ "${name}" != "${only}" ]; then continue; fi
+            matched=1
+            valid_name "${name}" || die "${IDENTITY_FILE}: invalid identity name ${name}"
+            valid_name "${group}" || die "${IDENTITY_FILE}: invalid group ${group}"
+            valid_name "${app}" || die "${IDENTITY_FILE}: invalid app ${app}"
+            valid_absolute_path "${home}" || die "${IDENTITY_FILE}: home must be absolute: ${home}"
+            valid_absolute_path "${shell}" || die "${IDENTITY_FILE}: shell must be absolute: ${shell}"
+            [ "${upload}" = "${UPLOAD_GROUP}" ] ||
+                die "${IDENTITY_FILE}: ${name} names upload group ${upload}, not ${UPLOAD_GROUP}"
+            if ! id -u "${name}" >/dev/null 2>&1; then
+                useradd --create-home --home-dir "${home}" --shell "${shell}" \
+                    --user-group --comment "${app} deploy identity (vps)" "${name}" ||
+                    die "cannot create the ${name} deploy identity"
+            fi
+            usermod -aG "${UPLOAD_GROUP}" "${name}" ||
+                die "cannot add ${name} to ${UPLOAD_GROUP}"
+            install -d -o "${name}" -g "${group}" -m 0700 "${home}/.ssh" ||
+                die "cannot create ${home}/.ssh"
+            [ -f "${home}/.ssh/authorized_keys" ] ||
+                install -o "${name}" -g "${group}" -m 0600 /dev/null "${home}/.ssh/authorized_keys" ||
+                die "cannot create ${home}/.ssh/authorized_keys"
+            log "deploy identity ${name}: app ${app}, authorized_keys ${home}/.ssh/authorized_keys"
+        done <"${IDENTITY_FILE}"
+    fi
+    if [ -n "${only}" ] && [ "${matched}" -eq 0 ]; then
+        die "vps/identities has no row named ${only}"
+    fi
+}
+
+# --identity mode: ensure one deploy identity from vps/identities and exit
+# before the one-time steps — no protection probe, no wrapper or unit install,
+# no first apply, no timer step. The fixture branch and a dry run log the step
+# instead of creating the account.
+if [ -n "${IDENTITY_ONLY}" ]; then
+    ensure_deploy_identities "${IDENTITY_ONLY}"
+    exit 0
 fi
 
 # The first apply is proof the unit works, so it must be the last thing checked
@@ -163,60 +238,19 @@ EOF
         ;;
 esac
 
-# --- deploy identities -------------------------------------------------------
-# One login account per app repository, so a repository key can run only its
-# own app's helper. The manifest rows install the sudoers grants; the accounts
-# and their .ssh/authorized_keys are host state a file cannot express, and the
-# first apply needs the upload group before it creates /srv/vps-incoming.
-IDENTITY_FILE="${REPO}/vps/identities"
-UPLOAD_GROUP="vps-upload"
+# --- deploy identities: ensure them for the full run -------------------------
+ensure_deploy_identities
 
-ensure_deploy_identities() {
-    local line name group home shell app upload
-    [ -f "${IDENTITY_FILE}" ] || die "${IDENTITY_FILE} is missing; the bootstrap cannot create the deploy identities"
-    if [ "${FIXTURE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
-        while IFS='|' read -r name group home shell app upload; do
-            case "${name}" in '' | '#'*) continue ;; esac
-            log "would ensure deploy identity ${name} (app ${app}, home ${home}, upload group ${upload})"
-        done <"${IDENTITY_FILE}"
-        return 0
-    fi
-    getent group "${UPLOAD_GROUP}" >/dev/null 2>&1 ||
-        groupadd --system "${UPLOAD_GROUP}" ||
-        die "cannot create the ${UPLOAD_GROUP} group"
-    while IFS='|' read -r name group home shell app upload; do
-        case "${name}" in
-            '' | '#'*) continue ;;
-        esac
-        valid_name "${name}" || die "${IDENTITY_FILE}: invalid identity name ${name}"
-        valid_name "${group}" || die "${IDENTITY_FILE}: invalid group ${group}"
-        valid_name "${app}" || die "${IDENTITY_FILE}: invalid app ${app}"
-        valid_absolute_path "${home}" || die "${IDENTITY_FILE}: home must be absolute: ${home}"
-        valid_absolute_path "${shell}" || die "${IDENTITY_FILE}: shell must be absolute: ${shell}"
-        [ "${upload}" = "${UPLOAD_GROUP}" ] ||
-            die "${IDENTITY_FILE}: ${name} names upload group ${upload}, not ${UPLOAD_GROUP}"
-        if ! id -u "${name}" >/dev/null 2>&1; then
-            useradd --create-home --home-dir "${home}" --shell "${shell}" \
-                --user-group --comment "${app} deploy identity (vps)" "${name}" ||
-                die "cannot create the ${name} deploy identity"
-        fi
-        usermod -aG "${UPLOAD_GROUP}" "${name}" ||
-            die "cannot add ${name} to ${UPLOAD_GROUP}"
-        install -d -o "${name}" -g "${group}" -m 0700 "${home}/.ssh" ||
-            die "cannot create ${home}/.ssh"
-        [ -f "${home}/.ssh/authorized_keys" ] ||
-            install -o "${name}" -g "${group}" -m 0600 /dev/null "${home}/.ssh/authorized_keys" ||
-            die "cannot create ${home}/.ssh/authorized_keys"
-        log "deploy identity ${name}: app ${app}, authorized_keys ${home}/.ssh/authorized_keys"
-    done <"${IDENTITY_FILE}"
-    # The applier unit hides /home except for the one tree it manages there:
-    # gunbatte's service-owned app directory. It must exist before systemd
-    # binds ReadWritePaths.
+# The applier unit hides /home except for the one tree it manages there:
+# gunbatte's service-owned app directory. It must exist before systemd
+# binds ReadWritePaths. A fixture has no kajianq-deploy account to own it
+# and a dry run installs nothing, so both log the step instead of running it.
+if [ "${FIXTURE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
+    log "would: install -d -o kajianq-deploy -g kajianq-deploy -m 0755 /home/kajianq-deploy/gunbatte"
+else
     install -d -o kajianq-deploy -g kajianq-deploy -m 0755 /home/kajianq-deploy/gunbatte ||
         die "cannot create gunbatte's app tree"
-}
-
-ensure_deploy_identities
+fi
 
 step install -d -m 0755 "${STATE_DIR}"
 # KajianQ's state tree. Its applier `dir` rows own the leaves inside it, but the

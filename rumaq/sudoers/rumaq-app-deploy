@@ -1,0 +1,30 @@
+# rumaq/sudoers/rumaq-app-deploy — the RumaQ v2 deploy identity's entire root
+# grant, installed by the applier at /etc/sudoers.d/rumaq-app-deploy (root:root
+# 0440) after `visudo -cf` accepts it. Same shape as rumaq/sudoers/rumaq-deploy
+# (the scraper's), with two deliberate differences:
+#
+#   - the bounded app is `rumaq-app` and the four verbs act only on the units
+#     the contract declares (rumaq-web-api.service, rumaq-worker.service). The
+#     helper still refuses every .timer and every undeclared unit;
+#     rumaq-migrate.service is not in units= — it runs only as the app units'
+#     dependency, so no verb reaches it.
+#   - NO diagnostics: the scraper's grant carries `nginx -t` and
+#     `certbot certificates` because the scraper's deploy workflow ends with
+#     the shared doctor gate. The v2 deploy runs only
+#     `sudo -n /usr/local/sbin/vps-deploy rumaq-app` (ahaqqu/RumaQ plan-R10
+#     §6), v2 has no nginx site and no certbot lineage, and the vps #56 scope
+#     excludes nginx from this grant. Diagnostics stay the owner's path.
+#
+# Exact commands, absolute paths, no wildcards. What this grant does NOT give
+# the identity: a root shell, raw systemctl, daemon-reload, unit-file edits,
+# any other app's helper invocation, control of a timer or an undeclared unit,
+# ingress/config changes (those are PR-only), or any write under /etc.
+
+Defaults:rumaq-app-deploy !requiretty
+
+rumaq-app-deploy ALL=(root) NOPASSWD: /usr/local/sbin/vps-deploy rumaq-app, \
+                                     /usr/local/sbin/vps-deploy rumaq-app --rollback, \
+                                     /usr/local/sbin/vps-deploy rumaq-app start, \
+                                     /usr/local/sbin/vps-deploy rumaq-app stop, \
+                                     /usr/local/sbin/vps-deploy rumaq-app restart, \
+                                     /usr/local/sbin/vps-deploy rumaq-app status

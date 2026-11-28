@@ -1,0 +1,4 @@
+# Shell scripts the applier installs with their executable bit: the attribute
+# records the mode so a fresh clone keeps it (the attribute alone does not set
+# the index bit; the file is also committed with `git update-index --chmod=+x`).
+rumaq/readyz-check.sh text eol=lf mode=755
