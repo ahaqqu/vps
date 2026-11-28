@@ -21,7 +21,7 @@ migrations_dir="${RUMAQ_APP_MIGRATIONS_DIR:-/srv/rumaq-app/migrations}"
 [ -d "${migrations_dir}" ] ||
     { printf 'rumaq-app-readyz-check: missing %s\n' "${migrations_dir}" >&2; exit 1; }
 
-head="$(ls "${migrations_dir}" | grep '\.sql$' | LC_ALL=C sort | tail -n 1)"
+head="$(find "${migrations_dir}" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | LC_ALL=C sort | tail -n 1)"
 expected="$(printf '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"%s","ahead":false,"behind":false}}}' "${head}" "${head}")"
 actual="$(cat "${body_file}")"
 

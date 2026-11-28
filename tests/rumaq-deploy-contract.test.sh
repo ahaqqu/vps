@@ -163,4 +163,24 @@ assert_contains "$(cat "${SANDBOX}/check.err")" "/readyz body does not match the
 assert_contains "$(cat "${SANDBOX}/check.err")" "expected:" "the checker prints the expected body"
 assert_contains "$(cat "${SANDBOX}/check.err")" "actual:" "the checker prints the actual body"
 
+# --- 7. a stray *.sql directory does not diverge the head ---------------------
+# listMigrations counts regular *.sql files only, so the checker's head must
+# ignore a *.sql directory beside the migrations: the equal body still passes,
+# while a body built from the directory name fails (divergence stays a failure).
+mkdir -p "${migdir}/20260303000000_c.sql"
+
+printf '%s\n' "${expected}" >"${body}"
+chk_status=0
+RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" \
+    >"${SANDBOX}/check.out" 2>"${SANDBOX}/check.err" || chk_status=$?
+assert_eq "${chk_status}" "0" "a *.sql directory does not diverge the head"
+assert_contains "$(cat "${SANDBOX}/check.out")" "matches the artifact (head ${head_name})" \
+    "the checker's head still names the last regular file"
+
+printf '%s\n' '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"20260303000000_c.sql","databaseHead":"20260303000000_c.sql","ahead":false,"behind":false}}}' >"${body}"
+chk_status=0
+RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" \
+    2>"${SANDBOX}/check.err" || chk_status=$?
+assert_ne "${chk_status}" "0" "a head built from the *.sql directory fails the compare"
+
 finish

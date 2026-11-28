@@ -118,7 +118,7 @@ back, repair in a pull request (never hand-edit an installed unit):
 
     sudo rm /etc/rumaq-scraper/env
     sudo mv /etc/rumaq/scraper.env /etc/rumaq-scraper/env
-    sudo chown root:root /etc/rumaq/scraper.env && sudo chmod 0600 /etc/rumaq/scraper.env
+    sudo chown root:root /etc/rumaq-scraper/env && sudo chmod 0600 /etc/rumaq-scraper/env
 
 **Rollback branch** — the transaction applied but must be undone: `--rollback` restores units that read the old path,
 so the bridge must exist when it runs. Move the env back afterwards and keep the timer stopped:
@@ -162,8 +162,8 @@ Accept only when: the timer is active, the unit's last run is `successful`, the 
 `git -C /var/lib/vps/repo rev-parse HEAD`, and the second pass reports `last_pass`; `nginx -t` is green and the API
 health check answers; `/usr/local/sbin/vps-deploy`, `/usr/local/lib/vps-deploy-config.sh` and `/etc/vps/deploy/*.conf`
 are root-owned; `/srv/vps-ops` and `doctor.sh` are `root:root 755`; each `/etc/sudoers.d/*-deploy` names only its own
-identity and app, `kajianq-deploy` may run its four service verbs, the cron start and the two diagnostics, and four
-grants exist; `/etc/rumaq/scraper.env` is root:root 0600, the three units read it, `RUMAQ_PUBLISH=true` and the
+identity and app, `kajianq-deploy` may run `vps-deploy kajianq` and `--rollback`, its four service verbs, the cron
+start and the two diagnostics, and four grants exist; `/etc/rumaq/scraper.env` is root:root 0600, the three units read it, `RUMAQ_PUBLISH=true` and the
 production `RUMAQ_INGEST_URL` survive, the retired files are gone, `rumaq-scraper.timer` and
 `rumaq-scraper-agent.service` are **disabled + inactive** with no NEXT; the journal contains no `ERROR`.
 
