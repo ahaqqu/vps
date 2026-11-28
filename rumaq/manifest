@@ -5,11 +5,12 @@
 # agent. It has no inbound listener and no nginx site: the only network it
 # uses is outbound (OpenRouter) and the RumaQ Worker ingest endpoint.
 #
-# The nightly timer is live production: enabled and active, spending
-# OpenRouter credit every night. The manifest enables it so a pass converges
-# that state; the runbook records the next elapse before the first apply and
-# verifies it did not move. The agent is enabled because it is an idle poller
-# until an admin queues a command, and it runs the code vps-deploy just shipped.
+# The v2 ground-up program (RumaQ #758, Phase 0 #761) pauses both legacy scrape
+# entrypoints. disable_now disables and stops the nightly timer and Scrape Now
+# agent, including any active activation, instead of merely removing their old
+# enable rows. The units, deployed code, state, evidence, and RumaQ Worker data
+# remain installed for inspection and the separate v1 hostname. Restoring either
+# entrypoint requires a later reviewed manifest change and the applicable v2 gate.
 #
 # The real env file is root-only and never committed:
 #   /etc/rumaq/scraper.env   service configuration + keys + ingest URL (0600)
@@ -73,8 +74,7 @@ dir|/srv/rumaq-scraper.vps-staging|root|root|700
 dir|/var/lib/rumaq-scraper|rumaq-scraper|rumaq-scraper|755
 dir|/etc/rumaq|root|root|750
 
-# The agent is an idle poller until a command is queued; vps-deploy restarts
-# it after a successful swap. The nightly timer stays enabled (live scrape).
-enable|rumaq-scraper-agent.service
-# Live production schedule: the first pass must report it already enabled.
-enable|rumaq-scraper.timer
+# Phase 0 safety: no legacy nightly schedule and no on-demand Scrape Now agent.
+# Keep both artifact rows above so the pause is declarative and reversible.
+disable_now|rumaq-scraper-agent.service
+disable_now|rumaq-scraper.timer

@@ -122,4 +122,22 @@ assert_ne "${LAST_STATUS}" "0" "an enable without an artifact row is refused"
 assert_contains "${LAST_OUTPUT}" "has no artifact row installing it" "names the orphan enable"
 assert_no_file "${ROOT}/var/lib/vps/applied"
 
+# --- 6. a pause with no artifact row is refused ------------------------------
+case_dir orphan-disable
+printf 'disable_now|ghost.service\n' >>"${REPO}/kajianq/manifest"
+commit_repo "pause a unit nothing installs"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "a disable_now without an artifact row is refused"
+assert_contains "${LAST_OUTPUT}" "has no artifact row installing it" "names the orphan pause"
+assert_no_file "${ROOT}/var/lib/vps/applied"
+
+# --- 7. contradictory enable and pause rows are refused ----------------------
+case_dir conflicting-service-actions
+printf 'disable_now|kajianq-api.service\n' >>"${REPO}/kajianq/manifest"
+commit_repo "enable and pause the same unit"
+run_apply
+assert_ne "${LAST_STATUS}" "0" "contradictory service actions are refused"
+assert_contains "${LAST_OUTPUT}" "cannot be both enabled and disable_now" "names the conflicting unit action"
+assert_no_file "${ROOT}/var/lib/vps/applied"
+
 finish

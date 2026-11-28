@@ -80,7 +80,7 @@ sudo -n /usr/local/sbin/vps-deploy gunbatte start
 sudo -n /usr/local/sbin/vps-deploy gunbatte stop
 sudo -n /usr/local/sbin/vps-deploy gunbatte restart
 sudo -n /usr/local/sbin/vps-deploy gunbatte status
-# rumaq — bounded to rumaq-scraper-agent.service; the live timer is refused
+# rumaq — bounded to rumaq-scraper-agent.service; the paused timer is refused
 sudo -n /usr/local/sbin/vps-deploy rumaq
 sudo -n /usr/local/sbin/vps-deploy rumaq --rollback
 sudo -n /usr/local/sbin/vps-deploy rumaq start

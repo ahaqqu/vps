@@ -51,7 +51,7 @@ inside a field; blank lines and `#` comments are ignored.
 | `dir` | path, owner, group, mode | ensure a directory and its metadata; never removed by the applied-set diff |
 | `retire` | absolute path, sha256 | delete one named file the applier never installed, only while its bytes match the pin |
 | `deploy_exec` | absolute path | an executable the project's deploy ships, tolerated by `systemd-analyze` |
-| `enable`, `enable_now`, `reset_failed` | unit | systemctl action after a successful install; `enable_now` also starts |
+| `enable`, `enable_now`, `disable_now`, `reset_failed` | unit | systemctl action after a successful install; `enable_now` also starts; `disable_now` disables and stops an active unit, then remains a no-op while paused |
 
 Artifact kinds: `config` (verbatim, rewritten when bytes change), `render`
 (placeholders substituted), `link` (symlink; mode `-`, validator `none`),
@@ -123,7 +123,7 @@ triggers `daemon-reload`, `nginx -t && reload`, or the one Postgres/journald res
 
 The applied set is authoritative: a `file`/`link` destination in `applied.tsv`
 that the manifest does not declare is removed and journaled; an undeclared
-`enable`/`enable_now` unit is disabled; `dir`/`once` are exempt.
+`enable`/`enable_now` unit is disabled; a unit explicitly declared `disable_now` is instead disabled **and stopped**, with its prior enabled/active state journaled for rollback; `dir`/`once` are exempt.
 
 ## Env rendering and redaction
 

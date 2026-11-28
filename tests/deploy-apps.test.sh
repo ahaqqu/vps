@@ -50,7 +50,7 @@ assert_file_exists "${ROOT}/etc/systemd/system/gunbatte.service" "gunbatte unit 
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.service" "rumaq service installed"
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper-agent.service" "rumaq agent installed"
 assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper-selfcheck.service" "rumaq self-check installed"
-assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.timer" "rumaq timer installed (live, enabled)"
+assert_file_exists "${ROOT}/etc/systemd/system/rumaq-scraper.timer" "rumaq timer installed (paused, with its definition retained)"
 assert_file_exists "${ROOT}/usr/local/sbin/vps-deploy" "deploy helper installed"
 assert_file_exists "${ROOT}/usr/local/sbin/gunbatte-nginx-reconcile" "gunbatte reconcile helper installed"
 assert_no_file "${ROOT}/usr/local/sbin/rumaq-scraper-ingest-url" "the retired rumaq ingest-url helper is not installed"
@@ -246,7 +246,7 @@ python3 - "${REPO}/rumaq/manifest" <<'PY'
 import sys
 p = sys.argv[1]
 lines = [l for l in open(p) if "systemd/rumaq-scraper.timer" not in l
-         and "enable|rumaq-scraper.timer" not in l]
+         and "disable_now|rumaq-scraper.timer" not in l]
 open(p, "w").writelines(lines)
 PY
 commit_repo "drop the rumaq timer"

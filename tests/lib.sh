@@ -270,7 +270,14 @@ case "$cmd" in
         if [ "$set_now" = "1" ]; then : >"$state/$unit.active"; fi
         exit 0
         ;;
-    disable) rm -f "$state/$1.enabled"; exit 0 ;;
+    disable)
+        if [ "${1:-}" = "--now" ]; then
+            shift
+            rm -f "$state/$1.active"
+        fi
+        rm -f "$state/$1.enabled"
+        exit 0
+        ;;
     start) : >"$state/$1.active"; exit 0 ;;
     stop) rm -f "$state/$1.active"; exit 0 ;;
     daemon-reload | reload | restart) exit 0 ;;

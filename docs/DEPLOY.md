@@ -82,7 +82,7 @@ sudo -n /usr/local/sbin/vps-deploy gunbatte start
 sudo -n /usr/local/sbin/vps-deploy gunbatte stop
 sudo -n /usr/local/sbin/vps-deploy gunbatte restart
 sudo -n /usr/local/sbin/vps-deploy gunbatte status
-# rumaq — bounded to rumaq-scraper-agent.service; the live rumaq-scraper.timer is refused
+# rumaq — bounded to rumaq-scraper-agent.service; the paused rumaq-scraper.timer is refused
 sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
@@ -113,11 +113,11 @@ design). `stop` calls `systemctl stop`; `status` prints the state from
 succeeded. The verbs are not transactional.
 
 The helper refuses an app whose contract declares no units (homepage is
-`kind=static`) and refuses every `.timer`: the live `rumaq-scraper.timer` cannot
+`kind=static`) and refuses every `.timer`: the paused `rumaq-scraper.timer` cannot
 be started, stopped, restarted or queried. No unit name comes from the caller and
 no verb runs through a shell; a verb never edits a unit, runs `daemon-reload`,
 reloads nginx or writes `/etc`. Ingress and host configuration changes are
-PR-only; the verbs do not widen that boundary.
+PR-only; the verbs do not widen that boundary. While `rumaq/manifest` declares the v2 safety pause, `start`/`restart` on the agent is not authorization to resume scraping; the applier's `disable_now` rows restore the paused state, and reactivation requires a reviewed manifest change plus the applicable program gate.
 
 ## Per-app values
 

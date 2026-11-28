@@ -100,30 +100,22 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
     fi
 done
 
-# rumaq-scraper.timer is live production: the nightly scrape already runs.
-# Enabled and active/waiting is the healthy state; disabled or masked means the
-# nightly job has stopped and is a failure, not a pending go-live.
-if systemctl cat rumaq-scraper.timer >/dev/null 2>&1; then
-    enabled_state="$(systemctl is-enabled rumaq-scraper.timer 2>/dev/null || true)"
-    case "$enabled_state" in
-        enabled | enabled-runtime)
-            state="$(systemctl is-active rumaq-scraper.timer 2>/dev/null || true)"
-            if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
-                log "rumaq-scraper.timer: enabled and active (live nightly scrape)"
-            else
-                bad "rumaq-scraper.timer: enabled but state '$state' — the live nightly scrape is not waiting"
-            fi
-            ;;
-        disabled | masked)
-            bad "rumaq-scraper.timer: $enabled_state — the live nightly scrape has stopped (this is production, not a pending go-live)"
-            ;;
-        *)
-            note "rumaq-scraper.timer: unexpected enablement state '${enabled_state:-unknown}' — expected enabled and active"
-            ;;
-    esac
-else
-    bad "rumaq-scraper.timer: not installed — the live nightly scrape is missing"
-fi
+# RumaQ v2 Phase 0 (#761) pauses both legacy scrape entrypoints. Their unit
+# files and state stay installed, but enabled or active is now the failure: it
+# means a nightly schedule or queued on-demand scrape can still run.
+for unit in rumaq-scraper.timer rumaq-scraper-agent.service; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+        enabled_state="$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+        active_state="$(systemctl is-active "$unit" 2>/dev/null || true)"
+        if [ "$enabled_state" = "disabled" ] && [ "$active_state" = "inactive" ]; then
+            log "$unit: disabled and inactive (approved v2 Phase 0 pause)"
+        else
+            bad "$unit: expected disabled + inactive during the v2 pause; got ${enabled_state:-unknown} + ${active_state:-unknown}"
+        fi
+    else
+        bad "$unit: not installed — the paused legacy unit and its rollback definition are missing"
+    fi
+done
 
 # --- autq backup record -----------------------------------------------------------
 # autq-backup.service writes an atomic status record to
@@ -219,7 +211,7 @@ if [ -z "${box_ip4:-}" ]; then
     box_ip4="$({ /usr/sbin/ip -4 -o addr show scope global 2>/dev/null || /sbin/ip -4 -o addr show scope global 2>/dev/null; } | awk '{print $4}' | cut -d/ -f1 | head -n1)"
 fi
 dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com dokumenq.ahaqqu.com autq.ahaqqu.com autq-staging.ahaqqu.com}"
-dns_resolved="${DOCTOR_DNS_RESOLVED:-ahaqqu.com www.ahaqqu.com rumaq.ahaqqu.com tepuq.ahaqqu.com}"
+dns_resolved="${DOCTOR_DNS_RESOLVED:-ahaqqu.com www.ahaqqu.com rumaq.ahaqqu.com rumaq-v1.ahaqqu.com tepuq.ahaqqu.com}"
 dns_probe="${DOCTOR_DNS_PROBE:-one.one.one.one}"
 resolve_v4() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
 if [ -z "${box_ip4:-}" ]; then

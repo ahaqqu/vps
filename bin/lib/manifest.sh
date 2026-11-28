@@ -37,6 +37,9 @@ ENABLES=()
 ENABLE_PROJECTS=()
 ENABLE_NOWS=()
 ENABLE_NOW_PROJECTS=()
+# An explicit, persistent pause: disable the unit and stop any current activation.
+# Unlike removing an enable row, this also stops an active timer/service now.
+DISABLE_NOWS=()
 RESET_FAILED_UNITS=()
 # Executables a project's own deploy ships (not this transaction). Declared
 # explicitly so systemd-analyze's "not executable" warning is tolerated only for
@@ -364,7 +367,7 @@ parse_manifests() {
                     # shellcheck disable=SC2034  # read by bin/lib/render.sh
                     REQUIRES[${project}]="${f[1]}"
                     ;;
-                enable | enable_now | reset_failed | deploy_exec)
+                enable | enable_now | disable_now | reset_failed | deploy_exec)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: ${f[0]} needs one value"
                     if [ "${f[0]}" = "deploy_exec" ]; then
                         valid_absolute_path "${f[1]}" ||
@@ -387,6 +390,7 @@ parse_manifests() {
                             ENABLE_NOWS+=("${f[1]}")
                             ENABLE_NOW_PROJECTS+=("${project}")
                             ;;
+                        disable_now) DISABLE_NOWS+=("${f[1]}") ;;
                         reset_failed) RESET_FAILED_UNITS+=("${f[1]}") ;;
                     esac
                     ;;
@@ -549,17 +553,23 @@ parse_manifests() {
         esac
     done
 
-    # An enabled unit with no artifact row would be enabled from somewhere the
-    # manifest does not declare. Refuse it rather than let a row deletion leave
-    # an enable behind.
-    local unit i found
-    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+    # A service-action unit with no artifact row would be controlled from
+    # somewhere the manifest does not declare. Refuse it rather than let a row
+    # deletion leave an action behind.
+    local unit enabled i found
+    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}" "${DISABLE_NOWS[@]}"; do
         found=0
         for i in $(seq 0 $((ART_COUNT - 1))); do
             [ "$(basename "${ART_DST[i]}")" = "${unit}" ] && found=1 && break
         done
         [ "${found}" -eq 1 ] ||
-            die "enable directive for ${unit} has no artifact row installing it"
+            die "service directive for ${unit} has no artifact row installing it"
+    done
+    for unit in "${DISABLE_NOWS[@]}"; do
+        for enabled in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+            [ "${unit}" != "${enabled}" ] ||
+                die "${unit} cannot be both enabled and disable_now in the same manifest set"
+        done
     done
     return 0
 }

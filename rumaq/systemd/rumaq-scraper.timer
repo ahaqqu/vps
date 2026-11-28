@@ -15,11 +15,10 @@
 # (150min) is what ends a hung activation, after which the timer recomputes the
 # next 13:00Z; a failed activation does not disable or park the timer.
 #
-# The timer is live production on the box: enabled and active, spending
-# OpenRouter credit on every nightly run. The applier enables it after a
-# successful install and the runbook verifies it stayed enabled+active across
-# the phase-2 apply; disabling it is a production change, never a side effect
-# of this repository.
+# Paused for RumaQ v2 Phase 0 (#761): the manifest's disable_now row disables
+# and stops this timer so no legacy nightly run spends provider credit. Keeping
+# the unit installed preserves its reviewed definition and rollback evidence;
+# reactivation requires a later reviewed manifest change and the applicable gate.
 
 [Unit]
 Description=Nightly RumaQ price scrape (13:00 UTC = 20:00 WIB)
