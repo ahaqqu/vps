@@ -3,7 +3,7 @@
 Paused legacy nightly scrape and Scrape Now agent, no inbound listener; units, code, state, and data remain for v1 (RumaQ #761).
 Code: [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ); this directory owns
 [`manifest`](manifest) ([grammar](../docs/APPLIER.md)), units, timer, deploy
-contract, grant and `env/scraper.env.example`. The Indomaret render shells out
+contract, grant and `env/scraper.env.example`; `postgres/bootstrap.sql` is RumaQ v2's one-time database bootstrap, run from the runbook and never installed. The Indomaret render shells out
 to `pdftoppm` (`poppler-utils`, a one-time root apt action like Playwright's
 shared libraries — [RESOURCES § Shared](../docs/RESOURCES.md#shared-bun-chromium-postgres));
 a missing binary fails the store red, never a silent zero.

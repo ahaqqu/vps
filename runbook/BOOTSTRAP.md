@@ -243,7 +243,100 @@ only when no fingerprint appears twice:
 Accept only when that prints `OK` and the listing shows the repository key on its
 new identity; repeat for gunbatte and RumaQ, with each step-2 proof as the gate.
 
-## 10. Troubleshooting
+## 10. RumaQ v2 one-time setup (one sitting)
+
+One sitting, once, as `ahaqqu` in an interactive SSH session on the box, after
+the pull requests for the database and for the three v2 units are both applied
+(`sudo /usr/local/sbin/vps-apply --status` names the later commit). The applier
+has no SQL verb, so this is the only host work done by hand:
+[`rumaq/postgres/bootstrap.sql`](../rumaq/postgres/bootstrap.sql) is its
+reviewed input. Stop at the first unexpected output. Every step is safe to
+repeat, except that a password set again replaces the old one.
+
+Three passwords are set here. None may appear in a file (its own env file
+excepted), a shell history entry or a process argument list, so each one is
+generated into the clipboard, typed at a prompt that does not echo, and pasted.
+
+**1. Pre-checks** (read-only; each command prints its expected line, or stop):
+
+    systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
+    # disabled, disabled
+    systemctl is-active rumaq-scraper.timer rumaq-scraper-agent.service
+    # inactive, inactive
+    sudo -u postgres psql -X -Atc "SELECT version()"
+    # PostgreSQL 17.x on x86_64-pc-linux-gnu
+    sudo -u postgres psql -X -Atc "SHOW password_encryption"
+    # scram-sha-256
+    sudo -u postgres psql -X -Atc "SELECT pg_encoding_to_char(encoding) FROM pg_database WHERE datname = 'template1'"
+    # UTF8
+    sudo -u postgres psql -X -Atc "SELECT name, default_version FROM pg_available_extensions WHERE name IN ('vector', 'pg_trgm') ORDER BY 1"
+    # pg_trgm|1.6   then   vector|0.8.0
+    sudo -u postgres psql -X -Atc "SELECT count(*) FROM pg_database WHERE datname = 'rumaq'"
+    # 0 the first time, 1 on a repeat
+    sudo -u postgres psql -X -Atc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'rumaq\_%'"
+    # 0 the first time, 3 on a repeat
+    sudo -u postgres psql -X -Atc "SELECT rolname FROM pg_roles WHERE rolsuper ORDER BY 1"
+    # postgres   (any other name: report it; it bypasses every privilege below)
+    sudo -u postgres test -r /var/lib/vps/repo/rumaq/postgres/bootstrap.sql && echo readable
+    # readable
+
+Not UTF8, an extension missing, or a `rumaq` database on a first run: stop and
+report. Do not continue and do not drop anything.
+
+**2. Apply the file** (the command the CI gate runs):
+
+    sudo -u postgres psql -X -v ON_ERROR_STOP=1 \
+      -f /var/lib/vps/repo/rumaq/postgres/bootstrap.sql
+
+Expected: three `CREATE ROLE`, `CREATE DATABASE`, two `CREATE SCHEMA`, two
+`CREATE EXTENSION`, then `ALTER`, `REVOKE` and `GRANT` lines and three tables
+(three roles with `f` in every privilege column; two schemas owned by
+`rumaq_migrator`; `pg_trgm 1.6` and `vector 0.8.0`). On an `ERROR` line, fix
+the cause and run it again: a partial run leaves nothing to clean up. A repeat
+prints four `NOTICE: ... already exists, skipping` lines and no `CREATE` line.
+
+**3. Set the three passwords.** For each role in turn — `rumaq_migrator`,
+`rumaq_app`, `rumaq_readonly` — generate on the laptop, type on the box:
+
+    # laptop: 64 hex characters (256 bits) into the clipboard only; nothing
+    # is printed, written to a file or passed as an argument
+    openssl rand -hex 32 | tr -d '\n' | wl-copy    # or: xclip -selection clipboard
+    wl-paste | tr -d '\n' | wc -c                 # 64
+    # box: paste at both prompts. Input is not echoed; psql sends the server
+    # only the hashed verifier
+    sudo -u postgres psql -X -c '\password rumaq_migrator'
+
+Repeat the three commands with `rumaq_app`, then `rumaq_readonly`. Hex
+characters need no percent-encoding in a URL. `rumaq_readonly` has no env file:
+store its value in the password manager before the clipboard changes. Run
+`\password` only in this interactive session — with input not from a terminal
+psql reads an empty password, clears it and still exits 0 (psql 17.6).
+
+**4. Prove it.**
+
+    sudo -u postgres psql -X -d rumaq -c '\dx'
+    # vector 0.8.0 and pg_trgm 1.6
+    sudo -u postgres psql -X -Atc "SELECT nspname, pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname IN ('app', 'private') ORDER BY 1"
+    # app|rumaq_migrator   then   private|rumaq_migrator
+    sudo -u postgres psql -X -Atc "SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname LIKE 'rumaq\_%' ORDER BY 1"
+    # three lines: rumaq_app|f|f, rumaq_migrator|f|f, rumaq_readonly|f|f
+    psql -X -W -h 127.0.0.1 -U rumaq_migrator -d rumaq -c 'SELECT current_user'
+    psql -X -W -h 127.0.0.1 -U rumaq_app -d rumaq -c 'SELECT current_user'
+    psql -X -W -h 127.0.0.1 -U rumaq_readonly -d rumaq -c 'SELECT current_user'
+    # each prompts for a password without echoing it and prints its role name
+    sudo -u postgres psql -X -Atc "SELECT bool_or(has_database_privilege(r, 'kajianq', 'CONNECT')) FROM unnest(ARRAY['rumaq_migrator', 'rumaq_app', 'rumaq_readonly']) r"
+    # f = the three v2 roles cannot reach KajianQ's database. A t here is
+    # PostgreSQL's default PUBLIC CONNECT on a new database — no schema or
+    # table privilege follows — and is reported, not silently accepted.
+    systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
+    # disabled, disabled
+    bash /srv/vps-ops/doctor.sh && echo doctor-ok
+    # doctor-ok
+
+A refused login (`password authentication failed`): set that role's password
+again (step 3). Post this step's output on RumaQ#763; it contains no secret.
+
+## 11. Troubleshooting
 
 | Symptom | What it means | What to do |
 | --- | --- | --- |

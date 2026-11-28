@@ -57,8 +57,11 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | Port 8787 | loopback socket | `kajianq-api.service` | kajianq | `kajianq/systemd/kajianq-api.service` | Bound on `127.0.0.1` only |
 | Port 8321 | loopback socket | `gunbatte.service` | gunbatte | `gunbatte/systemd/gunbatte.service` | Bound on `127.0.0.1` only |
 | Port 5432 | loopback socket | Postgres 17 cluster `main` | kajianq | `kajianq/postgres/99-kajianq.conf` | `listen_addresses = 'localhost'`; no remote access |
-| Postgres cluster 17 `main` | database cluster | `/var/lib/postgresql/17/main`; `localhost:5432` | kajianq | `kajianq/postgres/99-kajianq.conf` | Only KajianQ uses Postgres; pgvector extension |
+| Postgres cluster 17 `main` | database cluster | `/var/lib/postgresql/17/main`; `localhost:5432` | kajianq | `kajianq/postgres/99-kajianq.conf` | KajianQ and RumaQ v2 (`rumaq`) use it; pgvector extension |
 | Database `kajianq` / role `kajianq` | database + role | `postgres://kajianq@localhost:5432/kajianq` | kajianq | `kajianq/env/api.env.example` | Password root-only; no shared database |
+| Database `rumaq` | database | `localhost:5432/rumaq`; schemas `app` and `private` | rumaq | `rumaq/postgres/bootstrap.sql` | Created once by the owner (runbook § 10); owned by `postgres`, UTF8; only the three roles below may connect |
+| Roles `rumaq_migrator`, `rumaq_app`, `rumaq_readonly` | PostgreSQL roles | cluster `main`; migrations, application, reports and the restore drill | rumaq | `rumaq/postgres/bootstrap.sql` | None is superuser; `rumaq_migrator` owns both schemas and is the only role with DDL; `rumaq_app` cannot bypass row security; `rumaq_readonly` cannot read `private`; the owner sets each password with psql's `\password` |
+| Extensions `vector` 0.8.0 and `pg_trgm` 1.6 | PostgreSQL extensions | database `rumaq`, schema `app` | rumaq | `rumaq/postgres/bootstrap.sql` | Created once by the superuser (`vector` is not trusted); the CI container gate pins both versions |
 | `/srv/kajianq` | deployed tree | PWA build, backup tooling | kajianq | `kajianq/manifest` | `root:root` 755; the helper is its only writer; read-only to the API |
 | `/srv/kajianq-src` | checkout | KajianQ provisioning re-render | kajianq | `kajianq/README.md` | Owner-managed; not a deploy target |
 | `/srv/homepage` | deployed tree | static site | homepage | `homepage/manifest` | `root:root` 0755; only `vps-deploy` writes it; nginx reads it world-readable; a deploy identity's rsync fails closed |
@@ -134,9 +137,10 @@ Bun is pinned at `/usr/bin/bun` 1.4.0: deploys build with the version they run
 (deploy-owned, `PLAYWRIGHT_BROWSERS_PATH`), which `vps-deploy` preserves; Playwright's shared
 libraries and pdftoppm (`poppler-utils`, RumaQ's Indomaret render at 150 DPI) are one-time root
 apt actions — a missing binary fails the store red with a typed error, never a silent zero.
-Postgres is 17 + pgvector on `localhost:5432`, db/role `kajianq`, loopback only; the applier
-installs `kajianq/postgres/99-kajianq.conf`, restarting Postgres when it changes. Gunbatte
-is SQLite; RumaQ has no database.
+Postgres is 17 + pgvector on `localhost:5432`, loopback only: KajianQ's `kajianq`
+database and role, and RumaQ v2's `rumaq` database with three roles of its own
+(rows above; created once by the owner, runbook § 10). The applier installs
+`kajianq/postgres/99-kajianq.conf`, restarting Postgres when it changes. Gunbatte is SQLite.
 
 ## Root-only env files
 
