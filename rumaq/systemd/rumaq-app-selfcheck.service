@@ -1,0 +1,50 @@
+# rumaq/systemd/rumaq-app-selfcheck.service — the v2 deploy contract's health
+# gate (vps #56). The deploy helper starts it (the contract's health_unit)
+# after the swap and the app-unit restart; a non-zero exit fails the deploy and
+# rolls the swap back. No [Install]: nothing ever enables it, `systemctl start`
+# is its only run path — like rumaq-migrate.service it is installed and left
+# as-is (no service-action row in the manifest).
+#
+# ExecStart line 1 is the deploy's transport/status gate: --fail turns any
+# non-2xx or refusal into a failure, --silent keeps progress noise off the
+# journal. Line 2 compares the fetched body byte-for-byte against the exact
+# 200 body the deployed tree must serve; the expected body is computed on the
+# box from /srv/rumaq-app/migrations (see rumaq/readyz-check.sh and the shared
+# contract in ahaqqu/RumaQ plan-R10 §3). It runs as the service user: it reads
+# nothing root-only, and the deploy identity that can trigger it must not gain
+# root's reach.
+
+[Unit]
+Description=RumaQ v2 post-deploy self-check (loopback GET /readyz)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rumaq-app
+Group=rumaq-app
+RuntimeDirectory=rumaq-app-selfcheck
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/curl --fail --silent --show-error --max-time 10 --output /run/rumaq-app-selfcheck/readyz.body http://127.0.0.1:8095/readyz
+ExecStart=/usr/local/sbin/rumaq-app-readyz-check /run/rumaq-app-selfcheck/readyz.body
+TimeoutStartSec=30s
+
+# Hardening mirrors the app units: the loopback network and nothing to write.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+MemoryHigh=64M
+MemoryMax=128M
+CPUQuota=100%
+
+StandardOutput=journal
+StandardError=journal

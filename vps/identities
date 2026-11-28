@@ -21,3 +21,4 @@ rumaq-deploy|rumaq-deploy|/home/rumaq-deploy|/bin/bash|rumaq|vps-upload
 dokumenq-deploy|dokumenq-deploy|/home/dokumenq-deploy|/bin/bash|dokumenq|vps-upload
 autq-deploy|autq-deploy|/home/autq-deploy|/bin/bash|autq|vps-upload
 autq-staging-deploy|autq-staging-deploy|/home/autq-staging-deploy|/bin/bash|autq-staging|vps-upload
+rumaq-app-deploy|rumaq-app-deploy|/home/rumaq-app-deploy|/bin/bash|rumaq-app|vps-upload

@@ -167,7 +167,7 @@ VPS_DIR_NAMESPACE_homepage="/srv/homepage"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 VPS_DIR_NAMESPACE_gunbatte="/srv/gunbatte /srv/gunbatte.vps-staging /home/kajianq-deploy/gunbatte"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
-VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/rumaq /var/lib/rumaq-scraper"
+VPS_DIR_NAMESPACE_rumaq="/srv/rumaq-scraper /srv/rumaq-scraper.vps-staging /etc/rumaq /var/lib/rumaq-scraper /srv/rumaq-app /srv/rumaq-app.vps-staging /etc/rumaq-app"
 # shellcheck disable=SC2034  # read through the indirect ${!var} below
 # DokumenQ (DokumenQ DESIGN.md §7.2): the single self-contained state root,
 # the future deploy-contract staging tree, and the root-only env/secrets dir.

@@ -73,6 +73,30 @@ artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
 # --- the deploy identity's grant ---------------------------------------------
 artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|sudoers
 
+# --- the v2 deploy contract (vps #56; the activation is a later PR) ----------
+# The self-check unit has no [Install] and no service-action row: the deploy
+# grammar starts it (health_unit), so like rumaq-migrate.service it is
+# installed and left as-is. The checker script rides the same transaction, so
+# the unit's ExecStart forward reference is tolerated without an allowlist
+# entry; only /usr/bin/curl joins SYSTEMD_EXEC_ALLOWLIST (bin/lib/common.sh),
+# in the same commit.
+artifact|config|systemd/rumaq-app-selfcheck.service|/etc/systemd/system/rumaq-app-selfcheck.service|root|root|644|systemd
+artifact|config|readyz-check.sh|/usr/local/sbin/rumaq-app-readyz-check|root|root|755|shell
+artifact|config|deploy-app.conf|/etc/vps/deploy/rumaq-app.conf|root|root|600|deploy
+artifact|sudoers|sudoers/rumaq-app-deploy|/etc/sudoers.d/rumaq-app-deploy|root|root|440|sudoers
+
+# Directories of the v2 deploy contract. The three roots join
+# VPS_DIR_NAMESPACE_rumaq (bin/lib/manifest.sh) in the same commit — a dir row
+# may only declare a root the namespace grants. /etc/rumaq-app exists since the
+# one-time sitting (runbook/BOOTSTRAP.md § 10, 0750); the row makes the posture
+# declarative and converging. The staging base is created before the first
+# deploy needs it; /srv/rumaq-app is the empty slot vps-deploy swaps into, kept
+# root-owned until the activation PR hands it to rumaq-app (the account and the
+# owner row land together, after the deploy identity exists).
+dir|/srv/rumaq-app|root|root|755
+dir|/srv/rumaq-app.vps-staging|root|root|700
+dir|/etc/rumaq-app|root|root|750
+
 # --- directories -------------------------------------------------------------
 # The service user owns the code tree and the state dir; the deploy identity
 # owns only the browser revision. /etc/rumaq is root-only because the units

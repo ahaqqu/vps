@@ -22,13 +22,15 @@ NEW_ENV=/etc/rumaq/scraper.env
 
 # unit_env_guard <systemd-dir> — every scraper service in the directory reads
 # the single env file and none names the retired directory. The v2 units read
-# their own files: v2_unit_env_guard covers them.
+# their own files: v2_unit_env_guard covers them, and the deploy contract's
+# self-check unit has no EnvironmentFile at all (it is the health gate, not a
+# reader), so it is skipped with them.
 unit_env_guard() {
     local dir="$1" unit
     for unit in "${dir}"/*.service; do
         [ -f "${unit}" ] || continue
         case "$(basename "${unit}")" in
-            rumaq-web-api.service | rumaq-worker.service | rumaq-migrate.service) continue ;;
+            rumaq-web-api.service | rumaq-worker.service | rumaq-migrate.service | rumaq-app-selfcheck.service) continue ;;
         esac
         grep -qxF "EnvironmentFile=${NEW_ENV}" "${unit}" || return 1
         if grep -qF "${OLD_DIR}" "${unit}"; then
