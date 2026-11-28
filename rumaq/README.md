@@ -1,6 +1,6 @@
 # rumaq — RumaQ scraper host configuration
 
-A nightly price scrape and a long-lived Scrape Now agent, no inbound listener.
+Paused legacy nightly scrape and Scrape Now agent, no inbound listener; units, code, state, and data remain for v1 (RumaQ #761).
 Code: [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ); this directory owns
 [`manifest`](manifest) ([grammar](../docs/APPLIER.md)), units, timer, deploy
 contract, grant and `env/scraper.env.example`. The Indomaret render shells out
@@ -24,7 +24,7 @@ builds the Bun bundle and uploads `/srv/vps-incoming/rumaq.tar.gz` as
 
 It swaps `/srv/rumaq-scraper` (keeping `browsers/`), restarts the agent and proves
 the deploy via the self-check. The four bounded verbs act on the agent; the
-live-production `rumaq-scraper.timer` refuses them all ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
+`rumaq-scraper.timer` refuses them all ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
 
 ## Env, state and retirements
 

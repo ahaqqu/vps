@@ -589,6 +589,9 @@ print_plan() {
     for unit in "${REMOVE_UNITS[@]}"; do
         printf 'vps: plan: %-10s %s (no longer declared)\n' "disable" "${unit}"
     done
+    for unit in "${DISABLE_NOWS[@]}"; do
+        printf 'vps: plan: %-10s %s (declared pause)\n' "disable-now" "${unit}"
+    done
 }
 
 # --- transaction -------------------------------------------------------------
@@ -889,7 +892,7 @@ plan_removals() {
         declared_paths["${RETIRE_PATH[i]}"]=1
         declared_paths["${TARGET_ROOT}${RETIRE_PATH[i]}"]=1
     done
-    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}"; do
+    for unit in "${ENABLES[@]}" "${ENABLE_NOWS[@]}" "${DISABLE_NOWS[@]}"; do
         declared_units[${unit}]=1
     done
     while IFS='|' read -r project kind declared resolved hash; do
@@ -1114,6 +1117,27 @@ svc_disable_orphan() {
     esac
 }
 
+svc_disable_now() {
+    local unit="$1" enabled active
+    svc_pre "${unit}"
+    enabled="${SVC_PRE_ENABLED[${unit}]}"
+    active="${SVC_PRE_ACTIVE[${unit}]}"
+    if [ "${enabled}" = "unknown" ]; then
+        run_systemctl disable --now "${unit}" || return 1
+        return 0
+    fi
+    if [ "${enabled}" != "enabled" ] && [ "${enabled}" != "enabled-runtime" ] && [ "${active}" != "active" ]; then
+        log "already disabled and inactive: ${unit}"
+        return 0
+    fi
+    # Journal before systemctl combines disable+stop: if the command fails after
+    # only one side effect, rollback must still restore both recorded pre-states.
+    journal "svc|disable-now|${unit}"
+    run_systemctl disable --now "${unit}" || return 1
+    log "disabled and stopped: ${unit}"
+    SVC_CHANGES=$((SVC_CHANGES + 1))
+}
+
 action_nginx() {
     if [ "${FIXTURE}" -eq 0 ]; then
         nginx -t || return 1
@@ -1166,6 +1190,9 @@ run_service_actions() {
     done
     for unit in "${ENABLE_NOWS[@]}"; do
         svc_enable "${unit}" 1 || return 1
+    done
+    for unit in "${DISABLE_NOWS[@]}"; do
+        svc_disable_now "${unit}" || return 1
     done
     for unit in "${RESET_FAILED_UNITS[@]}"; do
         # Clear a recorded failure only when the unit's definition changed this
@@ -1239,6 +1266,30 @@ rollback_service_action() {
                         warn "rollback: could not disable ${unit}"
                     fi
                     ;;
+            esac
+            ;;
+        disable-now)
+            case "${enabled}" in
+                enabled | enabled-runtime)
+                    if run_systemctl enable "${unit}"; then
+                        log "rollback: re-enabled ${unit}"
+                    else
+                        warn "rollback: could not re-enable ${unit}"
+                    fi
+                    ;;
+                unknown) warn "rollback: could not determine whether ${unit} was enabled before this transaction" ;;
+                *) ;;
+            esac
+            case "${active}" in
+                active)
+                    if run_systemctl start "${unit}"; then
+                        log "rollback: restarted ${unit}"
+                    else
+                        warn "rollback: could not restart ${unit}"
+                    fi
+                    ;;
+                unknown) warn "rollback: could not determine whether ${unit} was active before this transaction" ;;
+                *) ;;
             esac
             ;;
         disable)

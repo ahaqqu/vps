@@ -42,8 +42,9 @@
 #            unit is inactive
 #
 # Every verb reads the same root-installed config and acts only on the
-# `.service` units its `units=` line declares. A `.timer` is refused: RumaQ's
-# timer is live production and must never be controllable through this helper.
+# `.service` units its `units=` line declares. A `.timer` is refused: the RumaQ
+# nightly timer is paused by its manifest and must never be controllable through
+# this helper.
 # An app whose contract declares no units (homepage is static) refuses every
 # service verb. No unit name comes from the caller, and no command runs
 # through a shell.

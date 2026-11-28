@@ -179,7 +179,7 @@ while IFS= read -r row; do
         *) bad "DNS record '${name}' has no valid Owner" ;;
     esac
 done < <(section "${RESOURCES}" '## DNS' | grep '^|' | awk 'NR>2')
-assert_eq "${dns_rows}" "10" "the DNS table keeps every zone record"
+assert_eq "${dns_rows}" "11" "the DNS table keeps every zone record"
 for var in DOCTOR_DNS_DIRECT DOCTOR_DNS_RESOLVED; do
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${var}" "the doctor defines ${var}"
 done
@@ -357,7 +357,7 @@ done
 # --- APPLIER owns the grammar and the gates -----------------------------
 # shellcheck disable=SC2016  # backticks are literal markdown
 for token in '| `env` |' '| `env_example` |' '| `requires` |' '| `artifact` |' \
-    '| `dir` |' '| `retire` |' '| `deploy_exec` |' '| `enable`, `enable_now`, `reset_failed` |'; do
+    '| `dir` |' '| `retire` |' '| `deploy_exec` |' '| `enable`, `enable_now`, `disable_now`, `reset_failed` |'; do
     assert_contains "$(cat "${APPLIER}")" "${token}" "APPLIER documents the ${token} directive"
 done
 # shellcheck disable=SC2016  # backticks are literal markdown

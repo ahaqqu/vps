@@ -24,12 +24,12 @@ Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); h
 | [homepage](https://github.com/ahaqqu/homepage) | ahaqqu.com, www | `/srv/homepage` (static) | — | homepage | `homepage/manifest` |
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
-| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (timer only, no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer 13:00 UTC (20:00 WIB) · self-check gate · posts to the RumaQ Worker · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
+| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (paused; no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer definition 13:00 UTC (20:00 WIB), disabled + stopped for the v2 safety pause · Scrape Now agent also disabled + stopped · self-check gate · posts to the RumaQ Worker only if separately reactivated · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
 | [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only · nightly backup 03:40 · hourly production probe | autq | `autq/manifest` |
 | [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq-staging` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client/service account (D8) | autq-staging | `autq-staging/manifest` |
 
-Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain fed by this box's `rumaq-scraper.timer`.
+Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain whose legacy scrape feeds are paused by this box's `rumaq/manifest`. `rumaq-v1.ahaqqu.com` is the planned coexistence hostname on that same Worker; it does not resume scraping.
 
 ## Resources
 
@@ -45,8 +45,8 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `autq-probe.service` / `.timer` | systemd oneshot + timer | hourly | autq | `autq/systemd/autq-probe.timer` | No-login probe of production (discovery, JWKS, authorize bounce); alert = failed unit + journal |
 | `gunbatte.service` | systemd service | `127.0.0.1:8321` as `kajianq-deploy` | gunbatte | `gunbatte/systemd/gunbatte.service` | Sandboxed; state in its working dir; `MemoryMax=1G CPUQuota=150%` |
 | `rumaq-scraper.service` | systemd oneshot | no listener; timer-driven | rumaq | `rumaq/systemd/rumaq-scraper.service` | Runs as `rumaq-scraper`; `flock` against the agent; nightly peak ≈ 576 MB < `MemoryHigh=900M` < `MemoryMax=1.2G` < 3.9 GiB box RAM with no swap (issue #25) |
-| `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Live production: enabled + active; the manifest converges that state |
-| `rumaq-scraper-agent.service` | systemd service | no listener; polls every 15s | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | Idle poller; restarted by `vps-deploy`; runs the pipeline child under the nightly's `MemoryHigh=900M` / `MemoryMax=1.2G`; `KillMode=process` spares that detached run across a restart (RumaQ-pipeline #76); the four service verbs control it |
+| `rumaq-scraper.timer` | systemd timer | 13:00 UTC (20:00 WIB) | rumaq | `rumaq/systemd/rumaq-scraper.timer` | Paused by manifest: `disable_now` disables + stops it; unit and state remain installed |
+| `rumaq-scraper-agent.service` | systemd service | no listener; paused by manifest | rumaq | `rumaq/systemd/rumaq-scraper-agent.service` | `disable_now` disables + stops the poller so queued legacy commands cannot start; when separately reactivated it runs the pipeline child under the nightly's `MemoryHigh=900M` / `MemoryMax=1.2G`; `KillMode=process` spares that detached run across a restart (RumaQ-pipeline #76) |
 | `rumaq-scraper-selfcheck.service` | systemd oneshot | no listener | rumaq | `rumaq/systemd/rumaq-scraper-selfcheck.service` | Post-deploy health check as the service user; keeps the looser `MemoryHigh=1536M` / `MemoryMax=2G` so the gate cannot fail below the run it proves |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
@@ -173,7 +173,8 @@ The zone is hand-managed in the Cloudflare dashboard — no IaC owns it. This ta
 | `dokumenq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | DokumenQ file service | dokumenq |
 | `autq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (production) | autq |
 | `autq-staging.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (staging) | autq-staging |
-| `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API | rumaq |
+| `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API (canonical until the gated v2 cutover) | rumaq |
+| `rumaq-v1.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | Legacy RumaQ v1 app + API on the same Worker | rumaq |
 | `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
 
 The grey-cloud rows are load-bearing: behind the Cloudflare proxy nginx sees a

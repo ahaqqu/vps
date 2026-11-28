@@ -13,9 +13,9 @@
 #
 # The service verbs (start, stop, restart, status) act only on the `.service`
 # units in /etc/vps/deploy/rumaq.conf — today `rumaq-scraper-agent.service`.
-# `rumaq-scraper.timer` is live production and is deliberately outside this
-# grant: the helper refuses every `.timer`, so the nightly schedule can never
-# be started, stopped or restarted from this identity. The verbs are not a
+# `rumaq-scraper.timer` is paused by the manifest and is deliberately outside
+# this grant: the helper refuses every `.timer`, so the nightly schedule can
+# never be started, stopped or restarted from this identity. The verbs are not a
 # systemctl grant, and the helper still refuses daemon-reload, unit-file edits
 # and every other app's units.
 #

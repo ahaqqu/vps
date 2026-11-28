@@ -73,11 +73,12 @@ one-time exception).
     # fill placeholders; the applier refuses a missing value, a loose file and CHANGE_ME.
     sudo mv /etc/logrotate.d/nginx /etc/logrotate.d/nginx.disabled; sudo mv /etc/logrotate.d/postgresql-common /etc/logrotate.d/postgresql-common.disabled
 
-Do **not** disable or enable `rumaq-scraper.timer`: it is live production. Record its next elapse now so § 7 can prove it did not move:
+Do **not** start or enable `rumaq-scraper.timer`: the manifest declares it paused
+(`disable_now`). Record its state so § 7 can prove the pause held:
 
-    systemctl is-enabled rumaq-scraper.timer     # expected: enabled
-    systemctl is-active rumaq-scraper.timer      # expected: active
-    systemctl list-timers rumaq-scraper.timer --no-pager   # record NEXT
+    systemctl is-enabled rumaq-scraper.timer     # expected: disabled
+    systemctl is-active rumaq-scraper.timer      # expected: inactive
+    systemctl list-timers rumaq-scraper.timer --no-pager   # expected: no NEXT
 
 Before the first apply, confirm each `sites-enabled/` entry is the symlink the
 manifest declares; a `link` row refuses to replace a regular file.
@@ -183,8 +184,8 @@ app, `kajianq-deploy` may run `vps-deploy kajianq` and `--rollback`, its four
 service verbs, the cron start and the two diagnostics, and four grants exist;
 `/etc/rumaq/scraper.env` is root:root 0600, the three units read it,
 `RUMAQ_PUBLISH=true` and the production `RUMAQ_INGEST_URL` survive, the retired
-files are gone, and the rumaq timer is still enabled + active with an unchanged
-NEXT; the journal contains no `ERROR`.
+files are gone, and `rumaq-scraper.timer` and `rumaq-scraper-agent.service` are
+**disabled + inactive** with no NEXT; the journal contains no `ERROR`.
 
 ## 8. Rollback drill
 

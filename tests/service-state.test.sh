@@ -3,7 +3,9 @@
 #
 # Invariant under test: rollback restores the service side effects, not only the
 # files. A pass that enables a unit and then fails must disable it again; an
-# `enable --now` must also be stopped. The pre-state (`is-enabled`, `is-active`)
+# `enable --now` must also be stopped. A declared `disable_now` stops and disables
+# an active unit, remains a no-op once paused, and rolls back to the prior state.
+# The pre-state (`is-enabled`, `is-active`)
 # is recorded before the action, which is what makes the reversal know whether
 # the unit was already enabled or active. A fake systemctl keeps the state and
 # fails on demand, so no test touches the host's systemd.
@@ -76,5 +78,40 @@ run_apply
 assert_status 0 "a no-op pass after the retry"
 after="$(grep -c 'systemctl disable' "${STUB_LOG}" || true)"
 assert_eq "${after}" "${before}" "a no-op pass disables nothing"
+
+# --- disable_now pauses an active timer and rolls back completely ------------
+sed -i 's/^enable_now|kajianq-backup.timer$/disable_now|kajianq-backup.timer/' "${REPO}/kajianq/manifest"
+printf '\\n# changed so reset-failed runs after the pause\\n' >>"${REPO}/kajianq/systemd/kajianq-backup.service"
+commit_repo "pause the backup timer"
+export SYSTEMCTL_FAIL_MATCH="reset-failed kajianq-backup.service"
+run_apply
+unset SYSTEMCTL_FAIL_MATCH
+assert_ne "${LAST_STATUS}" "0" "a failure after disable_now fails the apply"
+assert_file_exists "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.enabled" \
+    "rollback re-enables a timer paused by the failed pass"
+assert_file_exists "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.active" \
+    "rollback restarts a timer paused by the failed pass"
+failed_txn="$(find "${ROOT}/var/lib/vps/transactions" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)"
+assert_contains "$(cat "${failed_txn}/journal")" "svc|disable-now|kajianq-backup.timer" \
+    "the disable_now action is journaled"
+
+run_apply
+assert_status 0 "the disable_now retry applies"
+assert_no_file "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.enabled"
+assert_no_file "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.active"
+assert_contains "$(cat "${STUB_LOG}")" "systemctl disable --now kajianq-backup.timer" \
+    "the declared pause disables and stops the timer"
+before="$(grep -c 'systemctl disable' "${STUB_LOG}" || true)"
+run_apply
+assert_status 0 "an already-paused timer is a no-op"
+after="$(grep -c 'systemctl disable' "${STUB_LOG}" || true)"
+assert_eq "${after}" "${before}" "a persistent pause does not repeat systemctl changes"
+
+run_apply --rollback
+assert_status 0 "rollback of an applied disable_now"
+assert_file_exists "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.enabled" \
+    "rollback restores the previously enabled timer"
+assert_file_exists "${SYSTEMCTL_STATE_DIR}/kajianq-backup.timer.active" \
+    "rollback restores the previously active timer"
 
 finish
