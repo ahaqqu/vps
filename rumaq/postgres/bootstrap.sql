@@ -8,8 +8,8 @@
 -- `vector` is not a trusted extension, so only a superuser can create it.
 -- Every statement is idempotent: a second run changes nothing. A database or
 -- schema privilege line is re-asserted, so a grant made by hand is removed
--- again; a role's attributes and password are left alone; a membership is not
--- touched.
+-- again; the five role attributes below are re-asserted the same way; a
+-- password, a connection limit and a membership are left alone.
 --
 -- No password is in this file and none is read here. The roles are created
 -- without one, and the owner sets each with psql's \password, which prompts
@@ -20,9 +20,9 @@
 -- setting, no restart, and neither the `kajianq` database nor its role.
 -- The contract with RumaQ (ahaqqu/RumaQ #763; the names must match exactly):
 --   rumaq_migrator  runs the migrations: owns the `app` and `private` schemas
---                   and may create anything inside them. Not a superuser, and
---                   it owns neither the database nor any CREATE privilege on
---                   it — which is why it cannot add, rename or drop a schema.
+--                   and may create anything inside them. Not a superuser; it
+--                   owns neither the database nor any CREATE on it, so it can
+--                   add no schema and cannot rename or drop the database.
 --   rumaq_app       the application: no DDL anywhere, cannot bypass row
 --                   security, owns no table, cannot become another role.
 --   rumaq_readonly  reports and the restore drill: `app` only, never `private`.
