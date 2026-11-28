@@ -7,6 +7,8 @@
 # the three hash-pinned retirements and no helper artifact. The path guards are
 # mutation-checked: a copy that points a unit or the manifest back at the
 # retired directory must fail the guard.
+# RumaQ v2's units each read their own file under /etc/rumaq-app (vps #54);
+# v2_unit_env_guard covers them and is mutation-checked the same way.
 
 # shellcheck disable=SC2119  # bare run_apply uses the default install mode
 set -uo pipefail
@@ -18,14 +20,37 @@ MANIFEST="${RUMAQ}/manifest"
 OLD_DIR=/etc/rumaq-scraper
 NEW_ENV=/etc/rumaq/scraper.env
 
-# unit_env_guard <systemd-dir> — every service in the directory reads the single
-# env file and none names the retired directory.
+# unit_env_guard <systemd-dir> — every scraper service in the directory reads
+# the single env file and none names the retired directory. The v2 units read
+# their own files: v2_unit_env_guard covers them.
 unit_env_guard() {
     local dir="$1" unit
     for unit in "${dir}"/*.service; do
         [ -f "${unit}" ] || continue
+        case "$(basename "${unit}")" in
+            rumaq-web-api.service | rumaq-worker.service | rumaq-migrate.service) continue ;;
+        esac
         grep -qxF "EnvironmentFile=${NEW_ENV}" "${unit}" || return 1
         if grep -qF "${OLD_DIR}" "${unit}"; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# manifest_env_guard <manifest> — the active env and directory rows are the
+# single path, and no artifact installs the retired helper.
+# v2_unit_env_guard <systemd-dir> — each v2 unit reads exactly one file, its
+# own under /etc/rumaq-app, and names neither the scraper's file nor the
+# retired directory (vps #54).
+v2_unit_env_guard() {
+    local dir="$1" unit
+    for unit in rumaq-web-api rumaq-worker rumaq-migrate; do
+        [ -f "${dir}/${unit}.service" ] || return 1
+        # The file carries the entrypoint's name: web-api.env, worker.env, migrate.env.
+        grep -qxF "EnvironmentFile=/etc/rumaq-app/${unit#rumaq-}.env" "${dir}/${unit}.service" || return 1
+        [ "$(grep -c '^EnvironmentFile=' "${dir}/${unit}.service")" = "1" ] || return 1
+        if grep -qF "${NEW_ENV}" "${dir}/${unit}.service" || grep -qF "${OLD_DIR}" "${dir}/${unit}.service"; then
             return 1
         fi
     done
@@ -55,7 +80,8 @@ assert_file_exists "${RUMAQ}/systemd/rumaq-scraper.service"
 assert_file_exists "${RUMAQ}/systemd/rumaq-scraper-agent.service"
 assert_file_exists "${RUMAQ}/systemd/rumaq-scraper-selfcheck.service"
 assert_file_exists "${RUMAQ}/systemd/rumaq-scraper.timer"
-unit_env_guard "${RUMAQ}/systemd" || bad "a rumaq unit does not read the single env file"
+unit_env_guard "${RUMAQ}/systemd" || bad "a rumaq scraper unit does not read the single env file"
+v2_unit_env_guard "${RUMAQ}/systemd" || bad "a rumaq v2 unit does not read its own env file"
 manifest_env_guard "${MANIFEST}" || bad "the rumaq manifest does not declare the single env file"
 
 # The timer has no EnvironmentFile; it starts the nightly unit.
@@ -113,6 +139,16 @@ cp -a "${RUMAQ}/systemd" "${mutated}"
 sed -i "s#EnvironmentFile=${NEW_ENV}#EnvironmentFile=${OLD_DIR}/env#" "${mutated}/rumaq-scraper.service"
 if unit_env_guard "${mutated}"; then
     bad "the unit path guard accepted a unit that names the retired directory"
+else
+    ok
+fi
+
+# --- 5b. mutation check: the v2 unit guard rejects the scraper's file --------
+mutated="${SANDBOX}/mutated-systemd-v2"
+cp -a "${RUMAQ}/systemd" "${mutated}"
+sed -i "s#EnvironmentFile=/etc/rumaq-app/web-api.env#EnvironmentFile=${NEW_ENV}#" "${mutated}/rumaq-web-api.service"
+if v2_unit_env_guard "${mutated}"; then
+    bad "the v2 unit guard accepted a unit that reads the scraper's env file"
 else
     ok
 fi
