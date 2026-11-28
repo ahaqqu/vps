@@ -1,0 +1,52 @@
+# rumaq/systemd/rumaq-migrate.service — the RumaQ v2 schema migration, one shot
+# (RumaQ #763, design §9.3). Both app units carry
+# `Requires=rumaq-migrate.service` and `After=rumaq-migrate.service`, so it runs
+# before every start of either, and a failed migration fails that start.
+#
+# Never enabled, by construction: there is no [Install] section, so `systemctl
+# enable` has nothing to link and `is-enabled` answers `static`. It runs only
+# as the app units' dependency.
+#
+# No RemainAfterExit: a oneshot that stayed "active" would not run again on the
+# next app start. Without it the unit is inactive once the process exits, and
+# the next start is a real run.
+#
+# Its own OS user and env file: the schema-change credential (the database role
+# rumaq_migrator) is readable by this unit alone. The app units load neither.
+
+[Unit]
+Description=RumaQ v2 schema migration (runs before the web API and the worker)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=rumaq-migrate
+Group=rumaq-migrate
+WorkingDirectory=/srv/rumaq.app
+EnvironmentFile=/etc/rumaq-app/migrate.env
+ExecStart=/usr/bin/bun run /srv/rumaq.app/dist/migrate.js
+# A oneshot has no start timeout by default: a hung migration would park the
+# app start that waits for it. Bounded, like the nightly rumaq-scraper unit.
+TimeoutStartSec=5min
+TimeoutStopSec=60s
+
+# Hardening: the migration needs the loopback network and nothing to write.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# Transient: one Bun process, never concurrent with an app unit.
+MemoryHigh=256M
+MemoryMax=512M
+CPUQuota=100%
+
+StandardOutput=journal
+StandardError=journal
