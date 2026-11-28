@@ -67,7 +67,7 @@ assert_max_lines "${DEPLOY}" 200
 # RESOURCES carries two AutQ instances (production + staging rows), so its
 # budget tracks the doubled inventory like DEPLOY's tracks app columns.
 assert_max_lines "${RESOURCES}" 240
-assert_max_lines "${RUNBOOK}" 260
+assert_max_lines "${RUNBOOK}" 349
 for app in ${APPS}; do
     [ "${app}" = dokumenq ] && continue   # budgeted below: carries the bring-up + migration runbook
     [ "${app}" = autq ] && continue       # budgeted below: carries both instances' bring-up
@@ -139,7 +139,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "90" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "93" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -412,6 +412,16 @@ for pin in \
     'retire|/etc/rumaq-scraper/render.env|4cfcf661ae0acc9d075c5b77464cd7031b40110a870b44d0050b2911ef225561'; do
     assert_contains "$(cat "${RUMAQ_MANIFEST}")" "${pin}" "rumaq/manifest keeps the pin ${pin%%|*}"
 done
+# The v2 safety pause (RumaQ #761) is the property the legacy units must keep:
+# both entrypoints stay disabled and stopped until a reviewed change lifts it.
+# Whole lines, so a commented-out copy cannot satisfy the pin.
+for row in 'disable_now|rumaq-scraper-agent.service' 'disable_now|rumaq-scraper.timer'; do
+    if grep -qxF -- "${row}" "${RUMAQ_MANIFEST}"; then
+        ok
+    else
+        bad "rumaq/manifest lost a v2 safety pause row: [${row}]"
+    fi
+done
 assert_no_file "${ROOT}/rumaq/env/render.env.example"
 assert_no_file "${ROOT}/rumaq/bin/rumaq-scraper-ingest-url"
 # shellcheck disable=SC2016  # literal markdown table cells
@@ -421,6 +431,24 @@ assert_not_contains "$(cat "${RESOURCES}")" '| `/etc/rumaq-scraper/render.env` |
 assert_not_contains "$(cat "${RESOURCES}")" '| `rumaq-scraper-ingest-url` |' \
     "RESOURCES lists no retired helper"
 assert_contains "$(cat "${ROOT}/rumaq/README.md")" "retire|" "rumaq's README names the retire rows"
+# --- RumaQ v2's database: one reviewed file, run by the runbook, gated in CI ---
+# vps #53: the applier has no SQL verb, so the database is the one host change
+# made by hand. The runbook must run the file exactly as the CI gate does.
+assert_file_exists "${ROOT}/rumaq/postgres/bootstrap.sql" "the RumaQ v2 bootstrap file exists"
+assert_contains "$(cat "${ROOT}/rumaq/postgres/bootstrap.sql")" '\set ON_ERROR_STOP on' \
+    "the bootstrap file stops at its first error even without -v"
+assert_contains "$(cat "${RUNBOOK}")" 'sudo -u postgres psql -X -v ON_ERROR_STOP=1' \
+    "the runbook runs the bootstrap with the CI gate's own psql flags"
+assert_contains "$(cat "${RUNBOOK}")" "psql -X -c '\\password rumaq_migrator'" \
+    "the runbook sets passwords at psql's hidden prompt"
+assert_contains "$(cat "${ROOT}/.github/workflows/ci.yml")" 'bash tests/rumaq-db-container.sh' \
+    "CI runs the bootstrap gate"
+assert_contains "$(cat "${APPLIER}")" 'tests/rumaq-db-container.sh' \
+    "APPLIER lists the bootstrap gate"
+assert_contains "$(cat "${RESOURCES}")" 'rumaq/postgres/bootstrap.sql' \
+    "RESOURCES names the bootstrap file as the config path of the database"
+assert_not_contains "$(cat "${RESOURCES}")" 'RumaQ has no database' \
+    "RESOURCES records RumaQ's database"
 
 # --- runbook: the env cutover keeps the bridge order -------------------
 stop=$(line_of "${RUNBOOK}" 'systemctl stop vps-apply.timer')

@@ -67,6 +67,8 @@ jobs:
         run: bash tests/verify-units.sh
       - name: grant and logrotate files parse under the box's tools (Debian 12)
         run: bash tests/config-container.sh
+      - name: RumaQ database bootstrap is idempotent and yields the privilege shape (container)
+        run: bash tests/rumaq-db-container.sh
       - name: nginx site renders and `nginx -t` accepts it (container)
         run: bash tests/nginx-container.sh
       - name: no secret-shaped file or value is committed
