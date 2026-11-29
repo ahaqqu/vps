@@ -42,12 +42,16 @@ done
 assert_eq "$(grep -c '^systemctl .*rumaq-migrate\.service' "${STUB_LOG}" || true)" "0" \
     "no systemctl verb names rumaq-migrate.service"
 
-# --- 2. a settled tree plans the units unchanged ------------------------------
+# --- 2. a settled tree plans the units unchanged, by name ---------------------
 run_apply --dry-run
 assert_status 0 "a dry-run renders the applied tree"
 for unit in rumaq-web-api rumaq-worker rumaq-migrate; do
     assert_contains "${LAST_OUTPUT}" "unchanged  ${ROOT}/etc/systemd/system/${unit}.service (rumaq, config)" \
         "the dry-run leaves ${unit}.service unchanged"
+done
+for unit in rumaq-web-api rumaq-worker; do
+    assert_contains "${LAST_OUTPUT}" "enable-now ${unit}.service (declared activation)" \
+        "the dry-run names the activation of ${unit}.service"
 done
 
 # --- 3. positive control: a disable_now row re-asserts the pause --------------
@@ -61,6 +65,11 @@ assert_no_file "${SYSTEMCTL_STATE_DIR}/rumaq-web-api.service.active" \
     "disable_now stops the unit again"
 assert_file_exists "${SYSTEMCTL_STATE_DIR}/rumaq-worker.service.enabled" \
     "the untouched sibling stays enabled"
+# The dry-run names the re-asserted pause, as the pause rows always have.
+run_apply --dry-run
+assert_status 0 "a dry-run renders the flipped tree"
+assert_contains "${LAST_OUTPUT}" "disable-now rumaq-web-api.service (declared pause)" \
+    "the dry-run names the re-asserted pause of the web API"
 
 # --- 4. restoring the row activates the unit again -----------------------------
 sed -i 's/^disable_now|rumaq-web-api.service$/enable_now|rumaq-web-api.service/' "${REPO}/rumaq/manifest"

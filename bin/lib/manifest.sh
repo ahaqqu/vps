@@ -375,7 +375,7 @@ parse_manifests() {
                     # across sections (rumaq's ingest URL and the v2 database
                     # URLs), and every row's variables are enforced (vps #56).
                     # shellcheck disable=SC2034  # read by bin/lib/render.sh
-                    REQUIRES[${project}]+=" ${f[1]}"
+                    REQUIRES[${project}]+="${f[1]} "
                     ;;
                 enable | enable_now | disable_now | reset_failed | deploy_exec)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: ${f[0]} needs one value"

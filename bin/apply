@@ -589,6 +589,9 @@ print_plan() {
     for unit in "${REMOVE_UNITS[@]}"; do
         printf 'vps: plan: %-10s %s (no longer declared)\n' "disable" "${unit}"
     done
+    for unit in "${ENABLE_NOWS[@]}"; do
+        printf 'vps: plan: %-10s %s (declared activation)\n' "enable-now" "${unit}"
+    done
     for unit in "${DISABLE_NOWS[@]}"; do
         printf 'vps: plan: %-10s %s (declared pause)\n' "disable-now" "${unit}"
     done
