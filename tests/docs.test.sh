@@ -418,29 +418,35 @@ for pin in \
     assert_contains "$(cat "${RUMAQ_MANIFEST}")" "${pin}" "rumaq/manifest keeps the pin ${pin%%|*}"
 done
 # The v2 safety pause (RumaQ #761) is the property the legacy units must keep,
-# and RumaQ v2's units stay installed and paused the same way (vps #54):
-# nothing runs until a reviewed change lifts it. Whole lines, so a
-# commented-out copy cannot satisfy the pin.
+# and the activation (vps #56) is the reviewed change that lifted it for the
+# v2 app units: their rows are enable_now and the env files are gated. Whole
+# lines, so a commented-out copy cannot satisfy the pin.
 for row in \
     'disable_now|rumaq-scraper-agent.service' \
     'disable_now|rumaq-scraper.timer' \
     'artifact|config|systemd/rumaq-web-api.service|/etc/systemd/system/rumaq-web-api.service|root|root|644|systemd' \
     'artifact|config|systemd/rumaq-worker.service|/etc/systemd/system/rumaq-worker.service|root|root|644|systemd' \
     'artifact|config|systemd/rumaq-migrate.service|/etc/systemd/system/rumaq-migrate.service|root|root|644|systemd' \
-    'disable_now|rumaq-web-api.service' \
-    'disable_now|rumaq-worker.service'; do
+    'enable_now|rumaq-web-api.service' \
+    'enable_now|rumaq-worker.service' \
+    'env|/etc/rumaq-app/web-api.env' \
+    'env|/etc/rumaq-app/worker.env' \
+    'env|/etc/rumaq-app/migrate.env' \
+    'env_example|env/web-api.env.example' \
+    'env_example|env/worker.env.example' \
+    'env_example|env/migrate.env.example' \
+    'requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL' \
+    'dir|/srv/rumaq-app|rumaq-app|rumaq-app|755'; do
     if grep -qxF -- "${row}" "${RUMAQ_MANIFEST}"; then
         ok
     else
         bad "rumaq/manifest lost a row: [${row}]"
     fi
 done
-# Only the two app units carry a service row, and it is disable_now: the
-# migrate unit is never enabled, and nothing starts before the activation.
+# Only the two app units carry a service row, and it is enable_now: the
+# migrate unit is never enabled, and runs only as their dependency.
 assert_eq "$(grep -cE '^(enable|enable_now|disable_now|reset_failed)\|rumaq-(web-api|worker|migrate)\.service$' "${RUMAQ_MANIFEST}")" "2" \
     "only the two v2 app units carry a service row"
-assert_not_contains "$(cat "${RUMAQ_MANIFEST}")" 'env|/etc/rumaq-app' \
-    "no v2 env row exists before the activation"
 assert_no_file "${ROOT}/rumaq/env/render.env.example"
 assert_no_file "${ROOT}/rumaq/bin/rumaq-scraper-ingest-url"
 # shellcheck disable=SC2016  # literal markdown table cells

@@ -29,8 +29,13 @@ DIR_MODE=()
 ENV_PROJECTS=()
 ENV_PATHS=()
 declare -A ENV_FILE=()
+# A project's `env_example|` rows, space-separated in manifest order; bin/plan
+# validates and sources each, so a project with several env files plans with
+# every declared example's values (vps #56).
 # shellcheck disable=SC2034
 declare -A ENV_EXAMPLE=()
+# A project's `requires|` values, space-separated in manifest order; every
+# declared variable is enforced and redacted (vps #56).
 # shellcheck disable=SC2034  # read by bin/lib/render.sh from the same sourced library
 declare -A REQUIRES=()
 ENABLES=()
@@ -358,14 +363,19 @@ parse_manifests() {
                     [ -n "${project}" ] || die "${manifest}: env_example before project"
                     valid_relative_path "${f[1]}" ||
                         die "${manifest}: env_example must be repository-relative: ${f[1]}"
+                    # Accumulate in manifest order; bin/plan sources every
+                    # example, so a multi-env project plans with all of them.
                     # shellcheck disable=SC2034  # read by bin/plan
-                    ENV_EXAMPLE[${project}]="${f[1]}"
+                    ENV_EXAMPLE[${project}]+="${f[1]} "
                     ;;
                 requires)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: requires needs one value"
                     [ -n "${project}" ] || die "${manifest}: requires before project"
+                    # Accumulate in manifest order: a project may require values
+                    # across sections (rumaq's ingest URL and the v2 database
+                    # URLs), and every row's variables are enforced (vps #56).
                     # shellcheck disable=SC2034  # read by bin/lib/render.sh
-                    REQUIRES[${project}]="${f[1]}"
+                    REQUIRES[${project}]+=" ${f[1]}"
                     ;;
                 enable | enable_now | disable_now | reset_failed | deploy_exec)
                     [ "${#f[@]}" -eq 2 ] || die "${manifest}: ${f[0]} needs one value"

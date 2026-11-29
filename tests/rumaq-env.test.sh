@@ -60,14 +60,18 @@ v2_unit_env_guard() {
 }
 
 # manifest_env_guard <manifest> — the active env and directory rows are the
-# single path, and no artifact installs the retired helper.
+# single path (the activation's three v2 env rows gate /etc/rumaq-app, vps
+# #56), and no artifact installs the retired helper.
 manifest_env_guard() {
     local manifest="$1"
-    [ "$(grep -c '^env|' "${manifest}")" = "1" ] || return 1
+    [ "$(grep -c '^env|/etc/rumaq/' "${manifest}")" = "1" ] || return 1
     grep -qxF "env|${NEW_ENV}" "${manifest}" || return 1
     grep -qxF 'env_example|env/scraper.env.example' "${manifest}" || return 1
     grep -qxF 'requires|RUMAQ_INGEST_URL' "${manifest}" || return 1
     grep -qxF 'dir|/etc/rumaq|root|root|750' "${manifest}" || return 1
+    [ "$(grep -c '^env|/etc/rumaq-app/' "${manifest}")" = "3" ] || return 1
+    [ "$(grep -c '^env_example|env/' "${manifest}")" = "4" ] || return 1
+    grep -qxF 'requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL' "${manifest}" || return 1
     if grep -qE "^env\\|${OLD_DIR}|^dir\\|${OLD_DIR}" "${manifest}"; then
         return 1
     fi

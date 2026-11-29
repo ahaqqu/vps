@@ -56,16 +56,30 @@ artifact|config|systemd/rumaq-scraper-selfcheck.service|/etc/systemd/system/ruma
 artifact|config|systemd/rumaq-scraper-agent.service|/etc/systemd/system/rumaq-scraper-agent.service|root|root|644|systemd
 
 # --- RumaQ v2 units (RumaQ #763) ---------------------------------------------
-# Installed, validated and left alone until the activation (the deploy
-# contract). Each app unit requires rumaq-migrate.service; the applier verifies
-# a unit in an isolated root holding only that file, so the sibling is carried
-# in SYSTEMD_UNIT_ALLOWLIST (bin/lib/common.sh) in the same commit.
-# No env or requires rows yet: a failing one refuses the whole pass for every
-# project, and the three root-only files exist only after the owner's one-time
-# setup (runbook/BOOTSTRAP.md § 10). They arrive with the activation.
+# Installed and validated; the activation's enable_now rows below enable and
+# start the app units. Each app unit requires rumaq-migrate.service; the
+# applier verifies a unit in an isolated root holding only that file, so the
+# sibling is carried in SYSTEMD_UNIT_ALLOWLIST (bin/lib/common.sh) in the same
+# commit.
 artifact|config|systemd/rumaq-web-api.service|/etc/systemd/system/rumaq-web-api.service|root|root|644|systemd
 artifact|config|systemd/rumaq-worker.service|/etc/systemd/system/rumaq-worker.service|root|root|644|systemd
 artifact|config|systemd/rumaq-migrate.service|/etc/systemd/system/rumaq-migrate.service|root|root|644|systemd
+
+# --- the v2 env files (operator-owned; the sitting created them) -------------
+# Each unit reads exactly its own file; the rows gate them on every pass
+# (root:root 0600, sourced merged for the project). The requires row names the
+# two values that must not be CHANGE_ME — the application and migrator URLs —
+# and the applier checks both on every pass; one env_example row per file lets
+# bin/plan render with every declared example. A failing env/requires row
+# refuses the whole pass, so these rows land only with the activation, after
+# the files exist (they do: runbook § 10 step 5).
+env|/etc/rumaq-app/web-api.env
+env_example|env/web-api.env.example
+env|/etc/rumaq-app/worker.env
+env_example|env/worker.env.example
+env|/etc/rumaq-app/migrate.env
+env_example|env/migrate.env.example
+requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL
 
 # --- deploy contract ---------------------------------------------------------
 artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
@@ -73,7 +87,7 @@ artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
 # --- the deploy identity's grant ---------------------------------------------
 artifact|sudoers|sudoers/rumaq-deploy|/etc/sudoers.d/rumaq-deploy|root|root|440|sudoers
 
-# --- the v2 deploy contract (vps #56; the activation is a later PR) ----------
+# --- the v2 deploy contract (vps #56) -----------------------------------------
 # The self-check unit has no [Install] and no service-action row: the deploy
 # grammar starts it (health_unit), so like rumaq-migrate.service it is
 # installed and left as-is. The checker script rides the same transaction, so
@@ -90,10 +104,10 @@ artifact|sudoers|sudoers/rumaq-app-deploy|/etc/sudoers.d/rumaq-app-deploy|root|r
 # may only declare a root the namespace grants. /etc/rumaq-app exists since the
 # one-time sitting (runbook/BOOTSTRAP.md § 10, 0750); the row makes the posture
 # declarative and converging. The staging base is created before the first
-# deploy needs it; /srv/rumaq-app is the empty slot vps-deploy swaps into, kept
-# root-owned until the activation PR hands it to rumaq-app (the account and the
-# owner row land together, after the deploy identity exists).
-dir|/srv/rumaq-app|root|root|755
+# deploy needs it; /srv/rumaq-app is the tree vps-deploy swaps into, owned by
+# rumaq-app 755 — the activation hands it over once the deploy identity and the
+# proof deploy exist.
+dir|/srv/rumaq-app|rumaq-app|rumaq-app|755
 dir|/srv/rumaq-app.vps-staging|root|root|700
 dir|/etc/rumaq-app|root|root|750
 
@@ -115,8 +129,10 @@ dir|/etc/rumaq|root|root|750
 disable_now|rumaq-scraper-agent.service
 disable_now|rumaq-scraper.timer
 
-# RumaQ v2: installed and verified, never started before the activation. The
-# migrate unit has no row on purpose: nothing enables it, and it runs only
+# vps #56 activation (this pull request): the contract is proven (RumaQ#763,
+# N -> N+1 -> N) and the owner confirmed. enable_now enables and starts both
+# units at the next pass; /srv/rumaq-app holds the artifact the proof left.
+enable_now|rumaq-web-api.service
+enable_now|rumaq-worker.service
+# The migrate unit has no row on purpose: nothing enables it, and it runs only
 # as the app units' dependency.
-disable_now|rumaq-web-api.service
-disable_now|rumaq-worker.service

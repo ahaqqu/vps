@@ -88,7 +88,7 @@ sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
 sudo -n /usr/local/sbin/vps-deploy rumaq status
-# rumaq-app — bounded to rumaq-web-api.service + rumaq-worker.service (the units stay disabled until the activation)
+# rumaq-app — bounded to rumaq-web-api.service + rumaq-worker.service (the activation's enable_now rows enable and start both units)
 sudo -n /usr/local/sbin/vps-deploy rumaq-app start
 sudo -n /usr/local/sbin/vps-deploy rumaq-app stop
 sudo -n /usr/local/sbin/vps-deploy rumaq-app restart

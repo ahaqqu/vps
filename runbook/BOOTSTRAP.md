@@ -257,7 +257,7 @@ generated into the clipboard, typed at a prompt that does not echo, and pasted.
     sudo -u postgres test -r /var/lib/vps/repo/rumaq/postgres/bootstrap.sql && echo readable
     # readable
     systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # disabled, disabled, static: the units pull request is applied
+    # enabled, enabled, static: the activation pull request is applied
 
 Not UTF8, an extension missing, or a `rumaq` database on a first run: stop and
 report. Do not continue and do not drop anything.
@@ -334,13 +334,13 @@ passwords from step 3. The units load these files and nothing else.
     # PostgreSQL's default PUBLIC CONNECT on a new database — no schema or
     # table privilege follows — and is reported, not silently accepted.
     systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # disabled, disabled, static   (static: nothing can ever enable it)
+    # enabled, enabled, static   (static: nothing can ever enable it)
     systemctl is-active rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # inactive, inactive, inactive
+    # active, active, inactive (migrate runs only as their dependency)
     sudo systemd-analyze verify rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
     # no output naming these units; unrelated warnings may appear
     ss -ltn | grep -c ':8095 '
-    # 0: nothing listens on the v2 port
+    # 1: the v2 API listens on the loopback port
     systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
     # disabled, disabled
     bash /srv/vps-ops/doctor.sh && echo doctor-ok

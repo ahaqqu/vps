@@ -379,6 +379,21 @@ RUMAQ_PUBLISH=true
 EOF
     chmod 600 "${ROOT}/etc/rumaq/scraper.env"
 
+    # The RumaQ v2 env files, gated by the activation's env rows (vps #56):
+    # each unit reads exactly its own file, and the requires row checks both
+    # database URLs across the merged set. The config dir comes from the
+    # sitting at 0750, the posture the manifest's dir row declares.
+    install -d -m 750 "${ROOT}/etc/rumaq-app"
+    cat >"${ROOT}/etc/rumaq-app/web-api.env" <<EOF
+RUMAQ_DATABASE_URL=postgres://rumaq_app@127.0.0.1:5432/rumaq
+RUMAQ_PORT=8095
+RUMAQ_LOG_LEVEL=info
+EOF
+    printf 'RUMAQ_LOG_LEVEL=info\n' >"${ROOT}/etc/rumaq-app/worker.env"
+    printf 'RUMAQ_MIGRATOR_DATABASE_URL=postgres://rumaq_migrator@127.0.0.1:5432/rumaq\n' \
+        >"${ROOT}/etc/rumaq-app/migrate.env"
+    chmod 600 "${ROOT}"/etc/rumaq-app/*.env
+
     cat >"${ROOT}/etc/autq/autq.env" <<EOF
 AUTQ_PUBLIC_URL=https://autq.fixture.example.org
 AUTQ_TLS_CERT=${ROOT}/certs/fullchain.pem
