@@ -19,9 +19,10 @@
 # Usage:
 #   bin/plan [--repo <dir>] [--base <dir>] [--root <target-root>] [--format markdown|text]
 #
-# Rendering uses each project's committed `env_example` file, so no root-only
-# value is needed and nothing here can read a real env file. A placeholder the
-# example does not define is a plan failure, exactly as it is an apply failure.
+# Rendering uses each project's committed `env_example` file(s) — a project may
+# declare one per env file — so no root-only value is needed and nothing here
+# can read a real env file. A placeholder the examples do not define is a plan
+# failure, exactly as it is an apply failure.
 # The one exception is the example's deliberate CHANGE_ME: the live apply
 # refuses it, but the plan renders the template and never installs.
 
@@ -40,7 +41,7 @@ TARGET_ROOT=""
 . "${SCRIPT_DIR}/lib.sh"
 
 usage() {
-    sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -98,7 +99,7 @@ trap 'rm -rf "${WORK}"' EXIT
 # line per artifact) and <outdir>/files/<n> for the rendered bytes. Runs in a
 # subshell so two checkouts' env values never mix.
 render_tree() {
-    local repo="$1" rev="$2" out="$3" parse_mode="$4" project i kind dst staged file env_tmp
+    local repo="$1" rev="$2" out="$3" parse_mode="$4" project i kind dst staged file env_tmp example
     mkdir -p "${out}/files"
     : >"${out}/manifest"
     : >"${out}/retire"
@@ -109,11 +110,16 @@ render_tree() {
         parse_manifests "${repo}" "${rev}" "${parse_mode}"
         for project in "${MANIFEST_PROJECTS[@]}"; do
             if [ -n "${ENV_EXAMPLE[${project}]:-}" ]; then
-                env_tmp="${out}/env-${project}"
-                materialize_source "${repo}" "${rev}" "${project}" "${ENV_EXAMPLE[${project}]}" "${env_tmp}"
-                validate_envfile "${env_tmp}" "${project}/${ENV_EXAMPLE[${project}]}"
-                # shellcheck disable=SC1090
-                . "${env_tmp}"
+                # A project may declare several env_example rows (one per env
+                # file); each is validated and sourced in manifest order, so
+                # the requires check sees every declared example's values.
+                for example in ${ENV_EXAMPLE[${project}]}; do
+                    env_tmp="${out}/env-${project}"
+                    materialize_source "${repo}" "${rev}" "${project}" "${example}" "${env_tmp}"
+                    validate_envfile "${env_tmp}" "${project}/${example}"
+                    # shellcheck disable=SC1090
+                    . "${env_tmp}"
+                done
             elif [ -n "${ENV_FILE[${project}]:-}" ]; then
                 die "${project}: renders placeholders but declares no env_example, so no plan can be rendered"
             fi

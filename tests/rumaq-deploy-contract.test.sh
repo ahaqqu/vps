@@ -90,12 +90,14 @@ for spec in '/srv/rumaq-app:755' '/srv/rumaq-app.vps-staging:700' '/etc/rumaq-ap
     assert_eq "$(stat -c '%a' "${ROOT}${dir}")" "${mode}" "${dir} carries its declared mode"
 done
 # A fixture cannot chown, so the declared owner:group is judged from the log.
-assert_contains "${LAST_OUTPUT}" "created directory: ${ROOT}/srv/rumaq-app (root:root 755)" \
-    "the target row declares root:root 755"
+assert_contains "${LAST_OUTPUT}" "created directory: ${ROOT}/srv/rumaq-app (rumaq-app:rumaq-app 755)" \
+    "the target row declares rumaq-app:rumaq-app 755"
 assert_contains "${LAST_OUTPUT}" "created directory: ${ROOT}/srv/rumaq-app.vps-staging (root:root 700)" \
     "the staging row declares root:root 700"
-assert_contains "${LAST_OUTPUT}" "created directory: ${ROOT}/etc/rumaq-app (root:root 750)" \
-    "the config-dir row declares root:root 750"
+# /etc/rumaq-app exists before the first pass (the sitting's 0750 dir carries
+# the env files the activation gates), so the row converges instead of creating.
+assert_contains "${LAST_OUTPUT}" "unchanged: ${ROOT}/etc/rumaq-app" \
+    "the config-dir row converges with the sitting's 0750"
 
 run_apply --dry-run
 assert_status 0 "a dry-run renders the applied tree"
@@ -122,10 +124,10 @@ for unit in rumaq-web-api rumaq-worker rumaq-migrate; do
     assert_contains "$(cat "${REPO}/rumaq/systemd/${unit}.service")" "WorkingDirectory=/srv/rumaq-app" \
         "${unit}.service works in /srv/rumaq-app"
 done
-assert_contains "$(cat "${REPO}/rumaq/manifest")" "disable_now|rumaq-web-api.service" \
-    "the declared pause of the web API stays"
-assert_contains "$(cat "${REPO}/rumaq/manifest")" "disable_now|rumaq-worker.service" \
-    "the declared pause of the worker stays"
+assert_contains "$(cat "${REPO}/rumaq/manifest")" "enable_now|rumaq-web-api.service" \
+    "the activation of the web API stays"
+assert_contains "$(cat "${REPO}/rumaq/manifest")" "enable_now|rumaq-worker.service" \
+    "the activation of the worker stays"
 
 # --- 5. negative control: the dot path dies at parse --------------------------
 # Both target_dir and staging_dir move to the dot spelling (the staging rule

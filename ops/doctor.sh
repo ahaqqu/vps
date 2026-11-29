@@ -85,7 +85,7 @@ if [ -n "$failed" ]; then
 else
     log "systemd: no failed units"
 fi
-for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer; do
+for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer rumaq-web-api.service rumaq-worker.service; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         state="$(systemctl is-active "$unit" 2>/dev/null || true)"
         if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
@@ -93,7 +93,7 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
         else
             bad "$unit: state '$state'"
         fi
-    elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ] || [ "$unit" = "autq.service" ] || [ "$unit" = "autq-staging.service" ]; then
+    elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ] || [ "$unit" = "autq.service" ] || [ "$unit" = "autq-staging.service" ] || [ "$unit" = "rumaq-web-api.service" ] || [ "$unit" = "rumaq-worker.service" ]; then
         bad "$unit: not installed (docs/RESOURCES.md says it should be)"
     else
         note "$unit: not installed (kajianq's timers — re-run vps-apply if the box should have them)"
@@ -268,6 +268,7 @@ check_port 8787 "kajianq API"
 check_port 5432 "postgres (kajianq)"
 check_port 8090 "autq (production)"
 check_port 8091 "autq-staging"
+check_port 8095 "rumaq-app web API"
 # Response-level check behind the port: kajianq's own health endpoint
 # (docs/RESOURCES.md). Only meaningful when the port answered above.
 if echo "$listeners" | grep -q ":8787\$"; then
@@ -289,6 +290,13 @@ if echo "$listeners" | grep -q ":8091\$"; then
         log "autq-staging: /healthz answers ok"
     else
         bad "autq-staging: 8091 is listening but /healthz fails"
+    fi
+fi
+if echo "$listeners" | grep -q ":8095\$"; then
+    if curl -fsS -m 5 http://127.0.0.1:8095/readyz >/dev/null 2>&1; then
+        log "rumaq-app: /readyz answers ok"
+    else
+        bad "rumaq-app: 8095 is listening but /readyz fails"
     fi
 fi
 

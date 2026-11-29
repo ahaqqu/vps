@@ -228,7 +228,10 @@ the pull requests for the database and for the three v2 units are both applied
 has no SQL verb, so this is the only host work done by hand:
 [`rumaq/postgres/bootstrap.sql`](../rumaq/postgres/bootstrap.sql) is its
 reviewed input. Stop at the first unexpected output. Every step is safe to
-repeat, except that a password set again replaces the old one.
+repeat, except that a password set again replaces the old one. On a fresh-box
+rerun every applier pass refuses until steps 2-5 and § 12's first dispatch are
+done — the activation starts the v2 app units, and neither the database nor the
+swapped tree they need exists yet; by design, not breakage.
 
 Three passwords are set here. None may appear in a file (its own env file
 excepted), a shell history entry or a process argument list, so each one is
@@ -257,7 +260,8 @@ generated into the clipboard, typed at a prompt that does not echo, and pasted.
     sudo -u postgres test -r /var/lib/vps/repo/rumaq/postgres/bootstrap.sql && echo readable
     # readable
     systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # disabled, disabled, static: the units pull request is applied
+    # enabled, enabled, static: the activation pull request is applied
+    # (inside the refusal window above the two app units read disabled, disabled, static)
 
 Not UTF8, an extension missing, or a `rumaq` database on a first run: stop and
 report. Do not continue and do not drop anything.
@@ -317,7 +321,9 @@ passwords from step 3. The units load these files and nothing else.
     sudo stat -c '%U:%G %a %n' /etc/rumaq-app /etc/rumaq-app/*.env
     # root:root 750 for the directory; root:root 600 for each file
 
-**6. Prove it.**
+**6. Prove it.** The v2 unit lines below hold only after a pass has followed § 12's
+first dispatch (the self-apply timer ticks :00/:15/:30/:45 — wait for it); before that
+they read `failed`/`inactive`, `ss` counts 0, and the doctor reports the v2 units by design.
 
     sudo -u postgres psql -X -d rumaq -c '\dx'
     # vector 0.8.0 and pg_trgm 1.6
@@ -334,13 +340,13 @@ passwords from step 3. The units load these files and nothing else.
     # PostgreSQL's default PUBLIC CONNECT on a new database — no schema or
     # table privilege follows — and is reported, not silently accepted.
     systemctl is-enabled rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # disabled, disabled, static   (static: nothing can ever enable it)
+    # enabled, enabled, static   (static: nothing can ever enable it)
     systemctl is-active rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
-    # inactive, inactive, inactive
+    # active, active, inactive (migrate runs only as their dependency)
     sudo systemd-analyze verify rumaq-web-api.service rumaq-worker.service rumaq-migrate.service
     # no output naming these units; unrelated warnings may appear
     ss -ltn | grep -c ':8095 '
-    # 0: nothing listens on the v2 port
+    # 1: the v2 API listens on the loopback port
     systemctl is-enabled rumaq-scraper.timer rumaq-scraper-agent.service
     # disabled, disabled
     bash /srv/vps-ops/doctor.sh && echo doctor-ok
