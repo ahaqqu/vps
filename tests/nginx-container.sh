@@ -94,6 +94,13 @@ render_site() {
                 -e 's|__AUTQ_STAGING_TLS_KEY__|/w/privkey.pem|g' \
                 "${REPO}/autq-staging/nginx/autq-staging.conf"
             ;;
+        rumaq-v2)
+            sed \
+                -e 's|__RUMAQ_V2_DOMAIN__|rumaq-v2.example.org|g' \
+                -e 's|__RUMAQ_V2_TLS_CERT__|/w/fullchain.pem|g' \
+                -e 's|__RUMAQ_V2_TLS_KEY__|/w/privkey.pem|g' \
+                "${REPO}/rumaq/nginx/rumaq-v2.conf"
+            ;;
         *)
             fail "unknown site $1"
             ;;
@@ -112,7 +119,7 @@ host_uid="$(id -u)"
 # behavioural case starts from the installed posture.
 mkdir -p "${WORK}/body-temp" "${WORK}/proxy-temp"
 
-for site in kajianq homepage gunbatte dokumenq autq autq-staging; do
+for site in kajianq homepage gunbatte dokumenq autq autq-staging rumaq-v2; do
     render_site "${site}" >"${WORK}/site-${site}.conf"
     if grep -qE '__[A-Z][A-Z0-9_]*__' "${WORK}/site-${site}.conf"; then
         fail "rendered ${site} site still carries a placeholder"

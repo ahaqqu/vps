@@ -210,7 +210,7 @@ if [ -z "${box_ip4:-}" ]; then
     # deploy identity's PATH (same reason NGINX_BIN is resolved up top).
     box_ip4="$({ /usr/sbin/ip -4 -o addr show scope global 2>/dev/null || /sbin/ip -4 -o addr show scope global 2>/dev/null; } | awk '{print $4}' | cut -d/ -f1 | head -n1)"
 fi
-dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com dokumenq.ahaqqu.com autq.ahaqqu.com autq-staging.ahaqqu.com}"
+dns_direct="${DOCTOR_DNS_DIRECT:-kajianq.ahaqqu.com gunbatte.ahaqqu.com play.gunbatte.ahaqqu.com dokumenq.ahaqqu.com autq.ahaqqu.com autq-staging.ahaqqu.com rumaq-v2.ahaqqu.com}"
 dns_resolved="${DOCTOR_DNS_RESOLVED:-ahaqqu.com www.ahaqqu.com rumaq.ahaqqu.com rumaq-v1.ahaqqu.com tepuq.ahaqqu.com}"
 dns_probe="${DOCTOR_DNS_PROBE:-one.one.one.one}"
 resolve_v4() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
@@ -298,6 +298,14 @@ if echo "$listeners" | grep -q ":8095\$"; then
     else
         bad "rumaq-app: 8095 is listening but /readyz fails"
     fi
+fi
+# The v2 API's public face (vps #55, V3): DNS-only + TLS in the cert-only
+# pattern, through the site to the same 8095 app that answered above. A
+# failure names site, certificate or app — the V3 acceptance (RumaQ #763).
+if curl -fsS -m 5 "https://${DOCTOR_RUMAQ_V2_HOST:-rumaq-v2.ahaqqu.com}/healthz" >/dev/null 2>&1; then
+    log "rumaq-v2: https /healthz answers ok"
+else
+    bad "rumaq-v2: https /healthz fails (site, certificate or app)"
 fi
 
 echo

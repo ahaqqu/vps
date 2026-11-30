@@ -38,8 +38,8 @@ for row in \
 done
 assert_contains "$(cat "${MANIFEST}")" 'requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL' \
     "the requires row names both database URLs"
-assert_eq "$(grep -c '^requires|' "${MANIFEST}")" "2" \
-    "the scraper's and the v2 requires rows are the only ones"
+assert_eq "$(grep -c '^requires|' "${MANIFEST}")" "3" \
+    "the scraper's, the v2 units' and the v2 site's requires rows are the only ones"
 for example in web-api worker migrate; do
     assert_file_exists "${REPO_UNDER_TEST}/rumaq/env/${example}.env.example" \
         "the ${example} example exists"
