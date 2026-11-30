@@ -107,10 +107,14 @@ for unit in rumaq-scraper.timer rumaq-scraper-agent.service; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         enabled_state="$(systemctl is-enabled "$unit" 2>/dev/null || true)"
         active_state="$(systemctl is-active "$unit" 2>/dev/null || true)"
-        if [ "$enabled_state" = "disabled" ] && [ "$active_state" = "inactive" ]; then
-            log "$unit: disabled and inactive (approved v2 Phase 0 pause)"
+        # The applier's pause predicate (svc_disable_now in bin/apply): only
+        # enabled/enabled-runtime or active is a failure. A static unit has no
+        # [Install] section, so it can never report "disabled" — inactive is
+        # the pause it can hold.
+        if [ "$enabled_state" != "enabled" ] && [ "$enabled_state" != "enabled-runtime" ] && [ "$active_state" != "active" ]; then
+            log "$unit: not enabled and inactive (approved v2 Phase 0 pause)"
         else
-            bad "$unit: expected disabled + inactive during the v2 pause; got ${enabled_state:-unknown} + ${active_state:-unknown}"
+            bad "$unit: expected not-enabled + inactive during the v2 pause; got ${enabled_state:-unknown} + ${active_state:-unknown}"
         fi
     else
         bad "$unit: not installed — the paused legacy unit and its rollback definition are missing"
