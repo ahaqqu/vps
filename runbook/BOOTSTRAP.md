@@ -165,7 +165,7 @@ are root-owned; `/srv/vps-ops` and `doctor.sh` are `root:root 755`; each `/etc/s
 identity and app, `kajianq-deploy` may run `vps-deploy kajianq` and `--rollback`, its four service verbs, the cron
 start and the two diagnostics, and four grants exist; `/etc/rumaq/scraper.env` is root:root 0600, the three units read it, `RUMAQ_PUBLISH=true` and the
 production `RUMAQ_INGEST_URL` survive, the retired files are gone, `rumaq-scraper.timer` and
-`rumaq-scraper-agent.service` are **disabled + inactive** with no NEXT; the journal contains no `ERROR`.
+`rumaq-scraper-agent.service` are **not enabled + inactive** with no NEXT; the journal contains no `ERROR`.
 
 ## 8. Rollback drill
 
