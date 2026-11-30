@@ -69,9 +69,14 @@ manifest_env_guard() {
     grep -qxF 'env_example|env/scraper.env.example' "${manifest}" || return 1
     grep -qxF 'requires|RUMAQ_INGEST_URL' "${manifest}" || return 1
     grep -qxF 'dir|/etc/rumaq|root|root|750' "${manifest}" || return 1
-    [ "$(grep -c '^env|/etc/rumaq-app/' "${manifest}")" = "3" ] || return 1
-    [ "$(grep -c '^env_example|env/' "${manifest}")" = "4" ] || return 1
+    [ "$(grep -c '^env|/etc/rumaq-app/' "${manifest}")" = "4" ] || return 1
+    [ "$(grep -c '^env_example|env/' "${manifest}")" = "5" ] || return 1
     grep -qxF 'requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL' "${manifest}" || return 1
+    # The v2 site's render env (vps #55, V3): its own operator-owned file and
+    # requires row, never merged into the entrypoints' parsed env.
+    grep -qxF 'env|/etc/rumaq-app/site.env' "${manifest}" || return 1
+    grep -qxF 'requires|RUMAQ_V2_DOMAIN RUMAQ_V2_TLS_CERT RUMAQ_V2_TLS_KEY' "${manifest}" ||
+        return 1
     if grep -qE "^env\\|${OLD_DIR}|^dir\\|${OLD_DIR}" "${manifest}"; then
         return 1
     fi

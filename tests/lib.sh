@@ -392,6 +392,14 @@ EOF
     printf 'RUMAQ_LOG_LEVEL=info\n' >"${ROOT}/etc/rumaq-app/worker.env"
     printf 'RUMAQ_MIGRATOR_DATABASE_URL=postgres://rumaq_migrator@127.0.0.1:5432/rumaq\n' \
         >"${ROOT}/etc/rumaq-app/migrate.env"
+    # The v2 site's render env (vps #55, V3): the hostname and TLS paths the
+    # applier substitutes into rumaq-v2.conf; the stub nginx never reads them
+    # and the real one only needs the files present.
+    cat >"${ROOT}/etc/rumaq-app/site.env" <<EOF
+RUMAQ_V2_DOMAIN=rumaq-v2.fixture.example.org
+RUMAQ_V2_TLS_CERT=${ROOT}/certs/fullchain.pem
+RUMAQ_V2_TLS_KEY=${ROOT}/certs/privkey.pem
+EOF
     chmod 600 "${ROOT}"/etc/rumaq-app/*.env
 
     cat >"${ROOT}/etc/autq/autq.env" <<EOF

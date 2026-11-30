@@ -144,7 +144,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "102" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "103" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -184,7 +184,7 @@ while IFS= read -r row; do
         *) bad "DNS record '${name}' has no valid Owner" ;;
     esac
 done < <(section "${RESOURCES}" '## DNS' | grep '^|' | awk 'NR>2')
-assert_eq "${dns_rows}" "11" "the DNS table keeps every zone record"
+assert_eq "${dns_rows}" "12" "the DNS table keeps every zone record"
 for var in DOCTOR_DNS_DIRECT DOCTOR_DNS_RESOLVED; do
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${var}" "the doctor defines ${var}"
 done
@@ -202,7 +202,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "15" "the env table lists every root-only file"
+assert_eq "${env_rows}" "16" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"

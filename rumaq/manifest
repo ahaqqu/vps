@@ -81,6 +81,26 @@ env|/etc/rumaq-app/migrate.env
 env_example|env/migrate.env.example
 requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL
 
+# --- the v2 site's render env (vps #55, V3) -----------------------------------
+# The nginx site's hostname and TLS paths live in their own operator-owned file
+# so they never meet the entrypoints' strict RUMAQ_* schema. The env row gates
+# it on every pass (root:root 0600) and the requires row refuses an unedited
+# template; both land with the site, so the owner creates the file BEFORE the
+# merge that installs it (the certificate must exist first — the applier's
+# nginx validator fails on a missing cert path).
+env|/etc/rumaq-app/site.env
+env_example|env/site.env.example
+requires|RUMAQ_V2_DOMAIN RUMAQ_V2_TLS_CERT RUMAQ_V2_TLS_KEY
+
+# --- the v2 site (vps #55, V3) -----------------------------------------------
+# Verbatim except the hostname and the two TLS paths, which site.env renders:
+# certbot issues with `certonly --webroot` (the port-80 block serves the ACME
+# path) and never edits this file in place. The site proxies only the public
+# surface and 404s /internal/ (the service's loopback + bearer guard is the
+# inner layer).
+artifact|render|nginx/rumaq-v2.conf|/etc/nginx/sites-available/rumaq-v2.conf|root|root|644|nginx
+artifact|link|/etc/nginx/sites-available/rumaq-v2.conf|/etc/nginx/sites-enabled/rumaq-v2.conf|root|root|-|none
+
 # --- deploy contract ---------------------------------------------------------
 artifact|config|deploy.conf|/etc/vps/deploy/rumaq.conf|root|root|600|deploy
 

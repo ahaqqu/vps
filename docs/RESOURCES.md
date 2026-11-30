@@ -2,19 +2,19 @@
 
 The inventory an incident starts from: the box, applications, every declared
 resource with its owner and config path, DNS, shared runtimes and root-only env
-files. The owner is the directory carrying the artifact (`kajianq`, `homepage`,
-`gunbatte`, `rumaq`, `dokumenq`, `autq`, `autq-staging`) or `host`/`vps`/`ops`; the config path is the file here that
-declares it, and an owner change updates the manifest in the same pull request.
-[ACCESS](ACCESS.md) has grants, [DEPLOY](DEPLOY.md) the contract, [APPLIER](APPLIER.md) the grammar.
+files. The owner is the artifact's directory (`kajianq`, `homepage`, `gunbatte`,
+`rumaq`, `dokumenq`, `autq`, `autq-staging`) or `host`/`vps`/`ops`; the config
+path is the declaring file here, and an owner change updates the manifest in the
+same PR. [ACCESS](ACCESS.md) has grants, [DEPLOY](DEPLOY.md) contract,
+[APPLIER](APPLIER.md) grammar.
 
 ## The box
 
-`v2202609422570524352` — `62.83.35.220`, IPv6
-`2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`. 2 vCPU / 4 GB RAM (3.9 GiB usable; disk is scarce),
-Debian 12 with nginx, systemd, certbot and Postgres 17 + pgvector. Admin
-`ahaqqu`; deploy identities `homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`,
-`kajianq-deploy`, `dokumenq-deploy`, `autq-deploy`, `autq-staging-deploy` and
-`rumaq-app-deploy`.
+`v2202609422570524352` — `62.83.35.220`, IPv6 `2a0a:4cc0:60:8f96:34d5:71ff:fe47:b855`.
+2 vCPU / 4 GB RAM (3.9 GiB usable; disk is scarce), Debian 12 with nginx, systemd,
+certbot and Postgres 17 + pgvector. Admin `ahaqqu`; deploy identities
+`homepage-deploy`, `gunbatte-deploy`, `rumaq-deploy`, `kajianq-deploy`,
+`dokumenq-deploy`, `autq-deploy`, `autq-staging-deploy`, `rumaq-app-deploy`.
 Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); helper `/usr/local/sbin/vps-deploy` with configs in `/etc/vps/deploy/`.
 
 ## Applications
@@ -24,7 +24,7 @@ Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); h
 | [homepage](https://github.com/ahaqqu/homepage) | ahaqqu.com, www | `/srv/homepage` (static) | — | homepage | `homepage/manifest` |
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
-| [rumaq-scraper](https://github.com/ahaqqu/RumaQ) | — (paused; no inbound) | `/srv/rumaq-scraper` (Bun bundle + Chromium) | `rumaq-scraper.service` (oneshot) as `rumaq-scraper` · timer definition 13:00 UTC (20:00 WIB), disabled + stopped for the v2 safety pause · Scrape Now agent also disabled + stopped · self-check gate · posts to the RumaQ Worker only if separately reactivated · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
+| [rumaq](https://github.com/ahaqqu/RumaQ) | rumaq-v2.ahaqqu.com (v2 API, TLS vhost) · — (legacy scraper paused) | `/srv/rumaq-app` (v2 tree: `rumaq-web-api.service` on `127.0.0.1:8095` + `rumaq-worker.service`) · `/srv/rumaq-scraper` (Bun + Chromium) | v2: web API + worker as `rumaq-app`, migrate unit as `rumaq-migrate`, nginx site 404s `/internal/` · legacy scraper: oneshot as `rumaq-scraper`, timer disabled + stopped (v2 safety pause), agent disabled + stopped · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
 | [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only · nightly backup 03:40 · hourly production probe | autq | `autq/manifest` |
 | [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq-staging` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client/service account (D8) | autq-staging | `autq-staging/manifest` |
@@ -38,6 +38,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | homepage nginx server block | nginx site | `/etc/nginx/sites-available/homepage.conf` → `sites-enabled/homepage.conf` | homepage | `homepage/nginx/homepage.conf` | Installed once, HTTP-only; certbot adds TLS in place |
 | gunbatte nginx server blocks | nginx site | `/etc/nginx/sites-available/gunbatte.conf` → `sites-enabled/gunbatte.conf` | gunbatte | `gunbatte/nginx/gunbatte.conf` | Installed once; two Host-header blocks; certbot adds TLS |
 | kajianq nginx server block | nginx site | `/etc/nginx/sites-available/kajianq.conf` → `sites-enabled/kajianq.conf` | kajianq | `kajianq/nginx/kajianq.conf` | Cert-only pattern: template stays authoritative, may be overwritten |
+| rumaq-v2 nginx server block | nginx site | `/etc/nginx/sites-available/rumaq-v2.conf` → `sites-enabled/rumaq-v2.conf` | rumaq | `rumaq/nginx/rumaq-v2.conf` | Cert-only pattern (vps #55); proxies only `/healthz`, `/readyz`, `/account/`; `/internal/` answers 404 here |
 | `kajianq-api.service` | systemd service | `127.0.0.1:8787`, Bun as `kajianq` | kajianq | `kajianq/systemd/kajianq-api.service` | The API; the site proxies `/v1/*`, `/docs` |
 | `kajianq-cron.service` / `.timer` | systemd oneshot + timer | 03:17 daily | kajianq | `kajianq/systemd/kajianq-cron.timer` | Enabled by the applier at bootstrap |
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
@@ -56,7 +57,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | Accounts `rumaq-app`, `rumaq-migrate` | system accounts | no login, no home | rumaq | `runbook/BOOTSTRAP.md` | Created by the owner at the one-time setup (runbook § 10); the three v2 units run as them |
 | Port 8095 | loopback socket | `rumaq-web-api.service` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2 listener; the doctor checks it and the `/readyz` answer; nginx is the only way in |
 | `/srv/rumaq-app` | deployed tree | the swapped v2 app tree, `.previous`/`.failed` slots beside it | rumaq | `rumaq/deploy-app.conf` | Swapped by `vps-deploy rumaq-app`; the contract chowns the unpacked tree to `rumaq-app` 755; the dir row is `rumaq-app:rumaq-app` 755 and the staging base `/srv/rumaq-app.vps-staging` is `root:root` 700 (vps #56) |
-| `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; created by the owner at the one-time setup; the three env files are 0600 |
+| `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env`, `site.env` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; created by the owner at the one-time setup; the four env files are 0600 |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
@@ -168,12 +169,12 @@ database and role, and RumaQ v2's `rumaq` database with three roles of its own
 | `/etc/rumaq-app/web-api.env` | `rumaq-web-api.service` | application database URL (role `rumaq_app`), listener port, log level |
 | `/etc/rumaq-app/worker.env` | `rumaq-worker.service` | log level; no secret and no database URL |
 | `/etc/rumaq-app/migrate.env` | `rumaq-migrate.service` | the migrator database URL (role `rumaq_migrator`); read by this unit alone |
+| `/etc/rumaq-app/site.env` | applier render (`rumaq-v2` site) | v2 hostname, TLS cert/key paths (vps #55) |
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 
-The applier never installs or rewrites an env file: it checks ownership, mode and
-placeholders; `env/*.example` files ship `CHANGE_ME`, the owner fills the real
-files at bootstrap ([BOOTSTRAP](../runbook/BOOTSTRAP.md)).
+The applier never installs or rewrites an env file: it checks ownership and mode
+only; `env/*.example` ships `CHANGE_ME`, the owner fills the real files at bootstrap ([BOOTSTRAP](../runbook/BOOTSTRAP.md)).
 
 ## DNS
 
@@ -189,16 +190,16 @@ The zone is hand-managed in the Cloudflare dashboard — no IaC owns it. This ta
 | `dokumenq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | DokumenQ file service | dokumenq |
 | `autq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (production) | autq |
 | `autq-staging.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (staging) | autq-staging |
+| `rumaq-v2.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | RumaQ v2 API (vps #55) | rumaq |
 | `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API (canonical until the gated v2 cutover) | rumaq |
 | `rumaq-v1.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | Legacy RumaQ v1 app + API on the same Worker | rumaq |
 | `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
 
-The grey-cloud rows are load-bearing: behind the Cloudflare proxy nginx sees a
-Cloudflare address instead of the player's, blinding gunbatte's per-IP ceilings,
-and a 10 Hz game pays the proxy hop in jitter. `doctor.sh` resolves every row:
-direct names must resolve to this box's IPv4, the rest must resolve, and NXDOMAIN
-fails the shared gate. `DOCTOR_DNS_DIRECT` / `DOCTOR_DNS_RESOLVED` are the
-executable copy of the lists; a record change updates this table in the same PR.
+The grey-cloud rows are load-bearing: the Cloudflare proxy hides the player's
+address from nginx (blinding gunbatte's ceilings) and jitters the 10 Hz game.
+`doctor.sh` resolves every row (`DOCTOR_DNS_DIRECT` / `DOCTOR_DNS_RESOLVED` are
+its lists): direct names answer with this box's IPv4, the rest must resolve,
+NXDOMAIN fails the gate; a record change updates this table in the same PR.
 
 ## Shared rules
 
@@ -238,10 +239,9 @@ executable copy of the lists; a record change updates this table in the same PR.
 ## Runbooks
 
 - **The shared gate** — `doctor.sh` (`ops/doctor.sh` → `/srv/vps-ops/doctor.sh`),
-  run by each doctor-bearing app's post-deploy gate; it is world-readable, so **never put a
-  secret in it.** If `nginx -t` fails box-wide, check
-  `/etc/nginx/sites-enabled/` for a stray file first: move anything that is not
-  an app symlink out (e.g. to `/root/`), then re-run `nginx -t`.
+  run by each doctor-bearing app's post-deploy gate; world-readable, so **never
+  put a secret in it.** If `nginx -t` fails box-wide, move anything that is not
+  an app symlink out of `/etc/nginx/sites-enabled/` (e.g. to `/root/`), then re-run it.
 - **A deploy went bad** — `sudo /usr/local/sbin/vps-deploy <app> --rollback`
   restores the previous tree and restarts the app; the undone tree is `<target>.failed`.
 - **Adding an app** — add DNS, a project directory with `manifest` +
