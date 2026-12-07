@@ -23,14 +23,14 @@ builds the Bun bundle and uploads `/srv/vps-incoming/rumaq.tar.gz` as
 
     ssh rumaq-deploy@62.83.35.220 'sudo -n /usr/local/sbin/vps-deploy rumaq'
 
-It swaps `/srv/rumaq-scraper` (keeping `browsers/`), restarts the agent and proves
-the deploy via the self-check. The four bounded verbs act on the agent; the
-`rumaq-scraper.timer` refuses them all ([DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
+It swaps `/srv/rumaq-scraper` (keeping `browsers/`) and proves the deploy via the
+self-check without starting `rumaq-scraper-agent.service` (`kind=static`, `units=`,
+so all four service verbs and the timer refuse; [DEPLOY](../docs/DEPLOY.md), [ACCESS](../docs/ACCESS.md)).
 
 RumaQ v2 deploys through its own contract (#56): `rumaq-app-deploy` uploads `/srv/vps-incoming/rumaq-app.tar.gz` and runs `sudo -n /usr/local/sbin/vps-deploy rumaq-app`; the helper swaps `/srv/rumaq-app`, each app unit's `Requires=` runs `rumaq-migrate.service` first, the two app units restart, and `rumaq-app-selfcheck.service` proves the swap by byte-comparing the loopback `/readyz` body against the deployed tree's migration head; `--rollback` restores `.previous`.
 
 ## Env, state and retirements
 
-`/etc/rumaq/scraper.env` (OpenRouter key, ingest URL/secret, `RUMAQ_PUBLISH` live `true`) is read by the three units; `/var/lib/rumaq-scraper` is state, `/srv/rumaq-scraper` is code with deploy-owned `browsers/`; three hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
+`/etc/rumaq/scraper.env` (OpenRouter key, v1 ingest URL/secret, `RUMAQ_PUBLISH`, optional `RUMAQ_V2_INGEST_*`) is read by the three units (`web-api.env` holds optional OIDC, public, ingest-hash and R2 keys); `/var/lib/rumaq-scraper` is state, `/srv/rumaq-scraper` is code with deploy-owned `browsers/`; three hash-pinned `retire|` rows cover the legacy grant, helper and `render.env`.
 
 Read: [README](../README.md), [APPLIER](../docs/APPLIER.md), [RESOURCES](../docs/RESOURCES.md), [BOOTSTRAP](../runbook/BOOTSTRAP.md).

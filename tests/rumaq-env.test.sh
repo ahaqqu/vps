@@ -173,4 +173,68 @@ else
     ok
 fi
 
+# --- 7. P4-6 templates and scraper deploy pause contract --------------------
+WEB_API_EXAMPLE="${RUMAQ}/env/web-api.env.example"
+SCRAPER_EXAMPLE="${RUMAQ}/env/scraper.env.example"
+SCRAPER_CONF="${RUMAQ}/deploy.conf"
+
+assert_file_exists "${WEB_API_EXAMPLE}" "the web-api env example exists"
+web_api_text="$(cat "${WEB_API_EXAMPLE}")"
+for key in \
+    'RUMAQ_DATABASE_URL=postgres://rumaq_app:CHANGE_ME@127.0.0.1:5432/rumaq' \
+    'RUMAQ_PORT=8095' \
+    'RUMAQ_LOG_LEVEL=info'; do
+    assert_contains "${web_api_text}" "${key}" "web-api.env.example keeps ${key%%=*} active"
+done
+for key in \
+    RUMAQ_OIDC_ISSUER \
+    RUMAQ_OIDC_CLIENT_ID \
+    RUMAQ_OIDC_REDIRECT_URI \
+    RUMAQ_PUBLIC_ORIGIN \
+    RUMAQ_PUBLIC_EVIDENCE_BASE_URL \
+    RUMAQ_INGEST_TOKEN_HASH \
+    RUMAQ_R2_ENDPOINT \
+    RUMAQ_R2_PUBLIC_BUCKET \
+    RUMAQ_R2_PRIVATE_BUCKET \
+    RUMAQ_R2_ACCESS_KEY_ID \
+    RUMAQ_R2_SECRET_ACCESS_KEY; do
+    if grep -qE "^#[[:space:]]*${key}=" "${WEB_API_EXAMPLE}"; then
+        ok
+    else
+        bad "web-api.env.example is missing commented placeholder for ${key}"
+    fi
+done
+assert_eq "$(grep -cE '^[[:space:]]*(#[[:space:]]*)?RUMAQ_RETENTION_[A-Za-z0-9_]*=' "${WEB_API_EXAMPLE}" || true)" \
+    "0" "web-api.env.example declares no RUMAQ_RETENTION_* key"
+
+scraper_text="$(cat "${SCRAPER_EXAMPLE}")"
+assert_contains "${scraper_text}" "RUMAQ_INGEST_URL=CHANGE_ME" \
+    "scraper.env.example keeps RUMAQ_INGEST_URL=CHANGE_ME"
+for key in RUMAQ_V2_INGEST_URL RUMAQ_V2_INGEST_TOKEN; do
+    if grep -qE "^#[[:space:]]*${key}=" "${SCRAPER_EXAMPLE}"; then
+        ok
+    else
+        bad "scraper.env.example is missing commented placeholder for ${key}"
+    fi
+done
+
+parsed_rumaq_conf="$(
+    bash -c '
+        die() { printf "%s\n" "$*" >&2; exit 9; }
+        # shellcheck source=/dev/null
+        source "'"${REPO_UNDER_TEST}"'/vps/lib/vps-deploy-config.sh"
+        deploy_config_parse "$1" "$1" rumaq 0 0
+        printf "kind=%s\nunits=%s\npreserve=%s\nhealth_unit=%s\n" \
+            "${DEPLOY_CFG[kind]-}" "${DEPLOY_CFG[units]-}" \
+            "${DEPLOY_CFG[preserve]-}" "${DEPLOY_CFG[health_unit]-}"
+    ' parse-rumaq-conf "${SCRAPER_CONF}" 2>&1
+)" || bad "rumaq/deploy.conf failed deploy_config_parse: ${parsed_rumaq_conf}"
+assert_contains "${parsed_rumaq_conf}" "kind=static" "rumaq/deploy.conf parses with kind=static"
+assert_contains "${parsed_rumaq_conf}" "units=" "rumaq/deploy.conf parses with empty units="
+assert_contains "${parsed_rumaq_conf}" "preserve=browsers" "rumaq/deploy.conf preserves browsers"
+assert_contains "${parsed_rumaq_conf}" "health_unit=rumaq-scraper-selfcheck.service" \
+    "rumaq/deploy.conf keeps the scraper self-check health_unit"
+assert_eq "$(grep -cE '^[^#].*rumaq-scraper-agent\.service' "${SCRAPER_CONF}" || true)" "0" \
+    "rumaq/deploy.conf does not list rumaq-scraper-agent.service in any active setting"
+
 finish
