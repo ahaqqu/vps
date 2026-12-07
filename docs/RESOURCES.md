@@ -106,7 +106,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `/etc/vps` | applier config | `deploy.key`, `known_hosts`, `deploy/` | vps | `runbook/BOOTSTRAP.md` | Root-only; deploy configs are 0600 |
 | `/etc/vps/deploy/homepage.conf` | deploy config | static target contract | homepage | `homepage/deploy.conf` | Root-only 0600; installed by the applier |
 | `/etc/vps/deploy/gunbatte.conf` | deploy config | service target contract | gunbatte | `gunbatte/deploy.conf` | Root-only 0600; rendered from `/etc/gunbatte/proxy.env` |
-| `/etc/vps/deploy/rumaq.conf` | deploy config | service/oneshot contract | rumaq | `rumaq/deploy.conf` | Root-only 0600 |
+| `/etc/vps/deploy/rumaq.conf` | deploy config | static/oneshot-health contract | rumaq | `rumaq/deploy.conf` | Root-only 0600 |
 | `/etc/kajianq/proxy.env` | env file | render values for the KajianQ site | kajianq | `kajianq/env/proxy.env.example` | Root-only 0600; template only in git |
 | `/etc/kajianq/api.env` | env file | API secrets + DB URL | kajianq | `kajianq/env/api.env.example` | Root-only 0600; template only in git |
 | `/etc/kajianq/backup.env` | env file | restic repository + credentials | kajianq | `kajianq/env/backup.env.example` | Root-only 0600; template only in git |

@@ -83,7 +83,7 @@ sudo -n /usr/local/sbin/vps-deploy gunbatte start
 sudo -n /usr/local/sbin/vps-deploy gunbatte stop
 sudo -n /usr/local/sbin/vps-deploy gunbatte restart
 sudo -n /usr/local/sbin/vps-deploy gunbatte status
-# rumaq — bounded to rumaq-scraper-agent.service; the paused rumaq-scraper.timer is refused
+# rumaq — kind=static with units= during the v2 safety pause, so every verb refuses (rumaq-scraper-agent.service and rumaq-scraper.timer stay paused)
 sudo -n /usr/local/sbin/vps-deploy rumaq start
 sudo -n /usr/local/sbin/vps-deploy rumaq stop
 sudo -n /usr/local/sbin/vps-deploy rumaq restart
@@ -119,24 +119,29 @@ design). `stop` calls `systemctl stop`; `status` prints the state from
 succeeded. The verbs are not transactional.
 
 The helper refuses an app whose contract declares no units (homepage is
-`kind=static`) and refuses every `.timer`: the paused `rumaq-scraper.timer` cannot
+`kind=static`, and `rumaq` keeps `kind=static` with `units=` during the v2
+safety pause) and refuses every `.timer`: the paused `rumaq-scraper.timer` cannot
 be started, stopped, restarted or queried. No unit name comes from the caller and
 no verb runs through a shell; a verb never edits a unit, runs `daemon-reload`,
 reloads nginx or writes `/etc`. Ingress and host configuration changes are
-PR-only; the verbs do not widen that boundary. While `rumaq/manifest` declares the v2 safety pause, `start`/`restart` on the agent is not authorization to resume scraping; the applier's `disable_now` rows restore the paused state, and reactivation requires a reviewed manifest change plus the applicable program gate.
+PR-only; the verbs do not widen that boundary. While `rumaq/manifest` declares the
+v2 safety pause, `rumaq-scraper-agent.service` stays out of `units=` so deploys
+keep it stopped, and the applier's `disable_now` rows keep both paused;
+reactivation requires a reviewed manifest and deploy-contract change plus the
+applicable program gate.
 
 ## Per-app values
 
 | | homepage | gunbatte | rumaq | kajianq | dokumenq | autq | autq-staging | rumaq-app |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Repository | [ahaqqu/homepage](https://github.com/ahaqqu/homepage) | [ahaqqu/gunbatte](https://github.com/ahaqqu/gunbatte) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) | [ahaqqu/KajianQ](https://github.com/ahaqqu/KajianQ) | [ahaqqu/DokumenQ](https://github.com/ahaqqu/DokumenQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | [ahaqqu/AutQ](https://github.com/ahaqqu/AutQ) | [ahaqqu/RumaQ](https://github.com/ahaqqu/RumaQ) |
-| Kind | static | service | service (oneshot health) | service | service | service | service | service |
+| Kind | static | service | static (oneshot health) | service | service | service | service | service |
 | Deploy identity | `homepage-deploy` | `gunbatte-deploy` | `rumaq-deploy` | `kajianq-deploy` | `dokumenq-deploy` | `autq-deploy` | `autq-staging-deploy` | `rumaq-app-deploy` |
 | Service user | `www-data` | `kajianq-deploy` | `rumaq-scraper` | `kajianq` | `dokumenq` | `autq` | `autq-staging` | `rumaq-app` |
 | Config | `homepage/deploy.conf` → `/etc/vps/deploy/homepage.conf` | `gunbatte/deploy.conf` → `/etc/vps/deploy/gunbatte.conf` | `rumaq/deploy.conf` → `/etc/vps/deploy/rumaq.conf` | `kajianq/deploy.conf` → `/etc/vps/deploy/kajianq.conf` | `dokumenq/deploy.conf` → `/etc/vps/deploy/dokumenq.conf` | `autq/deploy.conf` → `/etc/vps/deploy/autq.conf` | `autq-staging/deploy.conf` → `/etc/vps/deploy/autq-staging.conf` | `rumaq/deploy-app.conf` → `/etc/vps/deploy/rumaq-app.conf` |
 | Artifact | `/srv/vps-incoming/homepage.tar.gz` | `/srv/vps-incoming/gunbatte.tar.gz` | `/srv/vps-incoming/rumaq.tar.gz` | `/srv/vps-incoming/kajianq.tar.gz` | `/srv/vps-incoming/dokumenq.tar.gz` | `/srv/vps-incoming/autq.tar.gz` | `/srv/vps-incoming/autq-staging.tar.gz` | `/srv/vps-incoming/rumaq-app.tar.gz` |
 | Target | `/srv/homepage` | `/home/kajianq-deploy/gunbatte` | `/srv/rumaq-scraper` | `/srv/kajianq` | `/srv/dokumenq.app` | `/srv/autq.app` | `/srv/autq-staging.app` | `/srv/rumaq-app` |
-| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | `rumaq-scraper-agent.service` (never `rumaq-scraper.timer`) | `kajianq-api.service` | `dokumenq.service` | `autq.service` | `autq-staging.service` | `rumaq-web-api.service` + `rumaq-worker.service` (never `rumaq-migrate.service` — dependency-only) |
+| Units (restart + verbs) | — (no units; every verb refuses) | `gunbatte.service` | — (no units during v2 pause; every verb refuses; `rumaq-scraper-agent.service` and `rumaq-scraper.timer` stay paused) | `kajianq-api.service` | `dokumenq.service` | `autq.service` | `autq-staging.service` | `rumaq-web-api.service` + `rumaq-worker.service` (never `rumaq-migrate.service` — dependency-only) |
 | Health | URL + `Host` header | `http://127.0.0.1:8321/ladder` | `health_unit=rumaq-scraper-selfcheck.service` | `https://kajianq.ahaqqu.com/v1/health`, 30 retries | `http://127.0.0.1:8080/v1/healthz`, 20 retries | `http://127.0.0.1:8090/healthz`, 20 retries | `http://127.0.0.1:8091/healthz`, 20 retries | `health_unit=rumaq-app-selfcheck.service` (loopback `/readyz`, byte-compared), 3 retries |
 | Preserved | — | `ladder.db replays` | `browsers` | — | — (state lives in `/srv/dokumenq`, outside the swap) | — (state lives in `/var/lib/autq`, outside the swap) | — (state lives in `/var/lib/autq-staging`, outside the swap) | — (state lives in PostgreSQL, outside the swap) |
 | Target owner / mode | `root:root` 755 (only `vps-deploy` writes it) | `kajianq-deploy:kajianq-deploy` 755 | `rumaq-scraper:rumaq-scraper` 755 (`browsers/` is `rumaq-deploy`) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) | `root:root` 755 (only `vps-deploy` writes it) | `rumaq-app:rumaq-app` 755 |
