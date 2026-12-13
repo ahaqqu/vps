@@ -257,7 +257,7 @@ assert_eq "$(grep -c '^disable_now|rumaq-scraper\.timer$' "${MANIFEST}" || true)
 RUMAQ_V2_CONF="${RUMAQ}/nginx/rumaq-v2.conf"
 assert_file_exists "${RUMAQ_V2_CONF}" "rumaq-v2.conf exists"
 rv2_text="$(cat "${RUMAQ_V2_CONF}")"
-assert_not_contains "${rv2_text}" '$proxy_add_x_forwarded_for' \
+assert_not_contains "${rv2_text}" "\$proxy_add_x_forwarded_for" \
     "rumaq-v2.conf never uses \$proxy_add_x_forwarded_for"
 
 nginx_loc_block() {
@@ -296,10 +296,10 @@ for loc_name in "/api/admin/" "/api/v1/" "/"; do
         "/") blk="${root_block}" ;;
     esac
     for hdr in \
-        'proxy_set_header Host $host;' \
-        'proxy_set_header X-Forwarded-For $remote_addr;' \
-        'proxy_set_header X-Forwarded-Proto https;' \
-        'proxy_set_header X-Forwarded-Host $host;'; do
+        "proxy_set_header Host \$host;" \
+        "proxy_set_header X-Forwarded-For \$remote_addr;" \
+        "proxy_set_header X-Forwarded-Proto https;" \
+        "proxy_set_header X-Forwarded-Host \$host;"; do
         assert_contains "${blk}" "${hdr}" "rumaq-v2.conf ${loc_name} sets ${hdr}"
     done
 done
