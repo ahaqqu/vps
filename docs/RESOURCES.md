@@ -38,7 +38,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | homepage nginx server block | nginx site | `/etc/nginx/sites-available/homepage.conf` → `sites-enabled/homepage.conf` | homepage | `homepage/nginx/homepage.conf` | Installed once, HTTP-only; certbot adds TLS in place |
 | gunbatte nginx server blocks | nginx site | `/etc/nginx/sites-available/gunbatte.conf` → `sites-enabled/gunbatte.conf` | gunbatte | `gunbatte/nginx/gunbatte.conf` | Installed once; two Host-header blocks; certbot adds TLS |
 | kajianq nginx server block | nginx site | `/etc/nginx/sites-available/kajianq.conf` → `sites-enabled/kajianq.conf` | kajianq | `kajianq/nginx/kajianq.conf` | Cert-only pattern: template stays authoritative, may be overwritten |
-| rumaq-v2 nginx server block | nginx site | `/etc/nginx/sites-available/rumaq-v2.conf` → `sites-enabled/rumaq-v2.conf` | rumaq | `rumaq/nginx/rumaq-v2.conf` | Cert-only pattern (vps #55); proxies only `/healthz`, `/readyz`, `/account/`; `/internal/` answers 404 here |
+| rumaq-v2 nginx server block | nginx site | `/etc/nginx/sites-available/rumaq-v2.conf` → `sites-enabled/rumaq-v2.conf` | rumaq | `rumaq/nginx/rumaq-v2.conf` | Cert-only pattern (vps #55, #68); proxies `/`, `/healthz`, `/readyz`, `/account/`, `/api/v1/`, `/api/admin/` (6m upload); `/internal/` answers 404 here |
 | `kajianq-api.service` | systemd service | `127.0.0.1:8787`, Bun as `kajianq` | kajianq | `kajianq/systemd/kajianq-api.service` | The API; the site proxies `/v1/*`, `/docs` |
 | `kajianq-cron.service` / `.timer` | systemd oneshot + timer | 03:17 daily | kajianq | `kajianq/systemd/kajianq-cron.timer` | Enabled by the applier at bootstrap |
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
@@ -165,7 +165,7 @@ database and role, and RumaQ v2's `rumaq` database with three roles of its own
 | `/etc/autq-staging/autq-staging.env` | `autq-staging.service` | same shape as production; staging issuer and staging-only Google client id |
 | `/etc/homepage/proxy.env` | applier render (`homepage` site, deploy config) | homepage domain |
 | `/etc/gunbatte/proxy.env` | applier render (unit, site, deploy config) | game/site hostnames, port, app and web-root paths |
-| `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter key, ingest URL and secret, `RUMAQ_PUBLISH` |
+| `/etc/rumaq/scraper.env` | three `rumaq-scraper` units | OpenRouter & Gemini keys, ingest URL and secret, `RUMAQ_PUBLISH`, optional `RUMAQ_V2_INGEST_*` |
 | `/etc/rumaq-app/web-api.env` | `rumaq-web-api.service` | application database URL (role `rumaq_app`), listener port, log level |
 | `/etc/rumaq-app/worker.env` | `rumaq-worker.service` | log level; no secret and no database URL |
 | `/etc/rumaq-app/migrate.env` | `rumaq-migrate.service` | the migrator database URL (role `rumaq_migrator`); read by this unit alone |
