@@ -411,4 +411,66 @@ if ! printf '%s' "${plain}" | grep -qE "${single_ip}"; then
     fail "without a client header the proxy did not set XFF to the peer — proxy_set_header drift (got: ${plain})"
 fi
 
+# --- the rumaq-v2 routing, upload cap & client-IP contract (vps #68) ---------
+cat >"${WORK}/site-rumaq-v2-upstream.conf" <<'CONF'
+include /w/site-rumaq-v2.conf;
+server {
+    listen 127.0.0.1:8095;
+    location / { default_type text/plain; return 200 "uri=$request_uri xff=[$http_x_forwarded_for] xfh=[$http_x_forwarded_host] xfp=[$http_x_forwarded_proto]"; }
+}
+CONF
+nginx_validator_conf /tmp/validate-rv2 /w/site-rumaq-v2-upstream.conf >"${WORK}/nginx-rv2.conf"
+
+NAME_RV2="rumaq-v2-routes-$$"
+docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+docker run -d --name "${NAME_RV2}" --user 33:33 \
+    -v "${WORK}:/w:ro" \
+    -p 127.0.0.1::443 "${IMAGE}" \
+    /bin/sh -c 'mkdir -p /tmp/validate-rv2 && exec /usr/sbin/nginx -c /w/nginx-rv2.conf -p /tmp/validate-rv2 -g "daemon off;"' >/dev/null ||
+    fail "the rumaq-v2 site container did not start"
+
+rv2_url="$(printf 'https://127.0.0.1:%s' "$(docker port "${NAME_RV2}" 443/tcp | head -1 | sed 's/.*://')")"
+for _ in $(seq 1 50); do
+    if curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq-v2.example.org' "${rv2_url}/healthz" 2>/dev/null; then
+        break
+    fi
+    sleep 0.2
+done
+curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq-v2.example.org' "${rv2_url}/healthz" 2>/dev/null ||
+    { printf 'nginx-container: the rumaq-v2 site container did not come up\n' >&2; docker logs "${NAME_RV2}" >&2 || true; exit 1; }
+
+# 1. /internal/ is permanently sealed at 404 and never reaches upstream.
+internal_status="$(curl -k -sS -o "${WORK}/rv2-internal.body" -w '%{http_code}' --max-time 5 \
+    -H 'Host: rumaq-v2.example.org' "${rv2_url}/internal/v1/runs")"
+if [ "${internal_status}" != "404" ] || grep -q 'xff=\[' "${WORK}/rv2-internal.body"; then
+    docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+    fail "rumaq-v2 /internal/ was not sealed at 404 (status: ${internal_status})"
+fi
+
+# 2. /api/admin/, /api/v1/, and / proxy to upstream with overwritten XFF, XFP=https, XFH=$host.
+rv2_headers_ok='^uri=.* xff=\[[0-9]{1,3}(\.[0-9]{1,3}){3}\] xfh=\[rumaq-v2\.example\.org\] xfp=\[https\]$'
+for path in /api/admin/review/queues /api/v1/offers /admin/review; do
+    resp="$(curl -k -sS --max-time 5 -H 'Host: rumaq-v2.example.org' \
+        -H 'X-Forwarded-For: 6.6.6.6' "${rv2_url}${path}")"
+    if ! printf '%s' "${resp}" | grep -qE "${rv2_headers_ok}" || printf '%s' "${resp}" | grep -q '6.6.6.6'; then
+        docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+        fail "rumaq-v2 ${path} forwarded unexpected headers (got: ${resp})"
+    fi
+done
+
+# 3. /api/admin/ allows 100 KiB upload (>64k server cap, <6m admin cap), while /api/v1/ rejects it (413).
+head -c 102400 /dev/zero | tr '\0' 'a' >"${WORK}/rv2-100k.bin"
+admin_upload_status="$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H 'Host: rumaq-v2.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
+    "${rv2_url}/api/admin/products/1/image")"
+v1_upload_status="$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H 'Host: rumaq-v2.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
+    "${rv2_url}/api/v1/offers")"
+docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+
+[ "${admin_upload_status}" = "200" ] ||
+    fail "rumaq-v2 /api/admin/ rejected a 100 KiB upload (status ${admin_upload_status}, expected 200 under 6m cap)"
+[ "${v1_upload_status}" = "413" ] ||
+    fail "rumaq-v2 /api/v1/ allowed a 100 KiB body past the 64k server cap (status ${v1_upload_status}, expected 413)"
+
 printf 'nginx-container: OK\n'

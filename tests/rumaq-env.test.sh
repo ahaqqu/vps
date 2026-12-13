@@ -237,4 +237,71 @@ assert_contains "${parsed_rumaq_conf}" "health_unit=rumaq-scraper-selfcheck.serv
 assert_eq "$(grep -cE '^[^#].*rumaq-scraper-agent\.service' "${SCRAPER_CONF}" || true)" "0" \
     "rumaq/deploy.conf does not list rumaq-scraper-agent.service in any active setting"
 
+# --- 8. P5-8 secret isolation, R2 custom domain & rumaq-v2 nginx surface ----
+assert_eq "$(grep -cE '^GEMINI_API_KEY=$' "${SCRAPER_EXAMPLE}" || true)" "1" \
+    "scraper.env.example declares an empty GEMINI_API_KEY= placeholder"
+for non_scraper_env in \
+    "${RUMAQ}/env/web-api.env.example" \
+    "${RUMAQ}/env/worker.env.example" \
+    "${RUMAQ}/env/migrate.env.example"; do
+    assert_eq "$(grep -c 'GEMINI_API_KEY' "${non_scraper_env}" || true)" "0" \
+        "$(basename "${non_scraper_env}") never references GEMINI_API_KEY"
+done
+assert_eq "$(grep -cE '^#[[:space:]]*RUMAQ_PUBLIC_EVIDENCE_BASE_URL=https://media\.rumaq\.ahaqqu\.com$' "${WEB_API_EXAMPLE}" || true)" \
+    "1" "web-api.env.example documents the production R2 custom domain https://media.rumaq.ahaqqu.com"
+assert_eq "$(grep -c '^disable_now|rumaq-scraper-agent\.service$' "${MANIFEST}" || true)" "1" \
+    "rumaq/manifest keeps rumaq-scraper-agent.service disabled"
+assert_eq "$(grep -c '^disable_now|rumaq-scraper\.timer$' "${MANIFEST}" || true)" "1" \
+    "rumaq/manifest keeps rumaq-scraper.timer disabled"
+
+RUMAQ_V2_CONF="${RUMAQ}/nginx/rumaq-v2.conf"
+assert_file_exists "${RUMAQ_V2_CONF}" "rumaq-v2.conf exists"
+rv2_text="$(cat "${RUMAQ_V2_CONF}")"
+assert_not_contains "${rv2_text}" '$proxy_add_x_forwarded_for' \
+    "rumaq-v2.conf never uses \$proxy_add_x_forwarded_for"
+
+nginx_loc_block() {
+    local file="$1" loc="$2"
+    awk -v target="location ${loc} {" '
+        index($0, target) { in_block = 1 }
+        in_block { print; depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth <= 0) exit }
+    ' "${file}"
+}
+
+internal_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/internal/')"
+assert_contains "${internal_block}" "return 404;" "rumaq-v2.conf /internal/ returns 404"
+assert_not_contains "${internal_block}" "proxy_pass" "rumaq-v2.conf /internal/ never proxies"
+
+admin_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/api/admin/')"
+assert_contains "${admin_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf /api/admin/ proxies to 127.0.0.1:8095"
+assert_contains "${admin_block}" "client_max_body_size 6m;" "rumaq-v2.conf /api/admin/ sets client_max_body_size 6m"
+assert_contains "${admin_block}" "proxy_read_timeout 60s;" "rumaq-v2.conf /api/admin/ sets proxy_read_timeout 60s"
+
+api_v1_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/api/v1/')"
+assert_contains "${api_v1_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf /api/v1/ proxies to 127.0.0.1:8095"
+
+# Extract the 443 server block before testing `location /` so port 80's redirect
+# block is not matched.
+rv2_ssl_block="$(awk '/listen 443 ssl;/,/^}/' "${RUMAQ_V2_CONF}")"
+root_block="$(printf '%s\n' "${rv2_ssl_block}" | awk '
+    index($0, "location / {") { in_block = 1 }
+    in_block { print; depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth <= 0) exit }
+')"
+assert_contains "${root_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf / proxies to 127.0.0.1:8095"
+
+for loc_name in "/api/admin/" "/api/v1/" "/"; do
+    case "${loc_name}" in
+        "/api/admin/") blk="${admin_block}" ;;
+        "/api/v1/") blk="${api_v1_block}" ;;
+        "/") blk="${root_block}" ;;
+    esac
+    for hdr in \
+        'proxy_set_header Host $host;' \
+        'proxy_set_header X-Forwarded-For $remote_addr;' \
+        'proxy_set_header X-Forwarded-Proto https;' \
+        'proxy_set_header X-Forwarded-Host $host;'; do
+        assert_contains "${blk}" "${hdr}" "rumaq-v2.conf ${loc_name} sets ${hdr}"
+    done
+done
+
 finish

@@ -5,10 +5,11 @@
 # the scraper's service variables, and an unedited copy is refused. The template
 # ships RUMAQ_INGEST_URL=CHANGE_ME deliberately; rumaq's manifest requires the
 # variable, so the applier refuses the placeholder even though no rumaq artifact
-# renders it. The template names OPEN_ROUTER_KEY (the single AI credential for
-# vision, verifier, embeddings and classification) and no retired GEMINI_*
-# variable. The live file is never installed or rewritten by the applier, so a
-# filled file (including RUMAQ_PUBLISH=true) survives an apply byte-for-byte.
+# renders it. The template names OPEN_ROUTER_KEY (legacy v1) and
+# GEMINI_API_KEY (Phase 5 v2 extraction, categorization & grounding, isolated
+# from /etc/rumaq-app/*.env.example). The live file is never installed or
+# rewritten by the applier, so a filled file (including RUMAQ_PUBLISH=true)
+# survives an apply byte-for-byte.
 # bin/plan still renders the committed template, where CHANGE_ME is expected.
 
 # shellcheck disable=SC2119  # run_apply deliberately takes no arguments
@@ -38,8 +39,15 @@ assert_not_contains "$(cat "${EXAMPLE}")" "RUMAQ_INGEST_URL=https://" \
     "the template's active URL line is deliberately not a URL"
 assert_contains "$(cat "${EXAMPLE}")" "OPEN_ROUTER_KEY=" \
     "the template's key placeholder is OPEN_ROUTER_KEY"
-assert_not_contains "$(cat "${EXAMPLE}")" "GEMINI_" \
-    "the template carries no retired Gemini variable"
+assert_contains "$(cat "${EXAMPLE}")" "GEMINI_API_KEY=" \
+    "the template declares GEMINI_API_KEY= for Phase 5 v2"
+for v2_example in \
+    "${REPO_UNDER_TEST}/rumaq/env/web-api.env.example" \
+    "${REPO_UNDER_TEST}/rumaq/env/worker.env.example" \
+    "${REPO_UNDER_TEST}/rumaq/env/migrate.env.example"; do
+    assert_not_contains "$(cat "${v2_example}")" "GEMINI_" \
+        "$(basename "${v2_example}") carries no GEMINI_* variable"
+done
 
 # --- 2. the applier refuses an unedited copy and installs nothing -----------
 install -m 600 "${EXAMPLE}" "${LIVE}"
