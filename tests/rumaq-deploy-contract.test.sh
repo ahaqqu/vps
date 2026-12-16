@@ -141,7 +141,7 @@ mut_out="$(parse_conf "${mutated}" 2>&1)" || mut_status=$?
 assert_ne "${mut_status}" "0" "the dot-path mutation dies at parse"
 assert_contains "${mut_out}" "does not carry the app name" "the parser names the app-name rule"
 
-# --- 6. the checker compares the /readyz body byte-for-byte -------------------
+# --- 6. the checker validates /readyz for normal deploys and rollbacks -------
 migdir="${SANDBOX}/migrations"
 mkdir -p "${migdir}"
 printf 'older\n' >"${migdir}/20260101000000_a.sql"
@@ -151,19 +151,47 @@ expected="$(printf '{"status":"ready","checks":{"database":true,"privileges":tru
 body="${SANDBOX}/readyz.body"
 printf '%s\n' "${expected}" >"${body}"
 chk_out="$(RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" 2>"${SANDBOX}/check.err")" || {
-    bad "the checker refused the matching body"
+    bad "the checker refused the matching equal-head (ahead:false) body"
 }
 assert_contains "${chk_out}" "matches the artifact (head ${head_name})" "the checker proves the equal-head body"
 
+# Rollback past a schema migration (O5 / M5): ahead=true with matching artifactHead
+# and newer databaseHead must pass.
+ahead_body="$(printf '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"20260303000000_c.sql","ahead":true,"behind":false}}}' "${head_name}")"
+printf '%s\n' "${ahead_body}" >"${body}"
+chk_out="$(RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" 2>"${SANDBOX}/check.err")" || {
+    bad "the checker refused an ahead=true rollback body"
+}
+assert_contains "${chk_out}" "matches the artifact (head ${head_name})" "the checker proves the ahead=true rollback body"
+assert_contains "${chk_out}" "ahead=true" "the checker reports ahead=true on rollback"
+
+# Mismatching artifactHead must fail even when status=ready and behind=false.
 printf '%s\n' '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"20250101000000_old.sql","databaseHead":"20260202000000_b.sql","ahead":true,"behind":false}}}' >"${body}"
 chk_status=0
 RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" \
     2>"${SANDBOX}/check.err" || chk_status=$?
-assert_ne "${chk_status}" "0" "a flipped flag and a wrong head fail the compare"
+assert_ne "${chk_status}" "0" "a mismatched artifactHead fails the check"
 assert_contains "$(cat "${SANDBOX}/check.err")" "/readyz body does not match the artifact" \
     "the mismatch names the rule"
-assert_contains "$(cat "${SANDBOX}/check.err")" "expected:" "the checker prints the expected body"
+assert_contains "$(cat "${SANDBOX}/check.err")" "expected:" "the checker prints the expected contract"
 assert_contains "$(cat "${SANDBOX}/check.err")" "actual:" "the checker prints the actual body"
+
+# behind=true, status!=ready, database=false, privileges=false, and inconsistent flags must all fail.
+for bad_case in \
+    "behind:true|$(printf '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"20260101000000_a.sql","ahead":false,"behind":true}}}' "${head_name}")" \
+    "status!=ready|$(printf '{"status":"unavailable","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"%s","ahead":false,"behind":false}}}' "${head_name}" "${head_name}")" \
+    "database:false|$(printf '{"status":"ready","checks":{"database":false,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"%s","ahead":false,"behind":false}}}' "${head_name}" "${head_name}")" \
+    "privileges:false|$(printf '{"status":"ready","checks":{"database":true,"privileges":false,"migrations":{"artifactHead":"%s","databaseHead":"%s","ahead":false,"behind":false}}}' "${head_name}" "${head_name}")" \
+    "ahead:true-not-newer|$(printf '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"%s","ahead":true,"behind":false}}}' "${head_name}" "${head_name}")" \
+    "ahead:false-mismatched-dbhead|$(printf '{"status":"ready","checks":{"database":true,"privileges":true,"migrations":{"artifactHead":"%s","databaseHead":"20260303000000_c.sql","ahead":false,"behind":false}}}' "${head_name}")"; do
+    case_name="${bad_case%%|*}"
+    case_body="${bad_case#*|}"
+    printf '%s\n' "${case_body}" >"${body}"
+    chk_status=0
+    RUMAQ_APP_MIGRATIONS_DIR="${migdir}" bash "${ROOT}/usr/local/sbin/rumaq-app-readyz-check" "${body}" \
+        2>"${SANDBOX}/check.err" || chk_status=$?
+    assert_ne "${chk_status}" "0" "readyz-check rejects ${case_name}"
+done
 
 # --- 7. a stray *.sql directory does not diverge the head ---------------------
 # listMigrations counts regular *.sql files only, so the checker's head must

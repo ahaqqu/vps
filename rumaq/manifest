@@ -90,7 +90,7 @@ requires|RUMAQ_DATABASE_URL RUMAQ_MIGRATOR_DATABASE_URL
 # nginx validator fails on a missing cert path).
 env|/etc/rumaq-app/site.env
 env_example|env/site.env.example
-requires|RUMAQ_V2_DOMAIN RUMAQ_V2_TLS_CERT RUMAQ_V2_TLS_KEY
+requires|RUMAQ_DOMAIN RUMAQ_TLS_CERT RUMAQ_TLS_KEY
 
 # --- the v2 site (vps #55, V3) -----------------------------------------------
 # Verbatim except the hostname and the two TLS paths, which site.env renders:
