@@ -96,9 +96,9 @@ render_site() {
             ;;
         rumaq-v2)
             sed \
-                -e 's|__RUMAQ_V2_DOMAIN__|rumaq-v2.example.org|g' \
-                -e 's|__RUMAQ_V2_TLS_CERT__|/w/fullchain.pem|g' \
-                -e 's|__RUMAQ_V2_TLS_KEY__|/w/privkey.pem|g' \
+                -e 's|__RUMAQ_DOMAIN__|rumaq.example.org|g' \
+                -e 's|__RUMAQ_TLS_CERT__|/w/fullchain.pem|g' \
+                -e 's|__RUMAQ_TLS_KEY__|/w/privkey.pem|g' \
                 "${REPO}/rumaq/nginx/rumaq-v2.conf"
             ;;
         *)
@@ -411,12 +411,18 @@ if ! printf '%s' "${plain}" | grep -qE "${single_ip}"; then
     fail "without a client header the proxy did not set XFF to the peer — proxy_set_header drift (got: ${plain})"
 fi
 
-# --- the rumaq-v2 routing, upload cap & client-IP contract (vps #68) ---------
+# --- the rumaq-v2 routing, upload cap, realip & header contract (vps #68, #767) -
 cat >"${WORK}/site-rumaq-v2-upstream.conf" <<'CONF'
 include /w/site-rumaq-v2.conf;
 server {
     listen 127.0.0.1:8095;
-    location / { default_type text/plain; return 200 "uri=$request_uri xff=[$http_x_forwarded_for] xfh=[$http_x_forwarded_host] xfp=[$http_x_forwarded_proto]"; }
+    location / {
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        default_type text/plain;
+        return 200 "uri=$request_uri xff=[$http_x_forwarded_for] xri=[$http_x_real_ip] xfh=[$http_x_forwarded_host] xfp=[$http_x_forwarded_proto]";
+    }
 }
 CONF
 nginx_validator_conf /tmp/validate-rv2 /w/site-rumaq-v2-upstream.conf >"${WORK}/nginx-rv2.conf"
@@ -431,40 +437,55 @@ docker run -d --name "${NAME_RV2}" --user 33:33 \
 
 rv2_url="$(printf 'https://127.0.0.1:%s' "$(docker port "${NAME_RV2}" 443/tcp | head -1 | sed 's/.*://')")"
 for _ in $(seq 1 50); do
-    if curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq-v2.example.org' "${rv2_url}/healthz" 2>/dev/null; then
+    if curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq.example.org' "${rv2_url}/healthz" 2>/dev/null; then
         break
     fi
     sleep 0.2
 done
-curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq-v2.example.org' "${rv2_url}/healthz" 2>/dev/null ||
+curl -k -sS -o /dev/null --max-time 1 -H 'Host: rumaq.example.org' "${rv2_url}/healthz" 2>/dev/null ||
     { printf 'nginx-container: the rumaq-v2 site container did not come up\n' >&2; docker logs "${NAME_RV2}" >&2 || true; exit 1; }
 
-# 1. /internal/ is permanently sealed at 404 and never reaches upstream.
-internal_status="$(curl -k -sS -o "${WORK}/rv2-internal.body" -w '%{http_code}' --max-time 5 \
-    -H 'Host: rumaq-v2.example.org' "${rv2_url}/internal/v1/runs")"
+# 1. /internal/ is permanently sealed at 404, never reaches upstream, and emits nginx security headers.
+internal_status="$(curl -k -sS -D "${WORK}/rv2-internal.headers" -o "${WORK}/rv2-internal.body" -w '%{http_code}' --max-time 5 \
+    -H 'Host: rumaq.example.org' "${rv2_url}/internal/v1/runs")"
 if [ "${internal_status}" != "404" ] || grep -q 'xff=\[' "${WORK}/rv2-internal.body"; then
     docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
     fail "rumaq-v2 /internal/ was not sealed at 404 (status: ${internal_status})"
 fi
+for hdr in strict-transport-security x-content-type-options x-frame-options cache-control; do
+    grep -qi "^${hdr}:" "${WORK}/rv2-internal.headers" || {
+        docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+        fail "rumaq-v2 /internal/ 404 is missing ${hdr}"
+    }
+done
 
-# 2. /api/admin/, /api/v1/, and / proxy to upstream with overwritten XFF, XFP=https, XFH=$host.
-rv2_headers_ok='^uri=.* xff=\[[0-9]{1,3}(\.[0-9]{1,3}){3}\] xfh=\[rumaq-v2\.example\.org\] xfp=\[https\]$'
-for path in /api/admin/review/queues /api/v1/offers /admin/review; do
-    resp="$(curl -k -sS --max-time 5 -H 'Host: rumaq-v2.example.org' \
+# 2. Proxied routes overwrite XFF and X-Real-IP with $remote_addr, reject spoofed
+#    CF-Connecting-IP from non-Cloudflare peers, and do NOT duplicate Hono security headers.
+rv2_headers_ok='^uri=.* xff=\[[0-9]{1,3}(\.[0-9]{1,3}){3}\] xri=\[[0-9]{1,3}(\.[0-9]{1,3}){3}\] xfh=\[rumaq\.example\.org\] xfp=\[https\]$'
+for path in /api/admin/review/queues /api/v1/offers /admin/review /account/me; do
+    resp="$(curl -k -sS -D "${WORK}/rv2-proxy.headers" --max-time 5 -H 'Host: rumaq.example.org' \
+        -H 'CF-Connecting-IP: 6.6.6.6' \
         -H 'X-Forwarded-For: 6.6.6.6' "${rv2_url}${path}")"
     if ! printf '%s' "${resp}" | grep -qE "${rv2_headers_ok}" || printf '%s' "${resp}" | grep -q '6.6.6.6'; then
         docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
         fail "rumaq-v2 ${path} forwarded unexpected headers (got: ${resp})"
     fi
+    for hdr in strict-transport-security x-content-type-options x-frame-options; do
+        cnt="$(grep -ic "^${hdr}:" "${WORK}/rv2-proxy.headers" || true)"
+        if [ "${cnt}" -ne 1 ]; then
+            docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
+            fail "rumaq-v2 ${path} emitted ${cnt} ${hdr} headers (expected 1 from upstream without nginx duplication)"
+        fi
+    done
 done
 
 # 3. /api/admin/ allows 100 KiB upload (>64k server cap, <6m admin cap), while /api/v1/ rejects it (413).
 head -c 102400 /dev/zero | tr '\0' 'a' >"${WORK}/rv2-100k.bin"
 admin_upload_status="$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 \
-    -H 'Host: rumaq-v2.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
+    -H 'Host: rumaq.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
     "${rv2_url}/api/admin/products/1/image")"
 v1_upload_status="$(curl -k -sS -o /dev/null -w '%{http_code}' --max-time 5 \
-    -H 'Host: rumaq-v2.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
+    -H 'Host: rumaq.example.org' --data-binary @"${WORK}/rv2-100k.bin" \
     "${rv2_url}/api/v1/offers")"
 docker rm -f "${NAME_RV2}" >/dev/null 2>&1 || true
 
