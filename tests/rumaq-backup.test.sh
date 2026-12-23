@@ -58,6 +58,9 @@ EOF
 cat >"${SHIMS}/pg_restore" <<'EOF'
 #!/bin/sh
 echo "pg_restore $*" >>"${TEST_CALL_LOG}"
+if [ -n "${PGDATABASE:-}${PGSERVICE:-}${PGSERVICEFILE:-}" ]; then
+    echo "pg_restore_env_leak PGDATABASE=${PGDATABASE:-} PGSERVICE=${PGSERVICE:-} PGSERVICEFILE=${PGSERVICEFILE:-}" >>"${TEST_CALL_LOG}"
+fi
 if [ "${1:-}" = "--list" ]; then
     if [ "${TEST_BAD_ARCHIVE:-0}" -eq 1 ]; then
         exit 1
@@ -215,7 +218,8 @@ assert_contains "${calls}" "setpriv --reuid=postgres --regid=postgres --init-gro
 assert_contains "${calls}" "pg_restore --list " "backup verifies archive via pg_restore --list"
 assert_contains "${calls}" "restic backup " "backup invokes restic backup"
 assert_contains "${calls}" "--tag rumaq --tag postgres --host rumaq" "backup tags snapshot"
-assert_contains "${calls}" "restic forget --keep-daily 30 --prune" "backup enforces 30-day rolling retention"
+assert_contains "${calls}" "restic forget --host rumaq --tag rumaq --group-by host,tags --keep-daily 30 --prune" \
+    "backup enforces 30-day rolling retention grouped by host,tags"
 
 # Ordering: pg_restore --list must precede restic backup.
 list_line="$(grep -n '^pg_restore --list ' "${CALL_LOG}" | cut -d: -f1)"
@@ -226,8 +230,33 @@ else
     bad "pg_restore --list (line ${list_line}) did not precede restic backup (line ${restic_line})"
 fi
 
+# --- 2b. rumaq-backup.sh SIGTERM aborts, cleans scratch, downgrades pending ---
+TERM_SHIM="${SANDBOX}/pg-dump-term"
+cat >"${TERM_SHIM}" <<'EOF'
+#!/bin/sh
+printf 'FAKE_DUMP_BEFORE_TERM\n'
+kill -TERM "$PPID"
+exit 0
+EOF
+chmod 755 "${TERM_SHIM}"
+: >"${CALL_LOG}"
+scratch_before="$(find /tmp -maxdepth 1 -name 'rumaq-backup.*' 2>/dev/null | wc -l | tr -d ' ')"
+env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
+    PATH="${SHIMS}:${PATH}" TEST_CALL_LOG="${CALL_LOG}" \
+    PG_DUMP_CMD="${TERM_SHIM}" \
+    RUMAQ_BACKUP_ENV="${VALID_ENV}" RUMAQ_BACKUP_STATUS="${STATUS}" \
+    sh "${BACKUP_SH}" >/dev/null 2>&1
+term_rc=$?
+scratch_after="$(find /tmp -maxdepth 1 -name 'rumaq-backup.*' 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "${term_rc}" "143" "SIGTERM exits 143"
+assert_eq "${scratch_after}" "${scratch_before}" "SIGTERM removes its scratch dir"
+assert_contains "$(cat "${STATUS}")" "status=failed" "SIGTERM downgrades pending to failed"
+assert_contains "$(cat "${STATUS}")" "reason=exit 143" "SIGTERM records exit 143 reason"
+assert_not_contains "$(cat "${CALL_LOG}")" "restic " "SIGTERM never continues into restic"
+
 # --- 3. rumaq-restore.sh live-database refusals (exit 2) ----------------------
 LIVE_ENV="${SANDBOX}/web-api.env"
+MIGRATE_LIVE_ENV="${SANDBOX}/migrate.env"
 # Construct fake DSNs at runtime so bin/check-secrets never flags fixture URLs.
 TEST_PW="example_secret_pw"
 pg_url() {
@@ -236,9 +265,13 @@ pg_url() {
 }
 LIVE_URL="$(pg_url postgres rumaq_app 127.0.0.1:5432 /rumaq)"
 ALT_LIVE_URL="$(pg_url postgres rumaq_app 127.0.0.1:5432 /rumaq_alt_live)"
+MIGRATE_LIVE_URL="$(pg_url postgres rumaq_migrator 127.0.0.1:5432 /rumaq_migrator_live)"
 cat >"${LIVE_ENV}" <<EOF
 RUMAQ_DATABASE_URL=${LIVE_URL}
 RUMAQ_MIGRATOR_DATABASE_URL=${ALT_LIVE_URL}
+EOF
+cat >"${MIGRATE_LIVE_ENV}" <<EOF
+RUMAQ_MIGRATOR_DATABASE_URL=${MIGRATE_LIVE_URL}
 EOF
 
 check_refused() {
@@ -246,7 +279,9 @@ check_refused() {
     : >"${CALL_LOG}"
     out="$(env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE -u RESTORE_TARGET_URL \
         PATH="${SHIMS}:${PATH}" TEST_CALL_LOG="${CALL_LOG}" \
-        RUMAQ_BACKUP_ENV="${VALID_ENV}" RUMAQ_WEB_API_ENV="${LIVE_ENV}" \
+        RUMAQ_BACKUP_ENV="${VALID_ENV}" \
+        RUMAQ_WEB_API_ENV="${LIVE_ENV}" \
+        RUMAQ_MIGRATE_ENV="${MIGRATE_LIVE_ENV}" \
         sh "${RESTORE_SH}" --target-url="${url}" 2>&1)"
     rc=$?
     assert_eq "${rc}" "2" "restore refuses ${label} (exit 2)"
@@ -263,17 +298,39 @@ check_refused "uppercase RUMAQ" "$(pg_url postgres user 127.0.0.1:5432 /RUMAQ)"
 check_refused "trailing slash rumaq" "$(pg_url postgres user 127.0.0.1:5432 /rumaq/)"
 check_refused "percent-encoded rumaq" "$(pg_url postgres user 127.0.0.1:5432 /rum%61q)"
 check_refused "query param dbname=rumaq" "$(pg_url postgres user 127.0.0.1:5432 '/rumaq_restore_scratch?dbname=rumaq')"
+check_refused "query param DBNAME=other" "$(pg_url postgres user 127.0.0.1:5432 '/rumaq_restore_scratch?DBNAME=other')"
+check_refused "query param database=rumaq" "$(pg_url postgres user 127.0.0.1:5432 '/rumaq_restore_scratch?database=rumaq')"
+check_refused "query param service=prod" "$(pg_url postgres user 127.0.0.1:5432 '/rumaq_restore_scratch?service=prod')"
+check_refused "query param servicefile=/tmp/x" "$(pg_url postgres user 127.0.0.1:5432 '/rumaq_restore_scratch?servicefile=/tmp/x')"
 check_refused "multi-segment path" "$(pg_url postgres user 127.0.0.1:5432 /foo/rumaq)"
 check_refused "live web-api URL match" "${LIVE_URL}"
 check_refused "live migrator DB name match" "$(pg_url postgres other 127.0.0.1:5432 /rumaq_alt_live)"
+check_refused "live migrate.env DB name match" "$(pg_url postgres other 127.0.0.1:5432 /rumaq_migrator_live)"
 check_refused "query param matching live migrator DB" "$(pg_url postgres other 127.0.0.1:5432 '/rumaq_restore_scratch?dbname=rumaq_alt_live')"
 
-# --- 4. rumaq-restore.sh happy path + dump-count fail-closed ------------------
+# --- 3b. rumaq-restore.sh --snapshot validation (exit 2) ----------------------
 SCRATCH_URL="$(pg_url postgres postgres 127.0.0.1:5432 /rumaq_restore_scratch)"
+for bad_snap in "" "--host=evil" "abc def"; do
+    : >"${CALL_LOG}"
+    env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE -u RESTORE_TARGET_URL \
+        PATH="${SHIMS}:${PATH}" TEST_CALL_LOG="${CALL_LOG}" \
+        RUMAQ_BACKUP_ENV="${VALID_ENV}" \
+        RUMAQ_WEB_API_ENV="${LIVE_ENV}" \
+        RUMAQ_MIGRATE_ENV="${MIGRATE_LIVE_ENV}" \
+        sh "${RESTORE_SH}" --snapshot="${bad_snap}" --target-url="${SCRATCH_URL}" >/dev/null 2>&1
+    rc=$?
+    assert_eq "${rc}" "2" "restore refuses invalid snapshot '${bad_snap}' (exit 2)"
+    assert_eq "$(wc -l <"${CALL_LOG}" | tr -d ' ')" "0" "invalid snapshot '${bad_snap}' never calls restic"
+done
+
+# --- 4. rumaq-restore.sh happy path + PG env unset + dump-count fail-closed ---
 : >"${CALL_LOG}"
 env -u RESTIC_REPOSITORY -u RESTIC_PASSWORD_FILE -u RESTORE_TARGET_URL \
+    PGDATABASE=rumaq PGSERVICE=prod PGSERVICEFILE=/tmp/pg_service.conf \
     PATH="${SHIMS}:${PATH}" TEST_CALL_LOG="${CALL_LOG}" \
-    RUMAQ_BACKUP_ENV="${VALID_ENV}" RUMAQ_WEB_API_ENV="${LIVE_ENV}" \
+    RUMAQ_BACKUP_ENV="${VALID_ENV}" \
+    RUMAQ_WEB_API_ENV="${LIVE_ENV}" \
+    RUMAQ_MIGRATE_ENV="${MIGRATE_LIVE_ENV}" \
     sh "${RESTORE_SH}" --snapshot=abc123 --target-url="${SCRATCH_URL}" >/dev/null 2>&1
 rc=$?
 assert_eq "${rc}" "0" "restore accepts scratch DB"
@@ -281,6 +338,8 @@ rcalls="$(cat "${CALL_LOG}")"
 assert_contains "${rcalls}" "restic restore abc123 --tag rumaq --target " "restore invokes restic restore with snapshot"
 assert_contains "${rcalls}" "pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error --dbname=${SCRATCH_URL} " \
     "restore invokes pg_restore on scratch DB"
+assert_not_contains "${rcalls}" "pg_restore_env_leak" \
+    "restore unsets PGDATABASE, PGSERVICE, and PGSERVICEFILE before pg_restore"
 
 # 0 dumps found -> fail closed
 : >"${CALL_LOG}"
@@ -337,9 +396,14 @@ assert_contains "$(run_doctor_with_status "${SANDBOX}/does-not-exist.status")" \
     "rumaq-backup: no status record" \
     "doctor flags missing backup status record"
 
-# --- 6. manifest pins ---------------------------------------------------------
+# --- 6. manifest and unit pins ------------------------------------------------
 assert_eq "$(grep -c '^env|/etc/rumaq-app/backup\.env$' "${MANIFEST}" || true)" "0" \
     "manifest does NOT declare env|/etc/rumaq-app/backup.env"
+SERVICE_FILE="${REPO_UNDER_TEST}/rumaq/systemd/rumaq-backup.service"
+assert_contains "$(cat "${SERVICE_FILE}")" "CacheDirectory=rumaq-backup" \
+    "unit declares CacheDirectory=rumaq-backup"
+assert_contains "$(cat "${SERVICE_FILE}")" "Environment=RESTIC_CACHE_DIR=/var/cache/rumaq-backup" \
+    "unit sets RESTIC_CACHE_DIR=/var/cache/rumaq-backup"
 for row in \
     'artifact|config|systemd/rumaq-backup.service|/etc/systemd/system/rumaq-backup.service|root|root|644|systemd' \
     'artifact|config|systemd/rumaq-backup.timer|/etc/systemd/system/rumaq-backup.timer|root|root|644|systemd' \

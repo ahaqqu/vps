@@ -43,6 +43,8 @@ SystemCallErrorNumber=EPERM
 UMask=0077
 
 ReadWritePaths=/var/lib/rumaq-ops
+CacheDirectory=rumaq-backup
+Environment=RESTIC_CACHE_DIR=/var/cache/rumaq-backup
 TimeoutStartSec=1h
 StandardOutput=journal
 StandardError=journal

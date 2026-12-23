@@ -13,6 +13,7 @@ set -eu
 
 ENV_FILE=${RUMAQ_BACKUP_ENV:-/etc/rumaq-app/backup.env}
 WEB_API_ENV=${RUMAQ_WEB_API_ENV:-/etc/rumaq-app/web-api.env}
+MIGRATE_ENV=${RUMAQ_MIGRATE_ENV:-/etc/rumaq-app/migrate.env}
 SNAPSHOT=latest
 TARGET_URL_ARG=""
 HAS_TARGET_URL_ARG=0
@@ -48,10 +49,12 @@ for arg in "$@"; do
     esac
 done
 
-if [ -z "${SNAPSHOT}" ]; then
-    echo "rumaq-restore: --snapshot must not be empty" >&2
-    exit 2
-fi
+case "${SNAPSHOT}" in
+    '' | -* | *[[:space:]]*)
+        echo "rumaq-restore: invalid --snapshot value" >&2
+        exit 2
+        ;;
+esac
 
 if [ -z "${RESTIC_REPOSITORY:-}" ] || [ -z "${RESTIC_PASSWORD_FILE:-}" ] || { [ "${HAS_TARGET_URL_ARG}" -eq 0 ] && [ -z "${RESTORE_TARGET_URL:-}" ]; }; then
     if [ -r "${ENV_FILE}" ]; then
@@ -70,10 +73,16 @@ fi
 
 # Hard live-database refusal (exit 2). Run before restic so unsafe targets
 # always exit 2 cleanly without touching the repository or printing secrets.
-RUMAQ_RESTORE_TARGET_URL="${TARGET_URL}" RUMAQ_RESTORE_WEB_API_ENV="${WEB_API_ENV}" python3 - <<'PYEOF'
+RUMAQ_RESTORE_TARGET_URL="${TARGET_URL}" \
+RUMAQ_RESTORE_WEB_API_ENV="${WEB_API_ENV}" \
+RUMAQ_RESTORE_MIGRATE_ENV="${MIGRATE_ENV}" \
+python3 - <<'PYEOF'
 import os
 import sys
 from urllib.parse import parse_qs, unquote, urlparse
+
+
+FORBIDDEN_QUERY_PARAMS = ("dbname", "database", "service", "servicefile")
 
 
 def refuse(msg: str) -> None:
@@ -105,14 +114,10 @@ def parse_pg_target(raw: str, label: str):
             refuse(f"{label} has ambiguous database path")
         db_names.add(stripped.lower())
 
-    # libpq honors ?dbname=... over the URL path; inspect case-insensitively.
-    for key, values in parse_qs(parsed.query, keep_blank_values=True).items():
-        if key.lower() == "dbname":
-            for val in values:
-                decoded = unquote(val).strip().lower()
-                if not decoded:
-                    refuse(f"{label} has empty dbname query parameter")
-                db_names.add(decoded)
+    # Reject libpq query parameters that override database or target service.
+    for key in parse_qs(parsed.query, keep_blank_values=True):
+        if key.lower() in FORBIDDEN_QUERY_PARAMS:
+            refuse(f"{label} must not specify query parameter '{key.lower()}'")
 
     if not db_names:
         refuse(f"{label} has no database name")
@@ -129,27 +134,28 @@ def parse_pg_target(raw: str, label: str):
     return raw, db_names, canonical
 
 
-def read_live_urls(env_path: str):
+def read_live_urls(env_paths):
     urls = []
-    if not env_path or not os.path.isfile(env_path):
-        return urls
-    try:
-        with open(env_path, "r", encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, v = line.split("=", 1)
-                k = k.strip()
-                if k not in ("RUMAQ_DATABASE_URL", "RUMAQ_MIGRATOR_DATABASE_URL"):
-                    continue
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                if v:
-                    urls.append((k, v))
-    except OSError:
-        return []
+    for env_path in env_paths:
+        if not env_path or not os.path.isfile(env_path):
+            continue
+        try:
+            with open(env_path, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    if k not in ("RUMAQ_DATABASE_URL", "RUMAQ_MIGRATOR_DATABASE_URL"):
+                        continue
+                    v = v.strip()
+                    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+                        v = v[1:-1]
+                    if v:
+                        urls.append((k, v))
+        except OSError:
+            continue
     return urls
 
 
@@ -164,8 +170,11 @@ target_norm, target_dbs, target_canon = parse_pg_target(target_raw, "target URL"
 if "rumaq" in target_dbs:
     refuse("target database must not be live database 'rumaq'")
 
-live_env = os.environ.get("RUMAQ_RESTORE_WEB_API_ENV", "")
-for key, live_url in read_live_urls(live_env):
+live_envs = [
+    os.environ.get("RUMAQ_RESTORE_WEB_API_ENV", ""),
+    os.environ.get("RUMAQ_RESTORE_MIGRATE_ENV", ""),
+]
+for key, live_url in read_live_urls(live_envs):
     try:
         parsed_live = urlparse(live_url.strip())
     except Exception:
@@ -177,7 +186,7 @@ for key, live_url in read_live_urls(live_env):
     if live_stripped and "/" not in live_stripped:
         live_dbs.add(live_stripped.lower())
     for qk, qvals in parse_qs(parsed_live.query, keep_blank_values=True).items():
-        if qk.lower() == "dbname":
+        if qk.lower() in ("dbname", "database"):
             for qv in qvals:
                 d = unquote(qv).strip().lower()
                 if d:
@@ -213,8 +222,11 @@ if [ ! -f "${RESTIC_PASSWORD_FILE}" ] || [ ! -r "${RESTIC_PASSWORD_FILE}" ] || [
 fi
 
 SCRATCH=$(mktemp -d /tmp/rumaq-restore.XXXXXX)
+trap 'rm -rf "${SCRATCH}"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 chmod 0700 "${SCRATCH}"
-trap 'rm -rf "${SCRATCH}"' EXIT INT TERM HUP
 
 restic restore "${SNAPSHOT}" --tag rumaq --target "${SCRATCH}"
 
@@ -227,5 +239,6 @@ if [ "${DUMP_COUNT}" -ne 1 ]; then
 fi
 DUMP_FILE=$(cat "${DUMP_LIST}")
 
+unset PGDATABASE PGSERVICE PGSERVICEFILE
 pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error --dbname="${TARGET_URL}" "${DUMP_FILE}"
 echo "rumaq-restore: complete (snapshot=${SNAPSHOT})"

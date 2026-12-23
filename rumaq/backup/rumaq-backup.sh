@@ -25,10 +25,6 @@ set -eu
 ENV_FILE=${RUMAQ_BACKUP_ENV:-/etc/rumaq-app/backup.env}
 STATUS=${RUMAQ_BACKUP_STATUS:-/var/lib/rumaq-ops/backup.status}
 OPS_DIR=$(dirname "${STATUS}")
-SCRATCH=$(mktemp -d /tmp/rumaq-backup.XXXXXX)
-chmod 0700 "${SCRATCH}"
-DUMP_FILE="${SCRATCH}/rumaq.dump"
-
 umask 022
 mkdir -p "${OPS_DIR}"
 
@@ -47,8 +43,18 @@ record() {
     mv -f "${STATUS}.tmp" "${STATUS}"
 }
 
+SCRATCH=$(mktemp -d /tmp/rumaq-backup.XXXXXX)
+# Register EXIT-only cleanup/downgrade immediately after mktemp -d; explicit
+# signal traps convert HUP/INT/TERM to nonzero exits so POSIX /bin/sh actually
+# aborts instead of deleting SCRATCH and continuing past the signal.
 # shellcheck disable=SC2154  # rc IS assigned — $? inside the single-quoted trap
-trap 'rc=$?; rm -rf "${SCRATCH}"; if [ "${rc}" -ne 0 ] && grep -q "^status=pending$" "${STATUS}" 2>/dev/null; then record failed "exit ${rc}"; fi' EXIT INT TERM HUP
+trap 'rc=$?; rm -rf "${SCRATCH}"; if [ "${rc}" -ne 0 ] && grep -q "^status=pending$" "${STATUS}" 2>/dev/null; then record failed "exit ${rc}"; fi' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+chmod 0700 "${SCRATCH}"
+DUMP_FILE="${SCRATCH}/rumaq.dump"
 
 record pending started
 
@@ -105,8 +111,9 @@ fi
 # Dump only — the scratch dir contains rumaq.dump and nothing else.
 record pending restic
 restic backup "${SCRATCH}" --tag rumaq --tag postgres --host rumaq
-# 30-day rolling retention (vps #57). Enforced on every run.
-restic forget --keep-daily 30 --prune
+# 30-day rolling retention (vps #57). Group by host,tags because SCRATCH is a
+# unique mktemp -d path each night (default host,paths would never prune).
+restic forget --host rumaq --tag rumaq --group-by host,tags --keep-daily 30 --prune
 
 record ok "$(date -Iseconds)"
 echo "rumaq-backup: complete $(date -Iseconds)"
