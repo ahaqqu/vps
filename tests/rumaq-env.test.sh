@@ -75,7 +75,7 @@ manifest_env_guard() {
     # The v2 site's render env (vps #55, V3): its own operator-owned file and
     # requires row, never merged into the entrypoints' parsed env.
     grep -qxF 'env|/etc/rumaq-app/site.env' "${manifest}" || return 1
-    grep -qxF 'requires|RUMAQ_V2_DOMAIN RUMAQ_V2_TLS_CERT RUMAQ_V2_TLS_KEY' "${manifest}" ||
+    grep -qxF 'requires|RUMAQ_DOMAIN RUMAQ_TLS_CERT RUMAQ_TLS_KEY' "${manifest}" ||
         return 1
     if grep -qE "^env\\|${OLD_DIR}|^dir\\|${OLD_DIR}" "${manifest}"; then
         return 1
@@ -249,6 +249,18 @@ for non_scraper_env in \
 done
 assert_eq "$(grep -cE '^#[[:space:]]*RUMAQ_PUBLIC_EVIDENCE_BASE_URL=https://media\.rumaq\.ahaqqu\.com$' "${WEB_API_EXAMPLE}" || true)" \
     "1" "web-api.env.example documents the production R2 custom domain https://media.rumaq.ahaqqu.com"
+assert_eq "$(grep -cE '^#[[:space:]]*RUMAQ_OIDC_CLIENT_ID=rumaq$' "${WEB_API_EXAMPLE}" || true)" \
+    "1" "web-api.env.example documents RUMAQ_OIDC_CLIENT_ID=rumaq"
+assert_eq "$(grep -cE '^#[[:space:]]*RUMAQ_OIDC_REDIRECT_URI=https://rumaq\.ahaqqu\.com/account/callback$' "${WEB_API_EXAMPLE}" || true)" \
+    "1" "web-api.env.example documents RUMAQ_OIDC_REDIRECT_URI for rumaq.ahaqqu.com"
+assert_eq "$(grep -cE '^#[[:space:]]*RUMAQ_PUBLIC_ORIGIN=https://rumaq\.ahaqqu\.com$' "${WEB_API_EXAMPLE}" || true)" \
+    "1" "web-api.env.example documents RUMAQ_PUBLIC_ORIGIN for rumaq.ahaqqu.com"
+SITE_EXAMPLE="${RUMAQ}/env/site.env.example"
+site_example_text="$(cat "${SITE_EXAMPLE}")"
+for key in RUMAQ_DOMAIN RUMAQ_TLS_CERT RUMAQ_TLS_KEY; do
+    assert_contains "${site_example_text}" "${key}=" "site.env.example declares ${key}"
+done
+assert_not_contains "${site_example_text}" "RUMAQ_V2_" "site.env.example retires RUMAQ_V2_* keys"
 assert_eq "$(grep -c '^disable_now|rumaq-scraper-agent\.service$' "${MANIFEST}" || true)" "1" \
     "rumaq/manifest keeps rumaq-scraper-agent.service disabled"
 assert_eq "$(grep -c '^disable_now|rumaq-scraper\.timer$' "${MANIFEST}" || true)" "1" \
@@ -259,6 +271,10 @@ assert_file_exists "${RUMAQ_V2_CONF}" "rumaq-v2.conf exists"
 rv2_text="$(cat "${RUMAQ_V2_CONF}")"
 assert_not_contains "${rv2_text}" "\$proxy_add_x_forwarded_for" \
     "rumaq-v2.conf never uses \$proxy_add_x_forwarded_for"
+assert_not_contains "${rv2_text}" "RUMAQ_V2_" \
+    "rumaq-v2.conf uses __RUMAQ_* placeholders instead of __RUMAQ_V2_*"
+assert_not_contains "${rv2_text}" "rumaq-v2.ahaqqu.com" \
+    "rumaq-v2.conf retires rumaq-v2.ahaqqu.com"
 
 nginx_loc_block() {
     local file="$1" loc="$2"
@@ -271,6 +287,9 @@ nginx_loc_block() {
 internal_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/internal/')"
 assert_contains "${internal_block}" "return 404;" "rumaq-v2.conf /internal/ returns 404"
 assert_not_contains "${internal_block}" "proxy_pass" "rumaq-v2.conf /internal/ never proxies"
+for hdr in "Strict-Transport-Security" "X-Content-Type-Options" "X-Frame-Options"; do
+    assert_contains "${internal_block}" "${hdr}" "rumaq-v2.conf /internal/ keeps ${hdr}"
+done
 
 admin_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/api/admin/')"
 assert_contains "${admin_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf /api/admin/ proxies to 127.0.0.1:8095"
@@ -280,23 +299,48 @@ assert_contains "${admin_block}" "proxy_read_timeout 60s;" "rumaq-v2.conf /api/a
 api_v1_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/api/v1/')"
 assert_contains "${api_v1_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf /api/v1/ proxies to 127.0.0.1:8095"
 
+account_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '/account/')"
+healthz_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '= /healthz')"
+readyz_block="$(nginx_loc_block "${RUMAQ_V2_CONF}" '= /readyz')"
+
 # Extract the 443 server block before testing `location /` so port 80's redirect
 # block is not matched.
 rv2_ssl_block="$(awk '/listen 443 ssl;/,/^}/' "${RUMAQ_V2_CONF}")"
+assert_contains "${rv2_ssl_block}" "http2 on;" "rumaq-v2.conf enables http2 on;"
+assert_contains "${rv2_ssl_block}" "server_name __RUMAQ_DOMAIN__;" "rumaq-v2.conf 443 serves __RUMAQ_DOMAIN__"
+assert_contains "${rv2_ssl_block}" "real_ip_header CF-Connecting-IP;" "rumaq-v2.conf enables CF-Connecting-IP realip"
+assert_contains "${rv2_ssl_block}" "real_ip_recursive on;" "rumaq-v2.conf enables real_ip_recursive on;"
+assert_contains "${rv2_ssl_block}" "set_real_ip_from 173.245.48.0/20;" "rumaq-v2.conf sets Cloudflare IPv4 CIDRs"
+assert_contains "${rv2_ssl_block}" "set_real_ip_from 2400:cb00::/32;" "rumaq-v2.conf sets Cloudflare IPv6 CIDRs"
+
+# Server-level (outside /internal/) must NOT declare add_header so Hono's
+# secureHeaders is the single source on proxied responses.
+rv2_ssl_non_internal="$(printf '%s\n' "${rv2_ssl_block}" | awk '
+    /location \/internal\/ \{/ { skip = 1 }
+    skip { depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth <= 0) { skip = 0; next }; next }
+    { print }
+')"
+assert_not_contains "${rv2_ssl_non_internal}" "add_header " \
+    "rumaq-v2.conf sets no add_header outside /internal/ so Hono secureHeaders is not duplicated"
+
 root_block="$(printf '%s\n' "${rv2_ssl_block}" | awk '
     index($0, "location / {") { in_block = 1 }
     in_block { print; depth += gsub(/\{/, "{") - gsub(/\}/, "}"); if (depth <= 0) exit }
 ')"
 assert_contains "${root_block}" "proxy_pass http://127.0.0.1:8095;" "rumaq-v2.conf / proxies to 127.0.0.1:8095"
 
-for loc_name in "/api/admin/" "/api/v1/" "/"; do
+for loc_name in "= /healthz" "= /readyz" "/account/" "/api/admin/" "/api/v1/" "/"; do
     case "${loc_name}" in
+        "= /healthz") blk="${healthz_block}" ;;
+        "= /readyz") blk="${readyz_block}" ;;
+        "/account/") blk="${account_block}" ;;
         "/api/admin/") blk="${admin_block}" ;;
         "/api/v1/") blk="${api_v1_block}" ;;
         "/") blk="${root_block}" ;;
     esac
     for hdr in \
         "proxy_set_header Host \$host;" \
+        "proxy_set_header X-Real-IP \$remote_addr;" \
         "proxy_set_header X-Forwarded-For \$remote_addr;" \
         "proxy_set_header X-Forwarded-Proto https;" \
         "proxy_set_header X-Forwarded-Host \$host;"; do

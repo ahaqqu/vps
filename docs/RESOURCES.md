@@ -24,12 +24,12 @@ Applier `/usr/local/sbin/vps-apply` + `vps-apply.timer` (`/var/lib/vps/repo`); h
 | [homepage](https://github.com/ahaqqu/homepage) | ahaqqu.com, www | `/srv/homepage` (static) | — | homepage | `homepage/manifest` |
 | [kajianq](https://github.com/ahaqqu/KajianQ) | kajianq.ahaqqu.com | `/srv/kajianq/web` (PWA); `/v1/*`, `/docs` proxied to `127.0.0.1:8787` | `kajianq-api.service` (Bun) as `kajianq` · Postgres 17 + pgvector on loopback · cron 03:17 · backup 03:15 | kajianq | `kajianq/manifest` |
 | [gunbatte](https://github.com/ahaqqu/gunbatte) | play.gunbatte.ahaqqu.com (game) · gunbatte.ahaqqu.com (site) | `/srv/gunbatte/website` (static) + `gunbatte.service` on `127.0.0.1:8321` | `gunbatte-server serve --port 8321 --bind 127.0.0.1` as `kajianq-deploy` · `MemoryMax=1G CPUQuota=150%` | gunbatte | `gunbatte/manifest` |
-| [rumaq](https://github.com/ahaqqu/RumaQ) | rumaq-v2.ahaqqu.com (v2 API, TLS vhost) · — (legacy scraper paused) | `/srv/rumaq-app` (v2 tree: `rumaq-web-api.service` on `127.0.0.1:8095` + `rumaq-worker.service`) · `/srv/rumaq-scraper` (Bun + Chromium) | v2: web API + worker as `rumaq-app`, migrate unit as `rumaq-migrate`, nginx site 404s `/internal/` · legacy scraper: oneshot as `rumaq-scraper`, timer disabled + stopped (v2 safety pause), agent disabled + stopped · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
+| [rumaq](https://github.com/ahaqqu/RumaQ) | rumaq.ahaqqu.com (v2 app + API, proxied TLS vhost) · — (legacy scraper paused) | `/srv/rumaq-app` (v2 tree: `rumaq-web-api.service` on `127.0.0.1:8095` + `rumaq-worker.service`) · `/srv/rumaq-scraper` (Bun + Chromium) | v2: web API + worker as `rumaq-app`, migrate unit as `rumaq-migrate`, nginx site with Cloudflare `realip` 404s `/internal/` · legacy scraper: oneshot as `rumaq-scraper`, timer disabled + stopped (v2 safety pause), agent disabled + stopped · `MemoryHigh=900M` / `MemoryMax=1.2G` | rumaq | `rumaq/manifest` |
 | [dokumenq](https://github.com/ahaqqu/DokumenQ) | dokumenq.ahaqqu.com | `/v1/*` proxied to `127.0.0.1:8080` (TLS vhost, streaming) | `dokumenq.service` (Rust binary from `/srv/dokumenq.app`) as `dokumenq` · admin listener loopback-only | dokumenq | `dokumenq/manifest` |
 | [autq](https://github.com/ahaqqu/AutQ) | autq.ahaqqu.com | `/` proxied to `127.0.0.1:8090` (TLS vhost; `/internal/` answers 404 here) | `autq.service` (Rust binary from `/srv/autq.app`) as `autq` · SQLite WAL in `/var/lib/autq` · sealed admin on loopback only · nightly backup 03:40 · hourly production probe | autq | `autq/manifest` |
 | [autq-staging](https://github.com/ahaqqu/AutQ) | autq-staging.ahaqqu.com | `/` proxied to `127.0.0.1:8091` (TLS vhost; `/internal/` answers 404 here) | `autq-staging.service` (Rust binary from `/srv/autq-staging.app`) as `autq-staging` · SQLite WAL in `/var/lib/autq-staging` · staging-only keys/DB/admin token/Google client/service account (D8) | autq-staging | `autq-staging/manifest` |
 
-Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq.ahaqqu.com](https://rumaq.ahaqqu.com) is a Worker custom domain whose legacy scrape feeds are paused by this box's `rumaq/manifest`. `rumaq-v1.ahaqqu.com` is the planned coexistence hostname on that same Worker; it does not resume scraping.
+Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME; [rumaq-v1.ahaqqu.com](https://rumaq-v1.ahaqqu.com) remains on the Cloudflare Worker for legacy RumaQ v1 whose scrape feeds are paused by this box's `rumaq/manifest` (it does not resume scraping).
 
 ## Resources
 
@@ -38,7 +38,7 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | homepage nginx server block | nginx site | `/etc/nginx/sites-available/homepage.conf` → `sites-enabled/homepage.conf` | homepage | `homepage/nginx/homepage.conf` | Installed once, HTTP-only; certbot adds TLS in place |
 | gunbatte nginx server blocks | nginx site | `/etc/nginx/sites-available/gunbatte.conf` → `sites-enabled/gunbatte.conf` | gunbatte | `gunbatte/nginx/gunbatte.conf` | Installed once; two Host-header blocks; certbot adds TLS |
 | kajianq nginx server block | nginx site | `/etc/nginx/sites-available/kajianq.conf` → `sites-enabled/kajianq.conf` | kajianq | `kajianq/nginx/kajianq.conf` | Cert-only pattern: template stays authoritative, may be overwritten |
-| rumaq-v2 nginx server block | nginx site | `/etc/nginx/sites-available/rumaq-v2.conf` → `sites-enabled/rumaq-v2.conf` | rumaq | `rumaq/nginx/rumaq-v2.conf` | Cert-only pattern (vps #55, #68); proxies `/`, `/healthz`, `/readyz`, `/account/`, `/api/v1/`, `/api/admin/` (6m upload); `/internal/` answers 404 here |
+| rumaq nginx server block | nginx site | `/etc/nginx/sites-available/rumaq-v2.conf` → `sites-enabled/rumaq-v2.conf` | rumaq | `rumaq/nginx/rumaq-v2.conf` | Cert-only pattern (vps #55, #68, RumaQ #767); Cloudflare Full (strict) + `realip`; proxies `/`, `/healthz`, `/readyz`, `/account/`, `/api/v1/`, `/api/admin/` (6m upload); `/internal/` answers 404 here |
 | `kajianq-api.service` | systemd service | `127.0.0.1:8787`, Bun as `kajianq` | kajianq | `kajianq/systemd/kajianq-api.service` | The API; the site proxies `/v1/*`, `/docs` |
 | `kajianq-cron.service` / `.timer` | systemd oneshot + timer | 03:17 daily | kajianq | `kajianq/systemd/kajianq-cron.timer` | Enabled by the applier at bootstrap |
 | `kajianq-backup.service` / `.timer` | systemd oneshot + timer | 03:15 daily | kajianq | `kajianq/systemd/kajianq-backup.timer` | Start marker `/var/lib/kajianq/backup-provenance` |
@@ -52,8 +52,8 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `rumaq-web-api.service` | systemd service | `127.0.0.1:8095` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2; enabled and started by the manifest's `enable_now` at the activation pass; requires `rumaq-migrate.service`; the doctor names it; `MemoryHigh=512M` / `MemoryMax=768M` |
 | `rumaq-worker.service` | systemd service | no listener; as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-worker.service` | RumaQ v2; enabled and started by the manifest's `enable_now` at the activation pass; requires `rumaq-migrate.service`; the doctor names it; `MemoryHigh=512M` / `MemoryMax=768M` |
 | `rumaq-migrate.service` | systemd oneshot | `127.0.0.1:5432` as `rumaq-migrate` | rumaq | `rumaq/systemd/rumaq-migrate.service` | RumaQ v2 schema migration; never enabled (no `[Install]` section, `is-enabled` prints `static`); runs before every start of an app unit as their `Requires=`; `MemoryHigh=256M` / `MemoryMax=512M` |
-| `rumaq-app-selfcheck.service` | systemd oneshot | loopback `GET /readyz` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-app-selfcheck.service` | The v2 deploy's health gate (vps #56): curl fetches the body, `rumaq-app-readyz-check` compares it byte-for-byte; no `[Install]`, nothing enables it |
-| `rumaq-app-readyz-check` | checker script | `/usr/local/sbin/rumaq-app-readyz-check` | rumaq | `rumaq/readyz-check.sh` | `root:root` 755; computes the expected 200 body from `/srv/rumaq-app/migrations` and compares it to what the API served |
+| `rumaq-app-selfcheck.service` | systemd oneshot | loopback `GET /readyz` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-app-selfcheck.service` | The v2 deploy's health gate (vps #56): curl fetches the body, `rumaq-app-readyz-check` validates it against `/srv/rumaq-app/migrations`; no `[Install]`, nothing enables it |
+| `rumaq-app-readyz-check` | checker script | `/usr/local/sbin/rumaq-app-readyz-check` | rumaq | `rumaq/readyz-check.sh` | `root:root` 755; verifies `/readyz` readiness, `behind: false`, and `artifactHead` against `/srv/rumaq-app/migrations` (allowing `ahead: true` rollbacks) |
 | Accounts `rumaq-app`, `rumaq-migrate` | system accounts | no login, no home | rumaq | `runbook/BOOTSTRAP.md` | Created by the owner at the one-time setup (runbook § 10); the three v2 units run as them |
 | Port 8095 | loopback socket | `rumaq-web-api.service` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2 listener; the doctor checks it and the `/readyz` answer; nginx is the only way in |
 | `/srv/rumaq-app` | deployed tree | the swapped v2 app tree, `.previous`/`.failed` slots beside it | rumaq | `rumaq/deploy-app.conf` | Swapped by `vps-deploy rumaq-app`; the contract chowns the unpacked tree to `rumaq-app` 755; the dir row is `rumaq-app:rumaq-app` 755 and the staging base `/srv/rumaq-app.vps-staging` is `root:root` 700 (vps #56) |
@@ -169,7 +169,7 @@ database and role, and RumaQ v2's `rumaq` database with three roles of its own
 | `/etc/rumaq-app/web-api.env` | `rumaq-web-api.service` | application database URL (role `rumaq_app`), listener port, log level |
 | `/etc/rumaq-app/worker.env` | `rumaq-worker.service` | log level; no secret and no database URL |
 | `/etc/rumaq-app/migrate.env` | `rumaq-migrate.service` | the migrator database URL (role `rumaq_migrator`); read by this unit alone |
-| `/etc/rumaq-app/site.env` | applier render (`rumaq-v2` site) | v2 hostname, TLS cert/key paths (vps #55) |
+| `/etc/rumaq-app/site.env` | applier render (`rumaq-v2.conf`) | `RUMAQ_DOMAIN` (`rumaq.ahaqqu.com`), `RUMAQ_TLS_CERT`, `RUMAQ_TLS_KEY` (vps #55, #767) |
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 
@@ -190,9 +190,8 @@ The zone is hand-managed in the Cloudflare dashboard — no IaC owns it. This ta
 | `dokumenq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | DokumenQ file service | dokumenq |
 | `autq.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (production) | autq |
 | `autq-staging.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | AutQ identity provider (staging) | autq-staging |
-| `rumaq-v2.ahaqqu.com` | A | `62.83.35.220` | **DNS-only** | RumaQ v2 API (vps #55) | rumaq |
-| `rumaq.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | RumaQ app + API (canonical until the gated v2 cutover) | rumaq |
-| `rumaq-v1.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | Legacy RumaQ v1 app + API on the same Worker | rumaq |
+| `rumaq.ahaqqu.com` | A | `62.83.35.220` | proxied | RumaQ v2 app + API (VPS, Full strict + `realip`, #767) | rumaq |
+| `rumaq-v1.ahaqqu.com` | Worker custom domain | created by the Worker deploy | proxied | Legacy RumaQ v1 app + API on Cloudflare Worker | rumaq |
 | `tepuq.ahaqqu.com` | CNAME | `tepuq.pages.dev` | proxied | Cloudflare Pages | host |
 
 The grey-cloud rows are load-bearing: the Cloudflare proxy hides the player's

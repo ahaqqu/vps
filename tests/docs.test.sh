@@ -184,7 +184,7 @@ while IFS= read -r row; do
         *) bad "DNS record '${name}' has no valid Owner" ;;
     esac
 done < <(section "${RESOURCES}" '## DNS' | grep '^|' | awk 'NR>2')
-assert_eq "${dns_rows}" "12" "the DNS table keeps every zone record"
+assert_eq "${dns_rows}" "11" "the DNS table keeps every zone record"
 for var in DOCTOR_DNS_DIRECT DOCTOR_DNS_RESOLVED; do
     assert_contains "$(cat "${ROOT}/ops/doctor.sh")" "${var}" "the doctor defines ${var}"
 done
