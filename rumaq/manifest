@@ -131,6 +131,17 @@ dir|/srv/rumaq-app|rumaq-app|rumaq-app|755
 dir|/srv/rumaq-app.vps-staging|root|root|700
 dir|/etc/rumaq-app|root|root|750
 
+# --- v2 nightly encrypted PostgreSQL backup (vps #57, V5) --------------------
+# Mirrors autq/manifest: backup.env is operator-owned and NOT declared with env|
+# so vps-apply stays green until the owner pastes R2 credentials and creates
+# /etc/rumaq-app/restic.pass. The optional EnvironmentFile + script refusal +
+# status record in /var/lib/rumaq-ops make an unconfigured backup visible.
+artifact|config|systemd/rumaq-backup.service|/etc/systemd/system/rumaq-backup.service|root|root|644|systemd
+artifact|config|systemd/rumaq-backup.timer|/etc/systemd/system/rumaq-backup.timer|root|root|644|systemd
+artifact|config|backup/rumaq-backup.sh|/usr/local/sbin/rumaq-backup|root|root|755|shell
+artifact|config|backup/rumaq-restore.sh|/usr/local/sbin/rumaq-restore|root|root|755|shell
+dir|/var/lib/rumaq-ops|root|root|755
+
 # --- directories -------------------------------------------------------------
 # The service user owns the code tree and the state dir; the deploy identity
 # owns only the browser revision. /etc/rumaq is root-only because the units
@@ -154,5 +165,7 @@ disable_now|rumaq-scraper.timer
 # units at the next pass; /srv/rumaq-app holds the artifact the proof left.
 enable_now|rumaq-web-api.service
 enable_now|rumaq-worker.service
+enable_now|rumaq-backup.timer
+reset_failed|rumaq-backup.service
 # The migrate unit has no row on purpose: nothing enables it, and it runs only
 # as the app units' dependency.

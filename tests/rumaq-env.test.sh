@@ -30,7 +30,7 @@ unit_env_guard() {
     for unit in "${dir}"/*.service; do
         [ -f "${unit}" ] || continue
         case "$(basename "${unit}")" in
-            rumaq-web-api.service | rumaq-worker.service | rumaq-migrate.service | rumaq-app-selfcheck.service) continue ;;
+            rumaq-web-api.service | rumaq-worker.service | rumaq-migrate.service | rumaq-app-selfcheck.service | rumaq-backup.service) continue ;;
         esac
         grep -qxF "EnvironmentFile=${NEW_ENV}" "${unit}" || return 1
         if grep -qF "${OLD_DIR}" "${unit}"; then

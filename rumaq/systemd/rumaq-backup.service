@@ -1,0 +1,50 @@
+# rumaq/systemd/rumaq-backup.service — nightly encrypted PostgreSQL backup of
+# the RumaQ v2 `rumaq` database (vps #57, V5). Installed by the vps applier;
+# scheduled by rumaq-backup.timer. The body is /usr/local/sbin/rumaq-backup
+# (rumaq/backup/rumaq-backup.sh).
+#
+# Runs as root so it can read /etc/rumaq-app/restic.pass (root:root 0600) and
+# invoke `setpriv --reuid=postgres --regid=postgres --init-groups` for the
+# local peer-authenticated pg_dump without PAM, netlink audit sockets, or
+# setuid bits. CapabilityBoundingSet is NOT emptied for the same reason as
+# autq-backup.service (root needs setuid/setgid and DAC override to read the
+# password file). Everything else follows the hardening floor.
+#
+# EnvironmentFile is optional (`-`) so a missing backup.env still spawns the
+# script and records status=failed (unconfigured) in
+# /var/lib/rumaq-ops/backup.status instead of failing silently before start.
+
+[Unit]
+Description=RumaQ v2 nightly encrypted PostgreSQL backup
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/rumaq-app/backup.env
+ExecStart=/usr/local/sbin/rumaq-backup
+
+# --- Hardening floor (autq-backup.service shape) ---
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+ReadWritePaths=/var/lib/rumaq-ops
+CacheDirectory=rumaq-backup
+Environment=RESTIC_CACHE_DIR=/var/cache/rumaq-backup
+TimeoutStartSec=1h
+StandardOutput=journal
+StandardError=journal
