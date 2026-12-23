@@ -67,7 +67,7 @@ assert_max_lines "${DEPLOY}" 200
 # RESOURCES carries two AutQ instances (production + staging rows), so its
 # budget tracks the doubled inventory like DEPLOY's tracks app columns.
 # It also carries RumaQ v2's rows (units, accounts, env files).
-assert_max_lines "${RESOURCES}" 250
+assert_max_lines "${RESOURCES}" 260
 # 353: step 4's cross-database CONNECT proof and its conditional (the #58 reviews, C1).
 # V2's § 10 steps 4-6 add 36 more lines: 389 (vps #54).
 assert_max_lines "${RUNBOOK}" 389
@@ -144,7 +144,7 @@ while IFS= read -r row; do
         bad "resource '${resource}' config path '${config}' does not exist"
     fi
 done < <(section "${RESOURCES}" '## Resources' | grep '^|' | awk 'NR>2')
-assert_eq "${resource_rows}" "103" "the Resources table keeps every row"
+assert_eq "${resource_rows}" "106" "the Resources table keeps every row"
 
 # --- Applications table: header, count, owners, repos, config paths ------
 APP_HDR='| App | Subdomain(s) | Served from | Backend | Owner | Config path |'
@@ -202,7 +202,7 @@ while IFS= read -r row; do
     env_rows=$((env_rows + 1))
     case "${file}" in /etc/*) ok ;; *) bad "env table entry '${file}' is not an absolute /etc path" ;; esac
 done < <(section "${RESOURCES}" '## Root-only env files' | grep '^|' | awk 'NR>2')
-assert_eq "${env_rows}" "16" "the env table lists every root-only file"
+assert_eq "${env_rows}" "17" "the env table lists every root-only file"
 for doc in "${README}" "${ACCESS}" "${RUNBOOK}" "${ROOT}/rumaq/README.md" "${RESOURCES}"; do
     assert_contains "$(cat "${doc}")" "/etc/rumaq/scraper.env" \
         "$(basename "${doc}") names the single RumaQ env file"

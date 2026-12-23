@@ -1,0 +1,13 @@
+# rumaq/systemd/rumaq-backup.timer — nightly schedule for rumaq-backup.service
+# (04:05, clear of kajianq's 03:15 backup, kajianq's 03:17 cron, and autq's
+# 03:40 backup). Persistent=true runs a missed nightly backup on the next boot.
+
+[Unit]
+Description=Nightly RumaQ v2 encrypted PostgreSQL backup schedule
+
+[Timer]
+OnCalendar=*-*-* 04:05:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

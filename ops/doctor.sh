@@ -85,7 +85,7 @@ if [ -n "$failed" ]; then
 else
     log "systemd: no failed units"
 fi
-for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer rumaq-web-api.service rumaq-worker.service; do
+for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer rumaq-web-api.service rumaq-worker.service rumaq-backup.timer; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         state="$(systemctl is-active "$unit" 2>/dev/null || true)"
         if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
@@ -154,6 +154,40 @@ if [ -r "$autq_status" ]; then
     esac
 else
     bad "autq-backup: no status record — the backup has never run (paste /etc/autq/backup.env per autq/env/backup.env.example, then start autq-backup.service)"
+fi
+
+# --- rumaq backup record ----------------------------------------------------------
+# rumaq-backup.service writes an atomic status record to
+# /var/lib/rumaq-ops/backup.status (0644 in a root-owned dir) on every run —
+# pending before the risky work, ok/failed after. An `ok` record older than
+# 48h means the nightly cadence has silently stopped; a missing record means
+# it never started.
+rumaq_status="${DOCTOR_RUMAQ_BACKUP_STATUS:-/var/lib/rumaq-ops/backup.status}"
+if [ -r "$rumaq_status" ]; then
+    rumaq_backup_status="$(sed -n 's/^status=//p' "$rumaq_status" | head -1)"
+    rumaq_backup_updated="$(sed -n 's/^updated_at=//p' "$rumaq_status" | head -1)"
+    rumaq_backup_reason="$(sed -n 's/^reason=//p' "$rumaq_status" | head -1)"
+    rumaq_backup_age_h=$(( ($(date +%s) - ${rumaq_backup_updated:-0}) / 3600 ))
+    case "$rumaq_backup_status" in
+        ok)
+            if [ "$rumaq_backup_age_h" -le 48 ]; then
+                log "rumaq-backup: last run ok (${rumaq_backup_age_h}h ago)"
+            else
+                bad "rumaq-backup: last ok run is ${rumaq_backup_age_h}h old — the nightly cadence has stopped"
+            fi
+            ;;
+        pending)
+            bad "rumaq-backup: a run started ${rumaq_backup_age_h}h ago and never finished (unit failed or hung)"
+            ;;
+        failed)
+            bad "rumaq-backup: last run FAILED — ${rumaq_backup_reason:-no reason recorded}"
+            ;;
+        *)
+            note "rumaq-backup: unexpected status '${rumaq_backup_status:-unknown}' in ${rumaq_status}"
+            ;;
+    esac
+else
+    bad "rumaq-backup: no status record — the backup has never run (paste /etc/rumaq-app/backup.env per rumaq/env/backup.env.example, then start rumaq-backup.service)"
 fi
 
 # --- autq instance isolation (audit 2026-11-15) -----------------------------------

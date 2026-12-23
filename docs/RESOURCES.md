@@ -54,10 +54,13 @@ Off-box: [tepuq.ahaqqu.com](https://tepuq.pages.dev) is a Cloudflare Pages CNAME
 | `rumaq-migrate.service` | systemd oneshot | `127.0.0.1:5432` as `rumaq-migrate` | rumaq | `rumaq/systemd/rumaq-migrate.service` | RumaQ v2 schema migration; never enabled (no `[Install]` section, `is-enabled` prints `static`); runs before every start of an app unit as their `Requires=`; `MemoryHigh=256M` / `MemoryMax=512M` |
 | `rumaq-app-selfcheck.service` | systemd oneshot | loopback `GET /readyz` as `rumaq-app` | rumaq | `rumaq/systemd/rumaq-app-selfcheck.service` | The v2 deploy's health gate (vps #56): curl fetches the body, `rumaq-app-readyz-check` validates it against `/srv/rumaq-app/migrations`; no `[Install]`, nothing enables it |
 | `rumaq-app-readyz-check` | checker script | `/usr/local/sbin/rumaq-app-readyz-check` | rumaq | `rumaq/readyz-check.sh` | `root:root` 755; verifies `/readyz` readiness, `behind: false`, and `artifactHead` against `/srv/rumaq-app/migrations` (allowing `ahead: true` rollbacks) |
+| `rumaq-backup.service` / `.timer` | systemd oneshot + timer | 04:05 daily | rumaq | `rumaq/systemd/rumaq-backup.timer` | Encrypted restic of `rumaq` Postgres logical dump to R2 (30-day rolling retention); status record `/var/lib/rumaq-ops/backup.status` |
+| `rumaq-backup` / `rumaq-restore` | backup scripts | `/usr/local/sbin/rumaq-{backup,restore}` | rumaq | `rumaq/backup/rumaq-backup.sh` | `root:root` 755; backup verifies archive via `pg_restore --list`; restore hard-refuses live `rumaq` and `web-api.env` URLs/DBs (exit 2) |
+| `/var/lib/rumaq-ops` | ops record dir | backup status records | rumaq | `rumaq/manifest` | `root:root` 0755; records 0644; no secrets — the doctor reads the record unprivileged |
 | Accounts `rumaq-app`, `rumaq-migrate` | system accounts | no login, no home | rumaq | `runbook/BOOTSTRAP.md` | Created by the owner at the one-time setup (runbook § 10); the three v2 units run as them |
 | Port 8095 | loopback socket | `rumaq-web-api.service` | rumaq | `rumaq/systemd/rumaq-web-api.service` | RumaQ v2 listener; the doctor checks it and the `/readyz` answer; nginx is the only way in |
 | `/srv/rumaq-app` | deployed tree | the swapped v2 app tree, `.previous`/`.failed` slots beside it | rumaq | `rumaq/deploy-app.conf` | Swapped by `vps-deploy rumaq-app`; the contract chowns the unpacked tree to `rumaq-app` 755; the dir row is `rumaq-app:rumaq-app` 755 and the staging base `/srv/rumaq-app.vps-staging` is `root:root` 700 (vps #56) |
-| `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env`, `site.env` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; created by the owner at the one-time setup; the four env files are 0600 |
+| `/etc/rumaq-app` | config dir | `web-api.env`, `worker.env`, `migrate.env`, `site.env`, `backup.env`, `restic.pass` | rumaq | `runbook/BOOTSTRAP.md` | Root-only 0750; env files and restic key are 0600 |
 | `vps-apply.service` / `.timer` | systemd service + timer | root applier every 15 min | vps | `vps/systemd/vps-apply.timer` | Fetches, validates, installs the manifests |
 | `vps-deploy` | root helper | `/usr/local/sbin/vps-deploy` | vps | `vps/bin/vps-deploy` | The only privileged deploy path, plus the app's four bounded service verbs; never writes `/etc` |
 | `gunbatte-nginx-reconcile` | root helper | `/usr/local/sbin/gunbatte-nginx-reconcile` | gunbatte | `gunbatte/nginx/reconcile-limits.sh` | Add-only reconcile of a certbot-owned site file |
@@ -170,6 +173,7 @@ database and role, and RumaQ v2's `rumaq` database with three roles of its own
 | `/etc/rumaq-app/worker.env` | `rumaq-worker.service` | log level; no secret and no database URL |
 | `/etc/rumaq-app/migrate.env` | `rumaq-migrate.service` | the migrator database URL (role `rumaq_migrator`); read by this unit alone |
 | `/etc/rumaq-app/site.env` | applier render (`rumaq-v2.conf`) | `RUMAQ_DOMAIN` (`rumaq.ahaqqu.com`), `RUMAQ_TLS_CERT`, `RUMAQ_TLS_KEY` (vps #55, #767) |
+| `/etc/rumaq-app/backup.env` | `rumaq-backup.service`, `rumaq-restore` | restic repository, R2 S3 credentials, `/etc/rumaq-app/restic.pass` path, scratch `RESTORE_TARGET_URL` (owner-pasted; never RumaQ app secrets) |
 | `/etc/vps/deploy.key` | applier git fetch | read-only GitHub deploy key |
 | `/etc/vps/deploy/*.conf` | `vps-deploy` | per-app deploy contracts, 0600 root |
 
