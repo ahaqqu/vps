@@ -1,0 +1,59 @@
+# rumaq/systemd/rumaq-v2-scheduled.service — weekly unattended RumaQ v2
+# Superindo brochure pipeline (ahaqqu/RumaQ-pipeline#267, ahaqqu/vps#72).
+# Type=oneshot: systemd runs `scheduled-run` to completion and records the
+# result; rumaq-v2-scheduled.timer owns the Thu/Fri 04:00 UTC schedule.
+#
+# Safety & cost bounds (locked owner decisions S1-S4 = A):
+# - DB kill switch: `scheduled-run` checks GET /internal/v1/sources/:storeCode
+#   at preflight and before each revision. While run_mode != 'scheduled' or
+#   certification_state != 'certified', it exits 0 at $0 spend without calling
+#   Superindo or Gemini.
+# - Separate lockfile (/var/lib/rumaq-scraper/v2-scheduled.lock) keeps this
+#   unit disjoint from legacy /var/lib/rumaq-scraper/run.lock.
+# - CLI flags --max-spend-usd=3.50, --skip-image-enrichment, and
+#   --service-tier=flex pin the approved defaults in this unit (args.ts gives
+#   CLI flags precedence over RUMAQ_V2_SCHEDULED_* env vars).
+#   RUMAQ_V2_SCHEDULED_MAX_CALLS in /etc/rumaq/scraper.env takes effect because
+#   no --max-calls flag is passed here.
+# - MemoryHigh=512M / MemoryMax=768M gives ~7-11x Campaign B's ~70 MB peak RSS
+#   without risking the 3.9 GiB swapless host. MemoryDenyWriteExecute is
+#   deliberately omitted for Bun's JSC JIT.
+# - KillMode stays systemd's default control-group so timeout/stop reaps the
+#   entire flock -> bun tree and releases the kernel lock.
+
+[Unit]
+Description=RumaQ v2 weekly scheduled brochure pipeline (Superindo)
+After=network-online.target rumaq-web-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=rumaq-scraper
+Group=rumaq-scraper
+WorkingDirectory=/var/lib/rumaq-scraper
+EnvironmentFile=/etc/rumaq/scraper.env
+ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/v2-scheduled.lock /usr/bin/bun /srv/rumaq-scraper/dist/index.js scheduled-run --store=superindo-jabodetabek-palembang --state-dir=/var/lib/rumaq-scraper --status-file=/var/lib/rumaq-scraper/v2-scheduled.status --confirm-paid --max-spend-usd=3.50 --skip-image-enrichment --service-tier=flex
+
+TimeoutStartSec=180min
+TimeoutStopSec=60s
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/rumaq-scraper
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+UMask=0022
+MemoryHigh=512M
+MemoryMax=768M
+CPUQuota=100%
+
+StandardOutput=journal
+StandardError=journal
