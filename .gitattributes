@@ -5,3 +5,4 @@ rumaq/readyz-check.sh text eol=lf mode=755
 rumaq/backup/rumaq-backup.sh text eol=lf mode=755
 rumaq/backup/rumaq-restore.sh text eol=lf mode=755
 tests/rumaq-backup.test.sh text eol=lf mode=755
+tests/rumaq-v2-scheduled.test.sh text eol=lf mode=755

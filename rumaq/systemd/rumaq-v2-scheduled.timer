@@ -1,0 +1,22 @@
+# rumaq/systemd/rumaq-v2-scheduled.timer — weekly schedule for
+# rumaq-v2-scheduled.service (locked owner decision S1 = A, ahaqqu/vps#72).
+#
+# Thu,Fri 04:00:00 UTC = Thu,Fri 11:00 WIB:
+# - Clear of all nightly backups (01:15-03:30 UTC across CET/CEST).
+# - Thursday catches Katalog Super Hemat; Friday catches Promo Koran (JSM)
+#   or auto-retries a transient Thursday failure. Unchanged hubs are $0 no-ops.
+# - Persistent=true replays a missed weekly tick after VPS downtime (safe
+#   because runs are DB-gated and $0-idempotent).
+# - Explicit UTC avoids Europe/Berlin DST drift.
+
+[Unit]
+Description=Weekly RumaQ v2 scheduled brochure run (Thu,Fri 04:00 UTC = 11:00 WIB)
+
+[Timer]
+OnCalendar=Thu,Fri *-*-* 04:00:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+Unit=rumaq-v2-scheduled.service
+
+[Install]
+WantedBy=timers.target

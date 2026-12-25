@@ -85,7 +85,7 @@ if [ -n "$failed" ]; then
 else
     log "systemd: no failed units"
 fi
-for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer rumaq-web-api.service rumaq-worker.service rumaq-backup.timer; do
+for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-backup.timer autq.service autq-staging.service autq-backup.timer autq-probe.timer rumaq-web-api.service rumaq-worker.service rumaq-backup.timer rumaq-v2-scheduled.timer; do
     if systemctl cat "$unit" >/dev/null 2>&1; then
         state="$(systemctl is-active "$unit" 2>/dev/null || true)"
         if [ "$state" = "active" ] || [ "$state" = "waiting" ]; then
@@ -95,6 +95,8 @@ for unit in gunbatte.service kajianq-api.service kajianq-cron.timer kajianq-back
         fi
     elif [ "$unit" = "gunbatte.service" ] || [ "$unit" = "kajianq-api.service" ] || [ "$unit" = "autq.service" ] || [ "$unit" = "autq-staging.service" ] || [ "$unit" = "rumaq-web-api.service" ] || [ "$unit" = "rumaq-worker.service" ]; then
         bad "$unit: not installed (docs/RESOURCES.md says it should be)"
+    elif [ "$unit" = "rumaq-v2-scheduled.timer" ]; then
+        note "$unit: not installed (re-run vps-apply if the box should have the v2 scheduled timer)"
     else
         note "$unit: not installed (kajianq's timers — re-run vps-apply if the box should have them)"
     fi
@@ -188,6 +190,46 @@ if [ -r "$rumaq_status" ]; then
     esac
 else
     bad "rumaq-backup: no status record — the backup has never run (paste /etc/rumaq-app/backup.env per rumaq/env/backup.env.example, then start rumaq-backup.service)"
+fi
+
+# --- rumaq v2 scheduled runner record ---------------------------------------------
+# rumaq-v2-scheduled.service writes an atomic 0644 status record to
+# /var/lib/rumaq-scraper/v2-scheduled.status on every non-dry-run tick:
+# running at start, then ok / failed / budget_aborted / sentinel_tripped.
+# Thu/Fri weekly cadence leaves at most 144h between normal ticks; 192h gives
+# 48h grace. A missing file before the first tick is a warning (not a failure)
+# so initial apply stays green until the first scheduled or manual run.
+rumaq_v2_status="${DOCTOR_RUMAQ_V2_SCHEDULED_STATUS:-/var/lib/rumaq-scraper/v2-scheduled.status}"
+if [ -r "$rumaq_v2_status" ]; then
+    rumaq_v2_state="$(sed -n 's/^status=//p' "$rumaq_v2_status" | head -1)"
+    rumaq_v2_updated="$(sed -n 's/^updated_at=//p' "$rumaq_v2_status" | head -1)"
+    rumaq_v2_reason="$(sed -n 's/^reason=//p' "$rumaq_v2_status" | head -1)"
+    case "$rumaq_v2_updated" in ''|*[!0-9]*) rumaq_v2_updated=0 ;; esac
+    rumaq_v2_age_h=$(( ($(date +%s) - 10#$rumaq_v2_updated) / 3600 ))
+    case "$rumaq_v2_state" in
+        ok)
+            if [ "$rumaq_v2_age_h" -le 192 ]; then
+                log "rumaq-v2-scheduled: last run ok (${rumaq_v2_age_h}h ago, ${rumaq_v2_reason:-ok})"
+            else
+                bad "rumaq-v2-scheduled: last ok run is ${rumaq_v2_age_h}h old (>192h) — the weekly schedule has stopped"
+            fi
+            ;;
+        running)
+            if [ "$rumaq_v2_age_h" -le 4 ]; then
+                log "rumaq-v2-scheduled: run in progress (${rumaq_v2_age_h}h elapsed)"
+            else
+                bad "rumaq-v2-scheduled: run stuck in running for ${rumaq_v2_age_h}h (>4h) — check journalctl -u rumaq-v2-scheduled.service"
+            fi
+            ;;
+        failed|budget_aborted|sentinel_tripped)
+            bad "rumaq-v2-scheduled: last run ${rumaq_v2_state} — ${rumaq_v2_reason:-no reason recorded}"
+            ;;
+        *)
+            note "rumaq-v2-scheduled: unexpected status '${rumaq_v2_state:-unknown}' in ${rumaq_v2_status}"
+            ;;
+    esac
+else
+    note "rumaq-v2-scheduled: no status record yet (${rumaq_v2_status}) — expected until the first tick runs"
 fi
 
 # --- autq instance isolation (audit 2026-11-15) -----------------------------------

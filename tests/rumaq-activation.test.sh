@@ -47,8 +47,8 @@ done
 
 # --- 3. the doctor names the v2 app units and their listener ------------------
 assert_contains "$(cat "${DOCTOR}")" \
-    'autq-probe.timer rumaq-web-api.service rumaq-worker.service rumaq-backup.timer; do' \
-    "the doctor's unit loop covers both v2 app units and backup timer"
+    'autq-probe.timer rumaq-web-api.service rumaq-worker.service rumaq-backup.timer rumaq-v2-scheduled.timer; do' \
+    "the doctor's unit loop covers both v2 app units, backup timer, and v2 scheduled timer"
 # shellcheck disable=SC2016  # the needle is literal test source, not an expansion
 assert_contains "$(cat "${DOCTOR}")" \
     '= "rumaq-web-api.service" ] || [ "$unit" = "rumaq-worker.service" ]' \

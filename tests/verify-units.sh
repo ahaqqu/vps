@@ -200,6 +200,61 @@ for unit in "${nightly}" "${selfcheck}"; do
     fi
 done
 
+# --- the v2 weekly scheduled runner bounds resources, lock, and schedule -----
+v2_sched="${REPO}/rumaq/systemd/rumaq-v2-scheduled.service"
+v2_sched_timer="${REPO}/rumaq/systemd/rumaq-v2-scheduled.timer"
+require_unit_line "${v2_sched}" 'Type=oneshot'
+require_unit_line "${v2_sched}" 'User=rumaq-scraper'
+require_unit_line "${v2_sched}" 'Group=rumaq-scraper'
+require_unit_line "${v2_sched}" 'WorkingDirectory=/var/lib/rumaq-scraper'
+require_unit_line "${v2_sched}" 'EnvironmentFile=/etc/rumaq/scraper.env'
+require_unit_line "${v2_sched}" 'TimeoutStartSec=180min'
+require_unit_line "${v2_sched}" 'TimeoutStopSec=60s'
+require_unit_line "${v2_sched}" 'CPUQuota=100%'
+require_unit_line "${v2_sched}" 'UMask=0022'
+require_unit_line "${v2_sched}" 'RestrictSUIDSGID=yes'
+require_unit_line "${v2_sched}" 'ReadWritePaths=/var/lib/rumaq-scraper'
+require_unit_line "${v2_sched}" 'NoNewPrivileges=yes'
+require_unit_line "${v2_sched}" 'PrivateTmp=yes'
+require_unit_line "${v2_sched}" 'PrivateDevices=yes'
+require_unit_line "${v2_sched}" 'ProtectSystem=strict'
+require_unit_line "${v2_sched}" 'ProtectHome=yes'
+require_unit_line "${v2_sched}" 'ProtectKernelTunables=yes'
+require_unit_line "${v2_sched}" 'ProtectKernelModules=yes'
+require_unit_line "${v2_sched}" 'ProtectControlGroups=yes'
+require_unit_line "${v2_sched}" 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX'
+require_unit_line "${v2_sched}" 'RestrictNamespaces=yes'
+require_unit_line "${v2_sched}" 'LockPersonality=yes'
+require_directive "${v2_sched}" 'MemoryHigh' '512M'
+require_directive "${v2_sched}" 'MemoryMax' '768M'
+reject_one_gig "${v2_sched}"
+if grep -qxE 'KillMode=(process|none)' "${v2_sched}"; then
+    printf 'verify-units: %s: v2 scheduled oneshot must keep default KillMode=control-group\n' \
+        "${v2_sched#"${REPO}"/}" >&2
+    failed=1
+else
+    checks=$((checks + 1))
+fi
+if grep -qE '^[[:space:]]*MemoryDenyWriteExecute[[:space:]]*=' "${v2_sched}"; then
+    printf 'verify-units: %s: MemoryDenyWriteExecute must be omitted for Bun JSC JIT\n' \
+        "${v2_sched#"${REPO}"/}" >&2
+    failed=1
+else
+    checks=$((checks + 1))
+fi
+if grep -qF -- 'ExecStart=/usr/bin/flock -n /var/lib/rumaq-scraper/v2-scheduled.lock /usr/bin/bun /srv/rumaq-scraper/dist/index.js scheduled-run --store=superindo-jabodetabek-palembang --state-dir=/var/lib/rumaq-scraper --status-file=/var/lib/rumaq-scraper/v2-scheduled.status --confirm-paid --max-spend-usd=3.50 --skip-image-enrichment --service-tier=flex' "${v2_sched}"; then
+    checks=$((checks + 1))
+else
+    printf 'verify-units: %s: expected v2 scheduled ExecStart line is missing\n' \
+        "${v2_sched#"${REPO}"/}" >&2
+    failed=1
+fi
+require_unit_line "${v2_sched_timer}" 'OnCalendar=Thu,Fri *-*-* 04:00:00 UTC'
+require_unit_line "${v2_sched_timer}" 'RandomizedDelaySec=5min'
+require_unit_line "${v2_sched_timer}" 'Persistent=true'
+require_unit_line "${v2_sched_timer}" 'Unit=rumaq-v2-scheduled.service'
+require_unit_line "${v2_sched_timer}" 'WantedBy=timers.target'
+
 # --- the tolerance filter is exercised, not assumed ------------------------
 # A residual filter that accepted everything would make the loop above pass on
 # any broken ExecStart; one that accepted nothing would reject the allowlisted

@@ -65,6 +65,13 @@ artifact|config|systemd/rumaq-web-api.service|/etc/systemd/system/rumaq-web-api.
 artifact|config|systemd/rumaq-worker.service|/etc/systemd/system/rumaq-worker.service|root|root|644|systemd
 artifact|config|systemd/rumaq-migrate.service|/etc/systemd/system/rumaq-migrate.service|root|root|644|systemd
 
+# --- RumaQ v2 weekly scheduled Superindo runner (vps #72) --------------------
+# Separate from the paused legacy scraper units above. Safe to enable while
+# app.store_sources.run_mode='manual_only': scheduled-run exits 0 at $0 spend
+# until the owner certifies Superindo and flips run_mode to 'scheduled'.
+artifact|config|systemd/rumaq-v2-scheduled.service|/etc/systemd/system/rumaq-v2-scheduled.service|root|root|644|systemd
+artifact|config|systemd/rumaq-v2-scheduled.timer|/etc/systemd/system/rumaq-v2-scheduled.timer|root|root|644|systemd
+
 # --- the v2 env files (operator-owned; the sitting created them) -------------
 # Each unit reads exactly its own file; the rows gate them on every pass
 # (root:root 0600, sourced merged for the project). The requires row names the
@@ -166,6 +173,7 @@ disable_now|rumaq-scraper.timer
 enable_now|rumaq-web-api.service
 enable_now|rumaq-worker.service
 enable_now|rumaq-backup.timer
+enable_now|rumaq-v2-scheduled.timer
 reset_failed|rumaq-backup.service
 # The migrate unit has no row on purpose: nothing enables it, and it runs only
 # as the app units' dependency.
