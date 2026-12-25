@@ -20,7 +20,6 @@
 #      unexpected status, non-numeric updated_at, and missing (warn, not fail).
 
 set -uo pipefail
-# shellcheck disable=SC2119  # run_apply intentionally uses default install mode
 # shellcheck source=tests/lib.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
@@ -80,6 +79,7 @@ make_env
 make_repo
 make_fake_systemctl
 
+# shellcheck disable=SC2119  # run_apply intentionally uses default install mode
 run_apply
 assert_status 0 "applier installs rumaq-v2-scheduled units cleanly"
 assert_file_eq "${ROOT}/etc/systemd/system/rumaq-v2-scheduled.service" "${SERVICE_FILE}" \
